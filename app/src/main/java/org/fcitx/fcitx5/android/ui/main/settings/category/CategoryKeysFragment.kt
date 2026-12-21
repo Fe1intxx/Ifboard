@@ -53,6 +53,7 @@ class CategoryKeysFragment : CategoryPreferenceFragment(AppPrefs.getInstance().k
                 "floating_keyboard",
                 "expand_toolbar_by_default",
                 "ifb_panel_back_right",
+                "ifb_remember_number_pad",
                 "toolbar_num_row_on_password",
                 "inline_suggestions",
                 "ifb_inline_suggestions_compact",

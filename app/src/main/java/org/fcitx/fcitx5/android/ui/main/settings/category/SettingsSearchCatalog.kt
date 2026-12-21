@@ -432,6 +432,15 @@ object SettingsSearchCatalog {
             keywords = "返回 返回键 面板 剪贴板 文本编辑 表情 符号 右边 右手 back fh fhj mb"
         ),
         SearchableSettingItem(
+            id = "keys_remember_number_pad",
+            category = SettingsCategory.Keys,
+            sectionTitle = "键盘行为",
+            title = "记住上次用的数字键盘",
+            subtitle = "按 ?123 时打开上次用的符号页或九宫格数字",
+            targetKey = "ifb_remember_number_pad",
+            keywords = "数字 数字键盘 九宫格 小键盘 符号 ?123 记住 记忆 上次 gboard sz szjp jg"
+        ),
+        SearchableSettingItem(
             id = "keys_num_row_password",
             category = SettingsCategory.Keys,
             sectionTitle = "键盘行为",

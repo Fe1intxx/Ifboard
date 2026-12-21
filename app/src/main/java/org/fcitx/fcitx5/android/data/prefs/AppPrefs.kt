@@ -37,6 +37,8 @@ class AppPrefs(private val sharedPreferences: SharedPreferences) {
         val firstRun = bool("first_run", true)
         val lastSymbolLayout = string("last_symbol_layout", PickerWindow.Key.Symbol.name)
         val lastPickerType = string("last_picker_type", PickerWindow.Key.Emoji.name)
+        /** 上次用的数字键盘：符号页（GbSymbol1）或九宫格数字（Number） */
+        val lastNumberLayout = string("ifb_last_number_layout", "GbSymbol1")
         val verboseLog = bool("verbose_log", false)
         val pid = int("pid", 0)
         val editorInfoInspector = bool("editor_info_inspector", false)
@@ -161,6 +163,10 @@ class AppPrefs(private val sharedPreferences: SharedPreferences) {
         val panelBackButtonRight =
             switch(R.string.ifb_panel_back_right, "ifb_panel_back_right", false)
         val inlineSuggestions = switch(R.string.inline_suggestions, "inline_suggestions", true)
+
+        /** 按 ?123 时打开上次用的数字键盘（符号页或九宫格数字），和 Gboard 一样 */
+        val rememberNumberPad =
+            switch(R.string.ifb_remember_number_pad, "ifb_remember_number_pad", true)
 
         /** 关：占满菜单栏，可以划走；开：先只显示一个图标，点了才展开 */
         val inlineSuggestionsCompact =

@@ -275,9 +275,25 @@ class KeyboardWindow : InputWindow.SimpleInputWindow<KeyboardWindow>(), Essentia
         }
     }
 
+    private val internalPrefs = AppPrefs.getInstance().internal
+    private val rememberNumberPad = AppPrefs.getInstance().keyboard.rememberNumberPad
+
     fun switchLayout(to: String, remember: Boolean = true) {
-        val target = to.ifEmpty { lastSymbolType }
+        val requested = to.ifEmpty { lastSymbolType }
         ContextCompat.getMainExecutor(service).execute {
+            var target = requested
+            val symbolPages = setOf(GboardSymbolKeyboard.Page1Name, GboardSymbolKeyboard.Page2Name)
+            // 从字母键盘按 ?123：上次停在九宫格数字，就直接打开九宫格
+            if (target == GboardSymbolKeyboard.Page1Name && currentKeyboardName == TextKeyboard.Name &&
+                rememberNumberPad.getValue() && internalPrefs.lastNumberLayout.getValue() == NumberKeyboard.Name
+            ) target = NumberKeyboard.Name
+            // 只记用户自己在符号页和九宫格之间的切换（数字输入框自动弹出的九宫格不算）
+            if (remember) {
+                if (target == NumberKeyboard.Name && currentKeyboardName in symbolPages)
+                    internalPrefs.lastNumberLayout.setValue(NumberKeyboard.Name)
+                else if (target in symbolPages && currentKeyboardName == NumberKeyboard.Name)
+                    internalPrefs.lastNumberLayout.setValue(GboardSymbolKeyboard.Page1Name)
+            }
             if (target == TextKeyboard.Name || keyboards.containsKey(target)) {
                 if (remember && target != TextKeyboard.Name) {
                     lastSymbolType = target
@@ -369,6 +385,10 @@ class KeyboardWindow : InputWindow.SimpleInputWindow<KeyboardWindow>(), Essentia
      * Gboard style slide input: press "?123", slide onto a symbol and release to type it,
      * then go back to letters. A plain tap on "?123" just opens the symbol keyboard.
      */
+    /** 九宫格数字键（数字、小数点、逗号等）：和符号键一样可以滑过去松手上屏 */
+    private fun isNumPadAction(act: KeyAction?) =
+        act is KeyAction.SymAction && act.states == NumLockState
+
     private inner class SlideFrame(ctx: android.content.Context) : FrameLayout(ctx) {
         private var sliding = false
         private var moved = false
@@ -478,7 +498,9 @@ class KeyboardWindow : InputWindow.SimpleInputWindow<KeyboardWindow>(), Essentia
                 if (released) {
                     val hit = kb?.findKeyAt(rawXOf(ev, i), rawYOf(ev, i))
                     val act = hit?.second
-                    if (act is KeyAction.CommitAction) {
+                    if (kb != null && hit != null && act != null &&
+                        (act is KeyAction.CommitAction || isNumPadAction(act))
+                    ) {
                         org.fcitx.fcitx5.android.data.InputFeedbacks.hapticFeedback(hit.first)
                         kb.dispatchSlideAction(act)
                     }
@@ -569,7 +591,8 @@ class KeyboardWindow : InputWindow.SimpleInputWindow<KeyboardWindow>(), Essentia
                 android.view.MotionEvent.ACTION_DOWN -> {
                     chordPointerId = -1
                     val kb = currentKeyboard
-                    val hit = if (kb is TextKeyboard) kb.findKeyAt(ev.rawX, ev.rawY) else null
+                    // 字母键盘包括九键、多键等（不一定是 TextKeyboard 类），按名字判断
+                    val hit = if (currentKeyboardName == TextKeyboard.Name) kb?.findKeyAt(ev.rawX, ev.rawY) else null
                     val act = hit?.second
                     if (act is KeyAction.LayoutSwitchAction && act.act == GboardSymbolKeyboard.Page1Name) {
                         sliding = true
@@ -612,7 +635,7 @@ class KeyboardWindow : InputWindow.SimpleInputWindow<KeyboardWindow>(), Essentia
                             lineTo(rx, ry)
                             val kb = currentKeyboard
                             val hit = kb?.findKeyAt(rx, ry)
-                            setPreview(kb, hit?.takeIf { it.second is KeyAction.CommitAction }?.first)
+                            setPreview(kb, hit?.takeIf { it.second is KeyAction.CommitAction || isNumPadAction(it.second) }?.first)
                         }
                     }
                     return true

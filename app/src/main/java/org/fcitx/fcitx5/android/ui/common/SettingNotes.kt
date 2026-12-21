@@ -22,6 +22,7 @@ object SettingNotes {
         "reset_keyboard_on_focus_change" to "切换到另一个输入框时，自动回到字母键盘（而不是停在符号或表情页）",
         "expand_toolbar_by_default" to "没在打字时，键盘上方一直显示工具栏（翻译、剪贴板、表情等），和 Gboard 一样",
         "inline_suggestions" to "让密码管理器（如 Bitwarden）把账号建议直接嵌在键盘顶部。左右划可以收起，点菜单栏上的图标再打开",
+        "ifb_remember_number_pad" to "默认打开。在符号页点「12 34」用过九宫格数字后，下次按 ?123 直接打开九宫格；切回符号页后又恢复打开符号页（和 Gboard 一样）。关掉后 ?123 总是先打开符号页",
         "ifb_panel_back_right" to "剪贴板、文本编辑、表情、符号等面板顶上的返回键默认在左边；打开后放到右边，右手拇指更好按",
         "ifb_inline_suggestions_compact" to "关闭时占满整条菜单栏，可以左右划走。打开后只显示密码管理器的图标，点一下才展开",
         "ifb_inline_suggestions_place" to "收成图标时临时占用这个按钮，用完自动还原。长按图标仍是原来按钮的功能",
