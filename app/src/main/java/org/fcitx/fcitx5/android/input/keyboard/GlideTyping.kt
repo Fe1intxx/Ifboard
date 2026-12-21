@@ -138,8 +138,78 @@ object GlideTyping {
 
     @Volatile
     private var english: Dict? = null
+    private val extraLangDicts = ConcurrentHashMap<String, Dict>()
+    private val extraLangLoading = ConcurrentHashMap.newKeySet<String>()
     private val loading = HashSet<Mode>()
     private val executor = Executors.newSingleThreadExecutor { Thread(it, "glide-dict").apply { priority = Thread.MIN_PRIORITY } }
+
+    fun isLanguageReady(dictCode: String): Boolean = extraLangDicts.containsKey(dictCode)
+
+    fun releaseLanguagesExcept(keepDictCode: String?) {
+        val it = extraLangDicts.keys.iterator()
+        while (it.hasNext()) {
+            val k = it.next()
+            if (k != keepDictCode) it.remove()
+        }
+    }
+
+    fun prepareLanguage(context: Context, dictCode: String) {
+        releaseLanguagesExcept(dictCode)
+        if (isLanguageReady(dictCode)) return
+        val file = org.fcitx.fcitx5.android.ifboard.LanguagePacks.dictFile(context.applicationContext, dictCode)
+        if (!file.isFile || file.length() <= 0L) return
+        if (!extraLangLoading.add(dictCode)) return
+        executor.execute {
+            val t = System.currentTimeMillis()
+            runCatching {
+                if (file.isFile && file.length() > 0L) {
+                    extraLangDicts[dictCode] = file.inputStream().use { loadLatinLanguage(it) }
+                }
+            }.onFailure { Timber.w(it, "glide dictionary $dictCode failed to load") }
+            Timber.d("glide dictionary $dictCode loaded in ${System.currentTimeMillis() - t}ms")
+            extraLangLoading.remove(dictCode)
+        }
+    }
+
+    fun whenLanguageReady(context: Context, dictCode: String, block: () -> Unit) {
+        prepareLanguage(context, dictCode)
+        executor.execute { if (isLanguageReady(dictCode)) block() }
+    }
+
+    internal fun loadLatinLanguage(input: InputStream): Dict {
+        val outputs = LinkedHashMap<String, String>(32000)
+        val rawFreq = HashMap<String, Long>(32000)
+        var maxFreq = 1L
+        BufferedReader(InputStreamReader(input, Charsets.UTF_8), 1 shl 16).use { r ->
+            while (true) {
+                val line = r.readLine() ?: break
+                val tab = line.indexOf('\t')
+                if (tab <= 0) continue
+                val w = line.substring(0, tab)
+                val f = line.substring(tab + 1).trim().toLongOrNull() ?: continue
+                if (f <= 0L) continue
+                val code = org.fcitx.fcitx5.android.ifboard.LanguagePacks.foldAsciiCode(w)
+                if (code.length < 2) continue
+                if (f > maxFreq) maxFreq = f
+                val old = rawFreq[code]
+                if (old == null || f > old) {
+                    rawFreq[code] = f
+                    outputs[code] = w
+                }
+            }
+        }
+        val denom = ln(maxFreq.toFloat() + 1f).coerceAtLeast(1f)
+        val codes = outputs.keys.toTypedArray()
+        val freq = FloatArray(codes.size) {
+            val f = rawFreq[codes[it]] ?: 1L
+            5.5f + 9f * (ln(f.toFloat() + 1f) / denom)
+        }
+        return buildDict(codes, Array(codes.size) { outputs[codes[it]]!! }, freq)
+    }
+
+    internal fun putLanguageDictForTest(dictCode: String, dict: Dict) {
+        extraLangDicts[dictCode] = dict
+    }
 
     internal fun dictFor(mode: Mode): Dict? = when (mode) {
         Mode.Pinyin -> pinyin
@@ -725,6 +795,23 @@ object GlideTyping {
             Mode.Flypy -> flypyDict
             Mode.English -> english
         } ?: return emptyList()
+        return decodeWithDict(xy, n, g, dict, mode, limit)
+    }
+
+    /** 多语言拉丁词典滑行解码（复用到 a..z 折叠编码，输出带变音的原词） */
+    fun decodeLanguage(xy: FloatArray, n: Int, g: Geometry, dictCode: String, limit: Int = 5): List<Result> {
+        val dict = extraLangDicts[dictCode] ?: return emptyList()
+        return decodeWithDict(xy, n, g, dict, Mode.English, limit)
+    }
+
+    private fun decodeWithDict(
+        xy: FloatArray,
+        n: Int,
+        g: Geometry,
+        dict: Dict,
+        mode: Mode,
+        limit: Int
+    ): List<Result> {
         if (n < 2) return emptyList()
         val unit = g.keyW
         if (unit <= 0f) return emptyList()

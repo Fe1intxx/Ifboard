@@ -17,6 +17,8 @@ import org.fcitx.fcitx5.android.R
 import org.fcitx.fcitx5.android.core.CapabilityFlags
 import org.fcitx.fcitx5.android.core.InputMethodEntry
 import org.fcitx.fcitx5.android.data.prefs.AppPrefs
+import org.fcitx.fcitx5.android.ifboard.LanguagePacks
+import org.fcitx.fcitx5.android.ifboard.WordLearner
 import org.fcitx.fcitx5.android.input.bar.KawaiiBarComponent
 import org.fcitx.fcitx5.android.input.broadcast.InputBroadcastReceiver
 import org.fcitx.fcitx5.android.input.broadcast.ReturnKeyDrawableComponent
@@ -74,7 +76,6 @@ class KeyboardWindow : InputWindow.SimpleInputWindow<KeyboardWindow>(), Essentia
 
     private val keyboards: HashMap<String, BaseKeyboard> by lazy {
         hashMapOf(
-            TextKeyboard.Name to TextKeyboard(context, theme),
             NumberKeyboard.Name to NumberKeyboard(context, theme),
             GboardSymbolKeyboard.Page1Name to GboardSymbolKeyboard(context, theme, 1),
             GboardSymbolKeyboard.Page2Name to GboardSymbolKeyboard(context, theme, 2)
@@ -83,7 +84,25 @@ class KeyboardWindow : InputWindow.SimpleInputWindow<KeyboardWindow>(), Essentia
     private var currentKeyboardName = ""
     private var lastSymbolType: String by AppPrefs.getInstance().internal.lastSymbolLayout
 
-    private val currentKeyboard: BaseKeyboard? get() = keyboards[currentKeyboardName]
+    /** 按输入法唯一名或 Rime 方案名缓存对应的文字/专用键盘（用到时才创建） */
+    private val textKeyboards = HashMap<String, BaseKeyboard>()
+    private var textLayout = KeyboardCatalog.defaultEnglish.uniqueName
+    private var punctuationMapping: Map<String, String>? = null
+
+    private fun textLayoutFor(ime: InputMethodEntry): String =
+        TextKeyboard.layoutKeyFor(ime)
+
+    private val currentKeyboard: BaseKeyboard?
+        get() = if (currentKeyboardName == TextKeyboard.Name) {
+            textKeyboards.getOrPut(textLayout) { TextKeyboard.createForLayoutKey(context, theme, textLayout) }
+        } else keyboards[currentKeyboardName]
+
+    /** 切换输入法或 Rime 方案后，换成对应的文字/九键/多键布局 */
+    private fun syncTextLayout(ime: InputMethodEntry) {
+        if (currentKeyboardName != TextKeyboard.Name || textLayoutFor(ime) == textLayout) return
+        detachCurrentLayout()
+        attachLayout(TextKeyboard.Name)
+    }
 
     private val englishAssist by lazy { EnglishAssist(service) }
     private val autoCapsHandler = Handler(Looper.getMainLooper())
@@ -150,6 +169,59 @@ class KeyboardWindow : InputWindow.SimpleInputWindow<KeyboardWindow>(), Essentia
         }
     }
 
+    // ---------------------------------------------------------------- 数字 / 符号后的词条补全
+    // 打「wang0326」时，引擎遇到数字就把 wang 上屏、候选清空；这里改看光标前的整串，接着给出词条
+
+    private var tokenShown: String? = null
+    private val tokenRunnable = Runnable { updateTokenCompletion() }
+
+    private fun scheduleTokenCompletion() {
+        autoCapsHandler.removeCallbacks(tokenRunnable)
+        autoCapsHandler.postDelayed(tokenRunnable, 30)
+    }
+
+    private fun clearTokenCompletion() {
+        if (tokenShown == null) return
+        tokenShown = null
+        bar.clearGlideCandidates()
+    }
+
+    private fun updateTokenCompletion() {
+        if (glideAltWord != null) return
+        val hit = if (!windowManager.isAttached(this) || preeditActive ||
+            !WordLearner.allowedFor(service.currentInputEditorInfo)
+        ) null else service.currentInputConnection?.getTextBeforeCursor(64, 0)?.let {
+            val ime = fcitx.runImmediately { inputMethodEntryCached }
+            LanguagePacks.completeBeforeCursor(context, ime.uniqueName, it) ?: WordLearner.completeToken(it)
+        }
+        if (hit == null) return clearTokenCompletion()
+        val (token, words) = hit
+        tokenShown = token
+        bar.showCompletions(words) { word -> replaceToken(token, word) }
+    }
+
+    private fun replaceToken(token: String, word: String) {
+        clearTokenCompletion()
+        val ic = service.currentInputConnection ?: return
+        if (ic.getTextBeforeCursor(token.length, 0)?.toString() != token) return
+        ic.beginBatchEdit()
+        ic.deleteSurroundingText(token.length, 0)
+        ic.commitText("$word ", 1)
+        ic.endBatchEdit()
+        // 学词本只收英文：别的语言选中的词不记进去，免得混进英文联想
+        if (LanguagePacks.dictCodeForIme(fcitx.runImmediately { inputMethodEntryCached }.uniqueName) == null) {
+            WordLearner.learn(word)
+        }
+    }
+
+    private var preeditActive = false
+
+    override fun onPreeditEmptyStateUpdate(empty: Boolean) {
+        preeditActive = !empty
+        (currentKeyboard as? T9Keyboard)?.onCompositionState(!empty)
+        if (!empty) clearTokenCompletion() else scheduleTokenCompletion()
+    }
+
     // the last English glided word while its alternates are shown in the bar
     private var glideAltWord: String? = null
 
@@ -189,21 +261,24 @@ class KeyboardWindow : InputWindow.SimpleInputWindow<KeyboardWindow>(), Essentia
     }
 
     private fun attachLayout(target: String) {
+        val ime = fcitx.runImmediately { inputMethodEntryCached }
         currentKeyboardName = target
+        if (target == TextKeyboard.Name) textLayout = textLayoutFor(ime)
         currentKeyboard?.let {
             it.keyActionListener = keyActionListener
             it.popupActionListener = popupActionListener
             keyboardView.apply { add(it, lParams(matchParent, matchParent)) }
             it.onAttach()
             it.onReturnDrawableUpdate(returnKeyDrawable.resourceId)
-            it.onInputMethodUpdate(fcitx.runImmediately { inputMethodEntryCached })
+            if (it is TextKeyboard) punctuationMapping?.let(it::onPunctuationUpdate)
+            it.onInputMethodUpdate(ime)
         }
     }
 
     fun switchLayout(to: String, remember: Boolean = true) {
         val target = to.ifEmpty { lastSymbolType }
         ContextCompat.getMainExecutor(service).execute {
-            if (keyboards.containsKey(target)) {
+            if (target == TextKeyboard.Name || keyboards.containsKey(target)) {
                 if (remember && target != TextKeyboard.Name) {
                     lastSymbolType = target
                 }
@@ -234,20 +309,25 @@ class KeyboardWindow : InputWindow.SimpleInputWindow<KeyboardWindow>(), Essentia
             bar.clearGlideCandidates()
         }
         englishAssist.onStartInput(info)
+        SmartTarget.onStartInput(info)
         scheduleUpdateAutoCaps()
     }
 
     override fun onSelectionUpdate(start: Int, end: Int) {
         scheduleUpdateAutoCaps(start, end)
+        if (start == end) scheduleTokenCompletion() else clearTokenCompletion()
     }
 
     override fun onImeUpdate(ime: InputMethodEntry) {
+        WordLearner.prepare(context)
         englishAssist.onImeUpdate(ime)
+        if (windowManager.isAttached(this)) syncTextLayout(ime)
         currentKeyboard?.onInputMethodUpdate(ime)
         scheduleUpdateAutoCaps()
     }
 
     override fun onPunctuationUpdate(mapping: Map<String, String>) {
+        punctuationMapping = mapping
         currentKeyboard?.onPunctuationUpdate(mapping)
     }
 
@@ -256,6 +336,7 @@ class KeyboardWindow : InputWindow.SimpleInputWindow<KeyboardWindow>(), Essentia
     }
 
     override fun onAttached() {
+        syncTextLayout(fcitx.runImmediately { inputMethodEntryCached })
         currentKeyboard?.let {
             it.invalidateKeyMetrics()
             it.keyActionListener = keyActionListener
@@ -268,6 +349,8 @@ class KeyboardWindow : InputWindow.SimpleInputWindow<KeyboardWindow>(), Essentia
 
     override fun onDetached() {
         autoCapsHandler.removeCallbacks(autoCapsRunnable)
+        autoCapsHandler.removeCallbacks(tokenRunnable)
+        tokenShown = null
         autoCapsScheduled = false
         pendingSelStart = -1
         pendingSelEnd = -1
@@ -295,6 +378,8 @@ class KeyboardWindow : InputWindow.SimpleInputWindow<KeyboardWindow>(), Essentia
         private val threshold = ctx.resources.displayMetrics.density * 12
         /** 按住「?123」超过这个时长再松手（没滑动、没用另一只手）也自动回到字母键盘 */
         private val HoldReturnMillis = 450L
+        /** 双指按住这么久不动，就当成要移动光标 */
+        private val TwoFingerHoldMillis = 300L
 
         // Gboard: a thick rounded line follows the finger from where "?123" was pressed
         private val linePaint = android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG).apply {
@@ -407,7 +492,79 @@ class KeyboardWindow : InputWindow.SimpleInputWindow<KeyboardWindow>(), Essentia
             chorded = false
         }
 
+        // 平板上的双指手势：一起滑 = 移动光标，拉开 / 捏拢 = 键盘分开 / 合并
+        private val pad = TwoFingerPad(ctx.resources.displayMetrics.density)
+        private var twoFingerOn = false
+        private val keyboardPrefs = AppPrefs.getInstance().keyboard
+        private val holdRunnable = Runnable {
+            if (pad.onHold()) startCursorPad()
+        }
+
+        private fun cancelKeys() {
+            // 两根手指已经按下的键不能再上屏
+            val now = android.os.SystemClock.uptimeMillis()
+            val cancel = android.view.MotionEvent.obtain(now, now, android.view.MotionEvent.ACTION_CANCEL, 0f, 0f, 0)
+            super.dispatchTouchEvent(cancel)
+            cancel.recycle()
+            popup.dismissAll()
+        }
+
+        private fun startCursorPad() {
+            cancelKeys()
+            org.fcitx.fcitx5.android.data.InputFeedbacks.hapticFeedback(this)
+            currentKeyboard?.setCursorPad(true)
+        }
+
+        private fun setSplit(on: Boolean) {
+            cancelKeys()
+            if (keyboardPrefs.tabletSplit.getValue() == on) return
+            org.fcitx.fcitx5.android.data.InputFeedbacks.hapticFeedback(this)
+            keyboardPrefs.tabletSplit.setValue(on)
+            val kb = currentKeyboard ?: return
+            if (!AppPrefs.getInstance().advanced.disableAnimation.getValue()) {
+                android.transition.TransitionManager.beginDelayedTransition(
+                    kb, android.transition.ChangeBounds().setDuration(180L)
+                )
+            }
+            kb.invalidateKeyMetrics()
+            kb.requestLayout()
+        }
+
+        private fun handleTwoFinger(ev: android.view.MotionEvent): Boolean {
+            val kb = currentKeyboard
+            if (kb == null || kb is NumberKeyboard || sliding) return false
+            val xs = FloatArray(ev.pointerCount) { ev.getX(it) }
+            val ys = FloatArray(ev.pointerCount) { ev.getY(it) }
+            val result = pad.onEvent(ev.actionMasked, xs, ys, ev.eventTime - ev.downTime)
+            if (ev.actionMasked == android.view.MotionEvent.ACTION_POINTER_DOWN && pad.watching) {
+                kb.cancelPendingLongPress()
+                // 要赶在第二根手指的长按之前
+                val limit = keyboardPrefs.longPressDelay.getValue() - 20L
+                postDelayed(holdRunnable, minOf(TwoFingerHoldMillis, limit).coerceAtLeast(160L))
+            } else if (!pad.watching) {
+                removeCallbacks(holdRunnable)
+            }
+            when (result) {
+                TwoFingerPad.Result.Ignore -> return false
+                TwoFingerPad.Result.Start -> startCursorPad()
+                TwoFingerPad.Result.Move -> kb.moveCursor(pad.dx, pad.dy)
+                TwoFingerPad.Result.End -> kb.setCursorPad(false)
+                TwoFingerPad.Result.Split -> setSplit(true)
+                TwoFingerPad.Result.Merge -> setSplit(false)
+                TwoFingerPad.Result.Swallow -> {}
+            }
+            return true
+        }
+
         override fun dispatchTouchEvent(ev: android.view.MotionEvent): Boolean {
+            if (ev.actionMasked == android.view.MotionEvent.ACTION_DOWN) {
+                pad.cursorEnabled = keyboardPrefs.tabletCursorPad.getValue()
+                pad.splitEnabled = keyboardPrefs.tabletSplitGesture.getValue() && currentKeyboard?.canSplit == true
+                pad.downForKeys = AppPrefs.getInstance().internal.keySwipeEnabled.getValue()
+                pad.slopDp = keyboardPrefs.twoFingerSensitivity.getValue().slopDp
+                twoFingerOn = (pad.cursorEnabled || pad.splitEnabled) && DeviceType.isTablet
+            }
+            if (twoFingerOn && handleTwoFinger(ev)) return true
             when (ev.actionMasked) {
                 android.view.MotionEvent.ACTION_DOWN -> {
                     chordPointerId = -1

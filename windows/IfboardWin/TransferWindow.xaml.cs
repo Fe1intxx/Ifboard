@@ -89,12 +89,13 @@ public partial class TransferWindow : Window
         {
             ClipboardSyncService.DevicesChanged -= OnDevicesChanged;
             ClipboardSyncService.StatusChanged -= OnStatusChanged;
+            Rows.CollectionChanged -= OnRowsChanged;
         };
         DragEnter += OnDragOver;
         DragOver += OnDragOver;
         DragLeave += (_, _) => DropZone.BorderBrush = (Brush)FindResource("WpBorderStrongBrush");
         Drop += OnDrop;
-        Rows.CollectionChanged += (_, _) => UpdateEmptyHint();
+        Rows.CollectionChanged += OnRowsChanged;
         RefreshDevices();
         UpdateStaged();
         UpdateEmptyHint();
@@ -153,7 +154,7 @@ public partial class TransferWindow : Window
     private void OnStatusChanged(string s) => Dispatcher.BeginInvoke(() =>
     {
         var running = ClipboardSyncService.Current != null;
-        SyncStatusText.Text = running ? "状态：" + s : "剪贴板同步未运行：请先在控制中心开启（收发文件走同一条加密连接）";
+        SyncStatusText.Text = running ? "状态：" + s : "还没有连上：" + (s is "" or "未开启" ? "请在控制中心的「同步」页检查配对和文件传输开关" : s);
         // 冷启动时窗口比同步服务先打开：服务就绪（或停止）后刷新设备列表
         if (running != _hadService)
         {
@@ -161,6 +162,8 @@ public partial class TransferWindow : Window
             RefreshDevices();
         }
     });
+
+    private void OnRowsChanged(object? sender, System.Collections.Specialized.NotifyCollectionChangedEventArgs e) => UpdateEmptyHint();
 
     private void OnDevicesChanged() => Dispatcher.BeginInvoke(RefreshDevices);
 
@@ -220,7 +223,7 @@ public partial class TransferWindow : Window
         {
             TargetTitle.Text = DeviceList.Items.Count <= 1 ? "还没有手机连过这台电脑" : "选择左侧的设备";
             TargetDetail.Text = DeviceList.Items.Count <= 1
-                ? "在手机的 Ifboard 键盘菜单里开启「剪贴板同步」，填同一个 WebDAV 账号，弹出键盘即可连上。"
+                ? "在手机的 Ifboard「设置 → 同步」里输入这台电脑的配对信息，弹出键盘即可连上。"
                 : "";
         }
         else
@@ -232,7 +235,7 @@ public partial class TransferWindow : Window
                     ? "对方不在局域网：文件经云中转加密发出，对方联网后自动接收。"
                 : ClipboardSyncService.CloudReady
                     ? "对方不在局域网：文件经 OneDrive 加密发出，对方联网后自动下载。"
-                    : "对方离线：文件先排队，等它连上电脑时自动发过去（已传的部分会续传）。登录 OneDrive 后可跨网络发送。";
+                    : "对方离线：文件先排队，等它连上电脑时自动发过去（已传的部分会续传）。配好 Cloudflare 云中转或登录 OneDrive 后可跨网络发送。";
         }
         UpdateStaged();
     }

@@ -21,14 +21,17 @@ enum class KeyboardHeightPercentBase(override val stringRes: Int) : ManagedPrefe
     DisplayMetrics(R.string.display_metrics),
     RealSize(R.string.real_size);
 
-    /** 计算给定百分比与屏幕方向下的按键区域高度（像素）。 */
-    fun computeKeyboardHeightPx(context: Context, percent: Int, landscape: Boolean): Int {
+    /** 计算给定百分比与屏幕方向下的按键区域高度（像素）。[fullWidth] 为 false（悬浮小键盘）时不按平板放大。 */
+    fun computeKeyboardHeightPx(context: Context, percent: Int, landscape: Boolean, fullWidth: Boolean = true): Int {
         val dm = context.resources.displayMetrics
         if (this == Gboard) {
             // 横屏下读取竖屏高度（悬浮模式）时切换为 xdpi，与竖屏实测 ydpi 一致
             val currentLandscape = dm.widthPixels > dm.heightPixels && dm.heightPixels > 0
             val targetYdpi = if (currentLandscape == landscape) dm.ydpi else dm.xdpi
-            return computeGboardHeightPx(dm.density, targetYdpi, percent, landscape)
+            val phone = computeGboardHeightPx(dm.density, targetYdpi, percent, landscape)
+            if (!fullWidth || !DeviceType.detected(context.resources)) return phone
+            val screen = if (landscape) minOf(dm.widthPixels, dm.heightPixels) else maxOf(dm.widthPixels, dm.heightPixels)
+            return maxOf(phone, computeTabletHeightPx(screen, percent, landscape))
         }
         val (w, h) = when (this) {
             DisplayMetrics -> dm.widthPixels to dm.heightPixels
@@ -58,6 +61,17 @@ enum class KeyboardHeightPercentBase(override val stringRes: Int) : ManagedPrefe
         private const val IFB_LANDSCAPE_CHROME_DP = 40f
         private const val MM_PER_INCH = 25.4f
 
+        private const val DEFAULT_PERCENT_PORTRAIT = 27f
+        private const val DEFAULT_PERCENT_LANDSCAPE = 49f
+
+        // 平板的键比手机宽得多，还按手机的物理高度算会又扁又难按（横屏最明显），所以按屏幕高度的比例算
+        private const val TABLET_PORTRAIT_RATIO = 0.23f
+        private const val TABLET_LANDSCAPE_RATIO = 0.36f
+
+        internal fun computeTabletHeightPx(screenHeightPx: Int, percent: Int, landscape: Boolean): Int =
+            if (landscape) (screenHeightPx * TABLET_LANDSCAPE_RATIO * (percent / DEFAULT_PERCENT_LANDSCAPE)).roundToInt()
+            else (screenHeightPx * TABLET_PORTRAIT_RATIO * (percent / DEFAULT_PERCENT_PORTRAIT)).roundToInt()
+
         /**
          * 复刻 Gboard 按物理尺寸（`ydpi`）+ 逻辑密度（`density`）计算键盘默认高度的方式，
          * 使不同物理 DPI 手机上 IFboard 默认总高度均与 Gboard 保持一致。
@@ -72,7 +86,7 @@ enum class KeyboardHeightPercentBase(override val stringRes: Int) : ManagedPrefe
             val gboardHeaderDp = if (landscape) GBOARD_LANDSCAPE_HEADER_DP else GBOARD_PORTRAIT_HEADER_DP
             val gboardBodyMm = if (landscape) GBOARD_LANDSCAPE_BODY_MM else GBOARD_PORTRAIT_BODY_MM
             val ifbChromeDp = if (landscape) IFB_LANDSCAPE_CHROME_DP else IFB_PORTRAIT_CHROME_DP
-            val defaultPercent = if (landscape) 49f else 27f
+            val defaultPercent = if (landscape) DEFAULT_PERCENT_LANDSCAPE else DEFAULT_PERCENT_PORTRAIT
 
             val gboardTotalPx = gboardHeaderDp * density + (gboardBodyMm / MM_PER_INCH) * effectiveYdpi
             val defaultKeyAreaPx = (gboardTotalPx - ifbChromeDp * density).coerceAtLeast(80f * density)

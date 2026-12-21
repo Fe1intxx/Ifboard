@@ -92,6 +92,14 @@ public static class RimeProcessService
 
     public static Task<int> DeployAsync() => RunDeployerAsync("/deploy", 45000);
 
+    /// <summary>部署并检查结果：小狼毫报失败时抛出说明，调用方才不会显示「已生效」</summary>
+    public static async Task DeployOrThrowAsync()
+    {
+        var code = await DeployAsync();
+        if (code != 0)
+            throw new InvalidOperationException($"小狼毫部署没有成功（返回码 {code}），改动还没生效。请在托盘菜单里点「重新部署小狼毫」再试一次。");
+    }
+
     public static Task<int> SyncAsync() => RunDeployerAsync("/sync", 30000);
 
     public static Task<bool> IsMicrosoftPinyinPresentAsync()
@@ -125,24 +133,32 @@ public static class RimeProcessService
         }
     }
 
-    public static async Task<bool> RemoveMicrosoftPinyinAsync()
-    {
-        return await Task.Run(() =>
-        {
-            var script = $@"
-$langs = Get-WinUserLanguageList
-$zh = $langs | Where-Object {{ $_.LanguageTag -like 'zh*' }}
-if ($zh) {{
-    [void]$zh.InputMethodTips.Remove('{MsPinyinTip}')
-    Set-WinUserLanguageList $langs -Force
-    'REMOVED'
-}} else {{ 'NO_ZH' }}";
-            var res = RunPowerShell(script);
-            return res.Contains("REMOVED", StringComparison.OrdinalIgnoreCase);
-        });
-    }
+    public enum MsPinyinRemoval { Removed, NotFound, OnlyOne }
 
-    private static string RunPowerShell(string script)
+    /// <summary>从所有中文语言里移除微软拼音。某个语言下只剩它一个输入法时不删，免得那个语言打不了字</summary>
+    public static Task<MsPinyinRemoval> RemoveMicrosoftPinyinAsync() => Task.Run(() =>
+    {
+        var script = $@"
+$ErrorActionPreference = 'Stop'
+$langs = Get-WinUserLanguageList
+$removed = $false; $only = $false
+foreach ($l in $langs) {{
+    if ($l.LanguageTag -notlike 'zh*') {{ continue }}
+    $tip = @($l.InputMethodTips) | Where-Object {{ $_ -eq '{MsPinyinTip}' }} | Select-Object -First 1
+    if (-not $tip) {{ continue }}
+    if ($l.InputMethodTips.Count -le 1) {{ $only = $true; continue }}
+    [void]$l.InputMethodTips.Remove($tip); $removed = $true
+}}
+if ($removed) {{ Set-WinUserLanguageList $langs -Force; 'REMOVED' }} elseif ($only) {{ 'ONLY' }} else {{ 'NONE' }}";
+        var (output, error) = RunPowerShell(script);
+        if (output.Contains("REMOVED", StringComparison.Ordinal)) return MsPinyinRemoval.Removed;
+        if (output.Contains("ONLY", StringComparison.Ordinal)) return MsPinyinRemoval.OnlyOne;
+        if (output.Contains("NONE", StringComparison.Ordinal)) return MsPinyinRemoval.NotFound;
+        var reason = error.Split('\n').Select(l => l.Trim()).FirstOrDefault(l => l.Length > 0);
+        throw new InvalidOperationException(reason ?? "系统没有返回结果，请到 Windows 设置的「语言和区域」里手动移除。");
+    });
+
+    private static (string Output, string Error) RunPowerShell(string script)
     {
         using var p = Process.Start(new ProcessStartInfo
         {
@@ -154,9 +170,15 @@ if ($zh) {{
             CreateNoWindow = true
         }) ?? throw new InvalidOperationException("无法启动 PowerShell。");
 
-        var output = p.StandardOutput.ReadToEnd();
-        p.WaitForExit(15000);
-        return output;
+        // 两路一起读：只读一路时另一路写满会互相等死
+        var stdout = p.StandardOutput.ReadToEndAsync();
+        var stderr = p.StandardError.ReadToEndAsync();
+        if (!p.WaitForExit(30000))
+        {
+            try { p.Kill(entireProcessTree: true); } catch { }
+            throw new TimeoutException("系统 30 秒没有响应。");
+        }
+        return (stdout.GetAwaiter().GetResult(), stderr.GetAwaiter().GetResult());
     }
 
     private const string LangBarRegPath = @"Software\Microsoft\CTF\LangBar";

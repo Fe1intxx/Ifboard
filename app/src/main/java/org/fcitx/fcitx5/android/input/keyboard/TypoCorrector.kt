@@ -24,7 +24,8 @@ object TypoCorrector {
     var mode: GlideTyping.Mode = GlideTyping.Mode.Flypy
         private set
 
-    data class Tap(val ch: Char, val gx: Float, val gy: Float)
+    /** [hit] 是手指实际落在的键；和 [ch] 不同说明这个字母是「盲打纠正」猜的 */
+    data class Tap(val ch: Char, val gx: Float, val gy: Float, val hit: Char = ch)
 
     data class Suggestion(
         val word: String,
@@ -53,6 +54,8 @@ object TypoCorrector {
     internal var INSERT_MIN_RATIO = -0.5f
     internal var PROMOTE_MAX_DROP = 2.5f
     internal var PROMOTE_MIN_RATIO = 2.0f
+    /** 原串里有猜出来的字母时，整词比原串更可能就顶到首位（由 CombinedCorrectionBenchmarkTest 离线评估得出） */
+    internal var GUESSED_MIN_RATIO = 0f
 
     // 标准 QWERTY 默认中心点（当未拿到动态 Geometry 时兜底），单位为按键宽/高网格
     private val defaultGx = FloatArray(26)
@@ -97,8 +100,18 @@ object TypoCorrector {
     @Volatile
     private var reverseDictCache: Pair<GlideTyping.Dict, HashMap<String, MutableList<String>>>? = null
 
+    /** 开着模糊音：fc（好）这类编码对 Rime 是合法的，不能当成打错 */
+    @Volatile
+    internal var fuzzyEnabled = false
+
     private fun ensureLoadedFromPrefs(context: Context): android.content.SharedPreferences {
         prefs?.let { return it }
+        runCatching {
+            fuzzyEnabled = org.fcitx.fcitx5.android.ifboard.RimeFuzzy.loadFromDir(
+                org.fcitx.fcitx5.android.ifboard.RimeSchemas.userDir(context),
+                org.fcitx.fcitx5.android.ifboard.RimeSchemas.enabled(context)
+            ).isNotEmpty()
+        }
         val p = context.applicationContext.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
         prefs = p
         loadOffsets(p.getString(PREFS_KEY, null))
@@ -162,7 +175,7 @@ object TypoCorrector {
     }
 
     @Synchronized
-    fun recordTap(ch: Char, rawX: Float, rawY: Float, g: GlideTyping.Geometry?) {
+    fun recordTap(ch: Char, rawX: Float, rawY: Float, g: GlideTyping.Geometry?, hit: Char = ch) {
         val lower = ch.lowercaseChar()
         if (lower !in 'a'..'z') return
         if (g != null && g.keyW > 0f && g.keyH > 0f) {
@@ -178,7 +191,7 @@ object TypoCorrector {
             val (cx, cy) = center(ki, geom)
             (cx + offX[ki]) to (cy + offY[ki])
         }
-        taps.add(Tap(lower, gx, gy))
+        taps.add(Tap(lower, gx, gy, hit.lowercaseChar().takeIf { it in 'a'..'z' } ?: lower))
     }
 
     /** 测试用：切换方案（不加载词典、不读写存储） */
@@ -310,6 +323,10 @@ object TypoCorrector {
     }
 
     private fun typedNow() = String(CharArray(taps.size) { taps[it].ch })
+
+    /** 有字母是猜的时，返回手指实际按到的那一串；没有猜过返回 null */
+    private fun hitCode(): String? =
+        if (taps.none { it.hit != it.ch }) null else String(CharArray(taps.size) { taps[it].hit })
 
     /**
      * 全拼串能切成几个完整音节；切不开返回 -1。
@@ -556,6 +573,17 @@ object TypoCorrector {
         return -0.5f * (dx * dx + dy * dy)
     }
 
+    /** 像素坐标下的落点似然，含学到的个人偏移；给按下瞬间的选键用 */
+    internal fun tapScore(x: Float, y: Float, k: Int, g: GlideTyping.Geometry): Float {
+        val dx = ((x - g.cx[k]) / g.keyW - offX[k]) / SIGMA_X
+        val dy = ((y - g.cy[k]) / g.keyH - offY[k]) / SIGMA_Y
+        return -0.5f * (dx * dx + dy * dy)
+    }
+
+    /** 这一串还没上屏的编码里已经打了哪些字母 */
+    @Synchronized
+    internal fun typedLetters(): String = typedNow()
+
     private class KeyCand(val k: Int, val ll: Float)
     private class Pair2(val code: String, val ll: Float)
     private class Partial(val code: String, val ll: Float)
@@ -600,13 +628,16 @@ object TypoCorrector {
             }
         }
         // 单字(2键)仅当音节本身非法时才尝试纠错，避免正常单字被干扰
-        if (n == 2 && !hasInvalidSyllable) return emptyList()
+        val hitCode = hitCode()
+        if (n == 2 && !hasInvalidSyllable && hitCode == null) return emptyList()
 
         val expectedChars = n / 2
         val topText = rimeCandidates.firstOrNull()?.text.orEmpty()
         val topCjkCount = topText.count { it.code in 0x4E00..0x9FFF }
         val rimeTopIncomplete = rimeCandidates.isEmpty() || topCjkCount < expectedChars
-        val promotePrimary = hasInvalidSyllable || rimeTopIncomplete
+        val fuzzyCovered = fuzzyEnabled && !rimeTopIncomplete
+        val promotePrimary = (hasInvalidSyllable && !fuzzyCovered) || rimeTopIncomplete
+        if (n == 2 && !promotePrimary && hitCode() == null) return emptyList()
 
         // 原样输入的空间似然与词频，作为比较基准
         var literalLl = 0f
@@ -635,7 +666,7 @@ object TypoCorrector {
 
         return decide(
             rimeCandidates, promotePrimary, typed, literalLl, literalFreq,
-            beam.map { it.code to it.ll }, dict
+            beam.map { it.code to it.ll }, dict, hitCode
         ) { word -> word.length == expectedChars }
     }
 
@@ -657,7 +688,8 @@ object TypoCorrector {
         // 还在打最后一个音节（如 zhon）：等打完再说
         if (complete < 0 && !invalid) return emptyList()
         // 单个合法音节不纠（与小鹤单字规则一致）
-        if (complete == 1) return emptyList()
+        val hitCode = hitCode()
+        if (complete == 1 && hitCode == null) return emptyList()
 
         val topText = rimeCandidates.firstOrNull()?.text.orEmpty()
         val topCjkCount = topText.count { it.code in 0x4E00..0x9FFF }
@@ -682,7 +714,7 @@ object TypoCorrector {
         }
         return decide(
             rimeCandidates, promotePrimary, typed, literalLl, literalFreq,
-            beam.map { it.code to it.ll }, dict
+            beam.map { it.code to it.ll }, dict, hitCode
         ) { true }
     }
 
@@ -708,6 +740,7 @@ object TypoCorrector {
         literalFreq: Float?,
         beam: List<Pair<String, Float>>,
         dict: GlideTyping.Dict,
+        hitCode: String?,
         wordOk: (String) -> Boolean
     ): List<Suggestion> {
         val codeToIdx = dict.codeToIdx ?: return emptyList()
@@ -729,6 +762,8 @@ object TypoCorrector {
             val logRatio = -spatialDrop + FREQ_WEIGHT * (freq - literalPrior)
             val promote = when {
                 promotePrimary -> spatialDrop <= 9f
+                // 原串里有猜出来的字母：那只是边打边猜的结果，看到整词后更可能是别的，就听整词的
+                hitCode != null && logRatio >= GUESSED_MIN_RATIO -> true
                 // 原串只是 Rime 拼出来的句子，而触点几乎压在键边界上、纠错词又常用得多：直接顶到首位
                 literalFreq == null -> spatialDrop <= PROMOTE_MAX_DROP && logRatio >= PROMOTE_MIN_RATIO
                 else -> false
@@ -736,7 +771,8 @@ object TypoCorrector {
             if (!promote) {
                 if (promotePrimary) continue
                 // 原串本身合法：触点要足够模糊、纠错词要足够可能，才插到第 2 位供选择
-                if (spatialDrop > INSERT_MAX_DROP || logRatio < INSERT_MIN_RATIO) continue
+                // （手指实际按到的那一串总要留一个位置，猜错了也能一下点回来）
+                if (code != hitCode && (spatialDrop > INSERT_MAX_DROP || logRatio < INSERT_MIN_RATIO)) continue
             }
             found.add(Suggestion(word, code, promote, logRatio))
         }
@@ -751,6 +787,11 @@ object TypoCorrector {
             if (addedWords.add(s.word)) {
                 unique.add(s)
                 if (unique.size >= maxOut) break
+            }
+        }
+        if (hitCode != null && unique.none { it.code == hitCode }) {
+            found.firstOrNull { it.code == hitCode && it.word !in addedWords }?.let {
+                if (unique.size >= maxOut) unique[unique.lastIndex] = it else unique.add(it)
             }
         }
         return unique

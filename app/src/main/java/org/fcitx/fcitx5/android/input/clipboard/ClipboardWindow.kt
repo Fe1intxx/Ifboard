@@ -9,10 +9,12 @@ import kotlinx.coroutines.Dispatchers
 import androidx.recyclerview.widget.ConcatAdapter
 import android.annotation.SuppressLint
 import android.content.Intent
+import android.content.SharedPreferences
 import android.view.View
 import android.view.ViewGroup
 import android.widget.FrameLayout
 import android.widget.PopupMenu
+import android.widget.Toast
 import androidx.annotation.Keep
 import androidx.core.text.bold
 import androidx.core.text.buildSpannedString
@@ -21,6 +23,7 @@ import androidx.core.view.updateLayoutParams
 import androidx.lifecycle.lifecycleScope
 import androidx.paging.Pager
 import androidx.paging.PagingConfig
+import androidx.preference.PreferenceManager
 import androidx.recyclerview.widget.ItemTouchHelper
 import androidx.recyclerview.widget.LinearLayoutManager
 import androidx.recyclerview.widget.RecyclerView
@@ -38,7 +41,13 @@ import org.fcitx.fcitx5.android.data.clipboard.db.ClipboardEntry
 import org.fcitx.fcitx5.android.data.prefs.AppPrefs
 import org.fcitx.fcitx5.android.data.prefs.ManagedPreference
 import org.fcitx.fcitx5.android.data.theme.ThemeManager
+import org.fcitx.fcitx5.android.ifboard.BackgroundStart
+import org.fcitx.fcitx5.android.ifboard.Features
+import org.fcitx.fcitx5.android.ifboard.SyncPlan
+import org.fcitx.fcitx5.android.ifboard.clipsync.ClipSync
+import org.fcitx.fcitx5.android.ifboard.clipsync.CloudDrive
 import org.fcitx.fcitx5.android.input.FcitxInputMethodService
+import org.fcitx.fcitx5.android.ui.setup.SyncSetupActivity
 import org.fcitx.fcitx5.android.input.clipboard.ClipboardStateMachine.BooleanKey.ClipboardDbEmpty
 import org.fcitx.fcitx5.android.input.clipboard.ClipboardStateMachine.BooleanKey.ClipboardListeningEnabled
 import org.fcitx.fcitx5.android.input.clipboard.ClipboardStateMachine.State.AddMore
@@ -51,6 +60,8 @@ import org.fcitx.fcitx5.android.input.dependency.theme
 import org.fcitx.fcitx5.android.input.keyboard.KeyboardWindow
 import org.fcitx.fcitx5.android.input.wm.InputWindow
 import org.fcitx.fcitx5.android.input.wm.InputWindowManager
+import org.fcitx.fcitx5.android.input.KeyboardPopupMenu
+import org.fcitx.fcitx5.android.input.keyboardMenuContext
 import org.fcitx.fcitx5.android.utils.AppUtil
 import org.fcitx.fcitx5.android.utils.EventStateMachine
 import org.fcitx.fcitx5.android.utils.item
@@ -63,6 +74,7 @@ class ClipboardWindow : InputWindow.ExtendedInputWindow<ClipboardWindow>() {
 
     private val service: FcitxInputMethodService by manager.inputMethodService()
     private val windowManager: InputWindowManager by manager.must()
+    private val quickActions: org.fcitx.fcitx5.android.input.status.QuickActionComponent by manager.must()
     private val theme by manager.theme()
 
     private val snackbarCtx by lazy {
@@ -73,6 +85,19 @@ class ClipboardWindow : InputWindow.ExtendedInputWindow<ClipboardWindow>() {
     private lateinit var stateMachine: EventStateMachine<ClipboardStateMachine.State, ClipboardStateMachine.TransitionEvent, ClipboardStateMachine.BooleanKey>
 
     private var ignoreSwitchChange = false
+    private var manualSyncing = false
+    private var manualSyncJob: Job? = null
+    private var moreMenu: PopupMenu? = null
+
+    private val defaultSp by lazy { PreferenceManager.getDefaultSharedPreferences(context) }
+
+
+    @Keep
+    private val syncPrefListener = SharedPreferences.OnSharedPreferenceChangeListener { _, key ->
+        if (key == null || key in SYNC_WATCHED_KEYS) {
+            refreshSyncBar()
+        }
+    }
 
     private fun syncListeningSwitch(checked: Boolean) {
         if (ui.listeningSwitch.isChecked == checked) return
@@ -82,9 +107,120 @@ class ClipboardWindow : InputWindow.ExtendedInputWindow<ClipboardWindow>() {
         ignoreSwitchChange = false
     }
 
+    private fun isPanelSyncBarEnabled(): Boolean =
+        defaultSp.getBoolean(ClipboardSyncBarState.PREF_SHOW_PANEL_SYNC, true)
+
+    private fun readSyncSnapshotNoDecrypt(): ClipboardSyncBarState.Snapshot {
+        val sp = defaultSp
+        val paired = !sp.getString(ClipboardSyncBarState.PREF_PAIR_V3, null).isNullOrEmpty()
+        val method = ClipboardSyncBarState.inferMethodNoDecrypt(
+            savedMethodKey = sp.getString(SyncPlan.PREF_METHOD, null),
+            relayUrlFilled = !sp.getString(ClipSync.PREF_RELAY_URL, null).isNullOrBlank(),
+            webdavUserFilled = !sp.getString("ifb_webdav_user", null).isNullOrBlank(),
+            oneDriveLoggedIn = CloudDrive.isLoggedIn()
+        )
+        val onlinePeers = ClipSync.peers().filter { it.online }.map { it.name }
+        return ClipboardSyncBarState.Snapshot(
+            syncFeatureEnabled = Features.syncEnabled && Features.clipboardAvailable,
+            panelSyncEnabled = isPanelSyncBarEnabled(),
+            clipSyncEnabled = ClipSync.isEnabled(),
+            paired = paired,
+            connectedHubName = ClipSync.connectedHubName(),
+            onlinePeerNames = onlinePeers,
+            relayConnected = ClipSync.isRelayConnected(),
+            pcTooOld = ClipSync.pcTooOld,
+            configuredMethod = method,
+            syncing = manualSyncing
+        )
+    }
+
+    private fun refreshSyncBar() {
+        ui.moreButton.visibility =
+            if (Features.syncEnabled && Features.clipboardAvailable) View.VISIBLE else View.GONE
+        ui.renderSyncChip(ClipboardSyncBarState.render(readSyncSnapshotNoDecrypt()))
+    }
+
+    private fun openSyncSetup() {
+        val intent = SyncSetupActivity.intent(context).apply {
+            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        }
+        BackgroundStart.startFromIme(context, intent, ownPage = true)
+    }
+
+    private fun triggerManualSync() {
+        if (manualSyncing) return
+        val paired = !defaultSp.getString(ClipboardSyncBarState.PREF_PAIR_V3, null).isNullOrEmpty()
+        if (!paired) {
+            openSyncSetup()
+            return
+        }
+        if (!ClipSync.isEnabled()) {
+            ClipSync.setEnabled(true)
+        }
+        manualSyncing = true
+        refreshSyncBar()
+        manualSyncJob?.cancel()
+        manualSyncJob = service.lifecycleScope.launch {
+            val result = try {
+                ClipSync.syncNow()
+            } catch (e: kotlinx.coroutines.CancellationException) {
+                throw e // 面板关了，不用再提示
+            } catch (e: Exception) {
+                e.message ?: "同步失败"
+            } finally {
+                manualSyncing = false
+            }
+            refreshSyncBar()
+            Toast.makeText(context, result, Toast.LENGTH_SHORT).show()
+        }
+    }
+
+    private fun showMoreMenu() {
+        if (!Features.syncEnabled) return
+        moreMenu?.dismiss()
+        moreMenu = KeyboardPopupMenu(context, ui.moreButton).apply {
+            val showSync = isPanelSyncBarEnabled()
+            if (!defaultSp.getString(ClipboardSyncBarState.PREF_PAIR_V3, null).isNullOrEmpty()) {
+                val on = ClipSync.isEnabled()
+                if (on) menu.add(0, 3, 0, "立即同步").setOnMenuItemClickListener {
+                    triggerManualSync()
+                    true
+                }
+                menu.add(0, 4, 1, if (on) "暂停剪贴板同步" else "继续剪贴板同步").setOnMenuItemClickListener {
+                    ClipSync.setEnabled(!on)
+                    refreshSyncBar()
+                    true
+                }
+            }
+            menu.add(0, 1, 2, "显示连接信息").apply {
+                isCheckable = true
+                isChecked = showSync
+                setOnMenuItemClickListener {
+                    defaultSp.edit()
+                        .putBoolean(ClipboardSyncBarState.PREF_SHOW_PANEL_SYNC, !showSync)
+                        .apply()
+                    refreshSyncBar()
+                    true
+                }
+            }
+            menu.add(0, 2, 3, "同步设置向导").setOnMenuItemClickListener {
+                openSyncSetup()
+                true
+            }
+            setOnDismissListener {
+                if (it === moreMenu) moreMenu = null
+            }
+            show()
+        }
+    }
+
     @Keep
     private val clipboardEnabledListener = ManagedPreference.OnChangeListener<Boolean> { _, it ->
         syncListeningSwitch(it)
+        // 和设置页里的开关一样：剪贴板同步、菜单栏图标跟着开关走
+        ClipSync.applyEnabled()
+        quickActions.notifyEntriesChanged()
+        refreshSyncBar()
         stateMachine.push(
             ClipboardListeningUpdated, ClipboardListeningEnabled to it
         )
@@ -279,6 +415,16 @@ class ClipboardWindow : InputWindow.ExtendedInputWindow<ClipboardWindow>() {
                     promptDeleteAll(skipPinned)
                 }
             }
+            moreButton.setOnClickListener {
+                showMoreMenu()
+            }
+            syncChip.setOnClickListener {
+                triggerManualSync()
+            }
+            syncChip.setOnLongClickListener {
+                openSyncSetup()
+                true
+            }
         }
     }
 
@@ -288,10 +434,11 @@ class ClipboardWindow : InputWindow.ExtendedInputWindow<ClipboardWindow>() {
 
     private fun promptDeleteAll(skipPinned: Boolean) {
         promptMenu?.dismiss()
-        promptMenu = PopupMenu(context, ui.deleteAllButton).apply {
+        val menuContext = context.keyboardMenuContext()
+        promptMenu = KeyboardPopupMenu(context, ui.deleteAllButton).apply {
             menu.add(buildSpannedString {
                 bold {
-                    color(context.styledColorCompat(android.R.attr.colorAccent)) {
+                    color(menuContext.styledColorCompat(android.R.attr.colorAccent)) {
                         append(context.getString(if (skipPinned) R.string.delete_all_except_pinned else R.string.delete_all_pinned_items))
                     }
                 }
@@ -428,6 +575,7 @@ class ClipboardWindow : InputWindow.ExtendedInputWindow<ClipboardWindow>() {
 
     override fun onAttached() {
         clearPendingImageDismiss()
+        ClipboardManager.pruneExpired()
         val isEmpty = ClipboardManager.itemCount == 0
         val isListening = clipboardEnabledPref.getValue()
         val initialState = when {
@@ -453,6 +601,9 @@ class ClipboardWindow : InputWindow.ExtendedInputWindow<ClipboardWindow>() {
             }
         }
         clipboardEnabledPref.registerOnChangeListener(clipboardEnabledListener)
+        defaultSp.registerOnSharedPreferenceChangeListener(syncPrefListener)
+        ClipSync.onPanelChanged = { refreshSyncBar() }
+        refreshSyncBar()
         imageLoadJob = service.lifecycleScope.launch {
             val images = withContext(Dispatchers.IO) { ClipboardImages.load(context) }
             imageAdapter.submit(images)
@@ -463,7 +614,11 @@ class ClipboardWindow : InputWindow.ExtendedInputWindow<ClipboardWindow>() {
 
     override fun onDetached() {
         imageLoadJob?.cancel()
+        manualSyncJob?.cancel()
+        manualSyncing = false
         clipboardEnabledPref.unregisterOnChangeListener(clipboardEnabledListener)
+        defaultSp.unregisterOnSharedPreferenceChangeListener(syncPrefListener)
+        ClipSync.onPanelChanged = null
         adapter.removeLoadStateListener(recentLoadStateListener)
         pinnedAdapter.removeLoadStateListener(pinnedLoadStateListener)
         recentStates = null
@@ -474,7 +629,21 @@ class ClipboardWindow : InputWindow.ExtendedInputWindow<ClipboardWindow>() {
         pinnedSubmitJob?.cancel()
         adapterSubmitJob?.cancel()
         promptMenu?.dismiss()
+        moreMenu?.dismiss()
         snackbarInstance?.dismiss()
+    }
+
+    companion object {
+        private val SYNC_WATCHED_KEYS = setOf(
+            Features.PREF_SYNC,
+            ClipboardSyncBarState.PREF_SHOW_PANEL_SYNC,
+            ClipboardSyncBarState.PREF_PAIR_V3,
+            SyncPlan.PREF_METHOD,
+            ClipSync.PREF_RELAY_URL,
+            "ifb_clip_sync",
+            "ifb_webdav_user",
+            "ifb_od_refresh"
+        )
     }
 
     override val title: String by lazy {
@@ -482,4 +651,6 @@ class ClipboardWindow : InputWindow.ExtendedInputWindow<ClipboardWindow>() {
     }
 
     override fun onCreateBarExtension(): View = ui.extension
+
+    override fun onCreateTitleBadge(): View = ui.syncChip
 }

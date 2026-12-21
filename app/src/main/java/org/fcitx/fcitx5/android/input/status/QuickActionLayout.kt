@@ -25,6 +25,7 @@ object QuickActionLayout {
     private const val KEY_TOOLBAR = "toolbar"
     private const val KEY_TILES = "order" // 沿用旧版磁贴排序的键，升级后排序不丢
     private const val KEY_HIDDEN = "hidden"
+    private const val KEY_PASSWORD_HIDDEN_ONCE = "password_hidden_once"
 
     /** 原来写死的菜单栏：翻译、撤销、剪贴板、表情、设置 */
     val DEFAULT_TOOLBAR: List<String> = listOf(
@@ -37,6 +38,9 @@ object QuickActionLayout {
         Type.ClipSync, Type.Transfer, Type.AutoSpace, Type.ThemeList,
         Type.InputMethod, Type.Keyboard, Type.ReloadConfig, Type.PasswordManager
     ).map { key(it) }
+
+    /** 默认不显示、可在编辑页里拖出来的功能 */
+    val DEFAULT_HIDDEN: Set<String> = setOf(key(Type.PasswordManager))
 
     fun key(type: Type) = "a:" + type.name
 
@@ -67,9 +71,14 @@ object QuickActionLayout {
         prefs.getString(key, null)?.split(',')?.filter { it.isNotBlank() }
 
     /** 已保存的菜单栏（没保存过就是默认的 5 个） */
-    fun toolbarKeys(): List<String> = (readList(KEY_TOOLBAR) ?: DEFAULT_TOOLBAR).take(MAX_TOOLBAR)
+    fun toolbarKeys(): List<String> = readList(KEY_TOOLBAR) ?: DEFAULT_TOOLBAR
 
-    fun hiddenKeys(): Set<String> = readList(KEY_HIDDEN)?.toSet() ?: emptySet()
+    fun hiddenKeys(): Set<String> {
+        val saved = readList(KEY_HIDDEN)?.toSet() ?: return DEFAULT_HIDDEN
+        // 1.6 起「打开密码管理器」默认隐藏：以前保存过布局的也隐藏一次，之后听用户的
+        if (prefs.getBoolean(KEY_PASSWORD_HIDDEN_ONCE, false)) return saved
+        return saved + DEFAULT_HIDDEN
+    }
 
     /**
      * 按保存的布局把当前可用的功能分到三处。
@@ -77,7 +86,7 @@ object QuickActionLayout {
      */
     fun resolve(available: List<String>): Layout {
         val availableSet = available.toSet()
-        val toolbar = toolbarKeys().filter { it in availableSet }.distinct()
+        val toolbar = toolbarKeys().filter { it in availableSet }.distinct().take(MAX_TOOLBAR)
         val hidden = hiddenKeys()
         val used = toolbar.toSet()
         val tileOrder = readList(KEY_TILES)
@@ -101,22 +110,36 @@ object QuickActionLayout {
         )
     }
 
-    fun save(layout: Layout) {
+    /** 现在用不了的功能（比如剪贴板暂时关着）留在 [old] 里原来的位置，重新打开后还在那里 */
+    internal fun keepMissing(new: List<String>, old: List<String>, available: Set<String>): List<String> {
+        val out = new.toMutableList()
+        old.forEachIndexed { i, k ->
+            if (k in available || k in out) return@forEachIndexed
+            val before = (i - 1 downTo 0).firstOrNull { old[it] in out }
+            out.add(if (before == null) 0 else out.indexOf(old[before]) + 1, k)
+        }
+        return out
+    }
+
+    /** [available] 是编辑时看得到的所有功能 */
+    fun save(layout: Layout, available: Set<String>) {
         // 隐藏区里的项也记进排序，恢复显示时回到原位
-        val order = layout.tiles + layout.hidden
+        val order = keepMissing(layout.tiles + layout.hidden, readList(KEY_TILES) ?: DEFAULT_TILES, available)
+        val toolbar = keepMissing(layout.toolbar.take(MAX_TOOLBAR), toolbarKeys(), available)
+        val hidden = keepMissing(layout.hidden, hiddenKeys().toList(), available)
         prefs.edit()
-            .putString(KEY_TOOLBAR, layout.toolbar.take(MAX_TOOLBAR).joinToString(","))
+            .putString(KEY_TOOLBAR, toolbar.joinToString(","))
             .putString(KEY_TILES, order.joinToString(","))
-            .putString(KEY_HIDDEN, layout.hidden.joinToString(","))
+            .putString(KEY_HIDDEN, hidden.joinToString(","))
+            .putBoolean(KEY_PASSWORD_HIDDEN_ONCE, true)
             .apply()
         listeners.toList().forEach { it() }
     }
 
     /** 只保存磁贴的新顺序（在磁贴面板里直接拖动时） */
     fun saveTileOrder(tiles: List<String>) {
-        val hidden = hiddenKeys()
-        val oldOrder = readList(KEY_TILES) ?: emptyList()
-        val order = tiles + oldOrder.filter { it in hidden && it !in tiles }
+        // 没显示出来的（隐藏的、暂时用不了的）留在原位
+        val order = keepMissing(tiles, readList(KEY_TILES) ?: emptyList(), tiles.toSet())
         prefs.edit().putString(KEY_TILES, order.joinToString(",")).apply()
     }
 

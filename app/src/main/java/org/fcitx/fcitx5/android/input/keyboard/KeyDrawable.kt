@@ -30,6 +30,17 @@ fun insetRadiusDrawable(
     hInset, vInset, hInset, vInset
 )
 
+/** 四个角各自决定圆不圆，四边各自留边 */
+fun frameDrawable(l: Int, t: Int, r: Int, b: Int, radius: Float, corners: Int, @ColorInt color: Int): Drawable =
+    InsetDrawable(
+        GradientDrawable().apply {
+            setColor(color)
+            if (corners == KeyFrame.ALL) cornerRadius = radius
+            else cornerRadii = FloatArray(8) { if (corners and (1 shl (it / 2)) != 0) radius else 0f }
+        },
+        l, t, r, b
+    )
+
 fun insetOvalDrawable(
     hInset: Int,
     vInset: Int,

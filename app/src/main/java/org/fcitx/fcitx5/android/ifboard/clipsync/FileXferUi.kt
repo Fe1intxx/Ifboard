@@ -108,6 +108,7 @@ object XferNotifier {
 /** 系统分享菜单里的「发送到电脑」：取出分享的文件交给前台服务发送，自身不显示界面 */
 class FileSendActivity : Activity() {
     override fun onCreate(savedInstanceState: Bundle?) {
+        org.fcitx.fcitx5.android.utils.UiLanguage.legacyApply(resources)
         super.onCreate(savedInstanceState)
         runCatching { handle(intent) }.onFailure {
             Timber.w(it, "share to pc failed")
@@ -173,12 +174,17 @@ class FileSendService : Service() {
         running++
         scope.launch {
             val nm = NotificationManagerCompat.from(this@FileSendService)
-            val result = ClipSync.sendFiles(uris, target) { i, total, name, pct ->
+            // 出了意外也要把常驻通知收掉
+            val result = runCatching { ClipSync.sendFiles(uris, target) { i, total, name, pct ->
                 val notif = XferNotifier.builder(this@FileSendService, "正在发送到 $targetName（$i/$total）", "$name  $pct%")
                     .setOngoing(true)
                     .setProgress(100, pct, false)
                     .build()
                 runCatching { nm.notify(XferNotifier.SEND_ID, notif) }
+            } }.getOrElse {
+                if (it is kotlinx.coroutines.CancellationException) throw it
+                Timber.w(it, "file send failed")
+                ClipSync.SendResult(0, uris.size, "发送失败：${it.message}")
             }
             running--
             Toast.makeText(this@FileSendService, result.message, Toast.LENGTH_LONG).show()

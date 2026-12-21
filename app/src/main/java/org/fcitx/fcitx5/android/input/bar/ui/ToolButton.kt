@@ -7,6 +7,8 @@ package org.fcitx.fcitx5.android.input.bar.ui
 import android.content.Context
 import android.content.res.ColorStateList
 import android.view.ViewPropertyAnimator
+import android.graphics.drawable.Drawable
+import android.view.animation.OvershootInterpolator
 import android.widget.ImageView
 import androidx.annotation.ColorInt
 import androidx.annotation.DrawableRes
@@ -72,6 +74,29 @@ class ToolButton(context: Context) : CustomGestureView(context) {
 
     fun setIcon(@DrawableRes icon: Int) {
         image.imageResource = icon
+    }
+
+    /** 用其他应用自己的彩色图标；传 null 就换回 [fallback]，按主题着色 */
+    fun setAppIcon(icon: Drawable?, @DrawableRes fallback: Int, theme: Theme) {
+        if (icon != null) {
+            image.imageTintList = null
+            image.setImageDrawable(icon)
+        } else {
+            image.imageTintList = ColorStateList.valueOf(theme.keyTextColor)
+            setIcon(fallback)
+        }
+    }
+
+    /** 出现时轻轻淡入放大；关了动画就直接显示 */
+    fun popIn() {
+        animate().cancel()
+        if (disableAnimation) {
+            alpha = 1f; scaleX = 1f; scaleY = 1f
+            return
+        }
+        alpha = 0f; scaleX = 0.5f; scaleY = 0.5f
+        animate().alpha(1f).scaleX(1f).scaleY(1f).setDuration(240L)
+            .setInterpolator(OvershootInterpolator(1.4f)).start()
     }
 
     fun setPressHighlightColor(@ColorInt color: Int) {

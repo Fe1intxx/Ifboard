@@ -69,20 +69,28 @@ object ClipboardManager : ClipboardManager.OnPrimaryClipChangedListener,
 
     var transformer: ((String) -> String)? = null
 
+    // 界面在主线程增减，通知在后台线程发：不加锁会在遍历时出错闪退
+    private val listenerLock = Any()
+
     fun addOnUpdateListener(listener: OnClipboardUpdateListener) {
-        onUpdateListeners.add(listener)
+        synchronized(listenerLock) { onUpdateListeners.add(listener) }
     }
 
     fun removeOnUpdateListener(listener: OnClipboardUpdateListener) {
-        onUpdateListeners.remove(listener)
+        synchronized(listenerLock) { onUpdateListeners.remove(listener) }
     }
 
     fun addOnImageListener(listener: OnClipboardImageListener) {
-        onImageListeners.add(listener)
+        synchronized(listenerLock) { onImageListeners.add(listener) }
     }
 
     fun removeOnImageListener(listener: OnClipboardImageListener) {
-        onImageListeners.remove(listener)
+        synchronized(listenerLock) { onImageListeners.remove(listener) }
+    }
+
+    /** SQLite 一条语句最多带 999 个参数：记录很多时分批处理 */
+    private suspend fun inBatches(ids: IntArray, action: suspend (IntArray) -> Unit) {
+        for (start in ids.indices step 500) action(ids.copyOfRange(start, minOf(start + 500, ids.size)))
     }
 
     fun copyPlainText(label: String, text: String) {
@@ -114,11 +122,29 @@ object ClipboardManager : ClipboardManager.OnPrimaryClipChangedListener,
         }
     }
 
+    private val keepPref = AppPrefs.getInstance().clipboard.clipboardKeep
+
+    @Keep
+    private val keepListener = ManagedPreference.OnChangeListener<ClipboardKeep> { _, _ -> pruneExpired() }
+
+    /** 按「剪贴板记录保留多久」清理过期的记录（已固定的不动）；打开键盘剪贴板时也会调用 */
+    fun pruneExpired() {
+        if (!::clbDao.isInitialized) return
+        launch {
+            mutex.withLock {
+                runCatching {
+                    removeOutdated()
+                    updateItemCount()
+                }.onFailure { Timber.w(it, "clipboard prune failed") }
+            }
+        }
+    }
+
     var lastEntry: ClipboardEntry? = null
 
     private fun updateLastEntry(entry: ClipboardEntry) {
         lastEntry = entry
-        onUpdateListeners.forEach { it.onUpdate(entry) }
+        synchronized(listenerLock) { onUpdateListeners.toList() }.forEach { it.onUpdate(entry) }
     }
 
     private fun clearLastEntry(predicate: (ClipboardEntry) -> Boolean) {
@@ -139,6 +165,7 @@ object ClipboardManager : ClipboardManager.OnPrimaryClipChangedListener,
         enabledPref.registerOnChangeListener(enabledListener)
         limitListener.onChange(limitPref.key, limitPref.getValue())
         limitPref.registerOnChangeListener(limitListener)
+        keepPref.registerOnChangeListener(keepListener)
         launch { updateItemCount() }
     }
 
@@ -163,6 +190,16 @@ object ClipboardManager : ClipboardManager.OnPrimaryClipChangedListener,
         clbDao.updateText(id, text)
     }
 
+    /** 彻底删掉内容为 [text] 的记录（令牌之类用完就不该留下的东西） */
+    suspend fun forget(text: String) {
+        val ids = listOfNotNull(clbDao.find(text, false), clbDao.find(text, true)).map { it.id }
+        if (ids.isEmpty()) return
+        clearLastEntry { it.id in ids }
+        clbDao.markAsDeleted(*ids.toIntArray())
+        clbDao.realDelete()
+        updateItemCount()
+    }
+
     suspend fun delete(id: Int) {
         clearLastEntry { it.id == id }
         clbDao.markAsDeleted(id)
@@ -176,18 +213,24 @@ object ClipboardManager : ClipboardManager.OnPrimaryClipChangedListener,
         } else {
             clbDao.findAllIds()
         }
-        clbDao.markAsDeleted(*ids)
+        inBatches(ids) { clbDao.markAsDeleted(*it) }
         updateItemCount()
         return ids
     }
 
     suspend fun undoDelete(vararg ids: Int) {
-        clbDao.undoDelete(*ids)
+        inBatches(ids) { clbDao.undoDelete(*it) }
         updateItemCount()
     }
 
     suspend fun realDelete() {
         clbDao.realDelete()
+    }
+
+    /** 恢复备份前关掉数据库，免得旧的日志文件写进换上来的那份。之后要重启应用 */
+    fun closeForRestore() {
+        clipboardManager.removePrimaryClipChangedListener(this)
+        runCatching { clbDb.close() }.onFailure { Timber.w(it, "close clipboard db") }
     }
 
     suspend fun nukeTable() {
@@ -200,6 +243,9 @@ object ClipboardManager : ClipboardManager.OnPrimaryClipChangedListener,
 
     private val processStartTime = System.currentTimeMillis()
     private var lastClipTimestamp = -1L
+
+    /** 上面那一次是系统通知来的（true），还是弹键盘时自己补读的 */
+    private var lastClipHeard = false
     private var lastClipHash = 0
 
     override fun onPrimaryClipChanged() {
@@ -223,7 +269,9 @@ object ClipboardManager : ClipboardManager.OnPrimaryClipChangedListener,
          */
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
             val timestamp = clip.description.timestamp
-            if (timestamp == lastClipTimestamp) return
+            // 弹键盘时的补读可能抢在系统通知前面：补读过的，通知到了仍要处理一次，否则不会同步给别的设备
+            if (timestamp == lastClipTimestamp && (lastClipHeard || !fromListener)) return
+            lastClipHeard = fromListener
             lastClipTimestamp = timestamp
         } else {
             val timestamp = System.currentTimeMillis()
@@ -244,7 +292,7 @@ object ClipboardManager : ClipboardManager.OnPrimaryClipChangedListener,
                         lastImageMime = mime
                         lastImageTimestamp = ts
                         if (fromListener || ts >= processStartTime - 60_000L) {
-                            onImageListeners.forEach { it.onImage(uri, mime, ts) }
+                            synchronized(listenerLock) { onImageListeners.toList() }.forEach { it.onImage(uri, mime, ts) }
                         }
                         if (fromListener) org.fcitx.fcitx5.android.ifboard.clipsync.ClipSync.onLocalImage(uri, mime)
                     } else if (fromListener) {
@@ -292,9 +340,10 @@ object ClipboardManager : ClipboardManager.OnPrimaryClipChangedListener,
     }
 
     private suspend fun removeOutdated() {
+        keepPref.getValue().cutoff(System.currentTimeMillis())?.let { clbDao.markUnpinnedAsDeletedEarlierThan(it) }
         val toDelete = ClipboardEntry.selectOutdatedIds(clbDao.getAllUnpinned(), limitPref.getValue())
         if (toDelete.isNotEmpty()) {
-            clbDao.markAsDeleted(*toDelete)
+            inBatches(toDelete) { clbDao.markAsDeleted(*it) }
         }
     }
 

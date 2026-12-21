@@ -78,6 +78,11 @@ public sealed partial class ClipboardSyncService
     /// <summary>把文件发给指定设备（传输界面 / 「发送到」）：目标在线就立即发，否则排队等它连上</summary>
     public static void EnqueueSend(IEnumerable<string> paths, string? target = null)
     {
+        if (!Features.TransferEnabled())
+        {
+            RaiseNotify("文件传输已关闭", "如需发送文件，请先在「同步」页开启文件传输。");
+            return;
+        }
         var list = paths.Where(p => !string.IsNullOrWhiteSpace(p)).ToList();
         var files = list.Where(File.Exists).Select(Path.GetFullPath).Distinct(StringComparer.OrdinalIgnoreCase).ToList();
         var dirs = list.Count(Directory.Exists);
@@ -89,10 +94,9 @@ public sealed partial class ClipboardSyncService
         var cur = Current;
         if (cur == null)
         {
-            if (AppSettingsService.Load().ClipboardSyncEnabled)
-                RaiseNotify("剪贴板同步没有运行", $"发送文件和剪贴板同步走同一条加密连接，当前状态：{Status}。请在控制中心检查 WebDAV 账号。");
-            else
-                RaiseNotify("剪贴板同步未开启", "发送文件和剪贴板同步走同一条加密连接，请先在控制中心开启剪贴板同步。");
+            RaiseNotify("还没有连上手机", IsPaired
+                ? $"文件传输没有启动，当前状态：{Status}。请稍后再试，或在控制中心的「同步」页检查。"
+                : "请先在控制中心的「同步」页完成配对。");
             return;
         }
         var targetName = target == null ? "手机" : DeviceRegistry.NameOf(target) ?? "手机";
@@ -150,6 +154,7 @@ public sealed partial class ClipboardSyncService
     /// <summary>有手机在线就开始发；返回是否已开始</summary>
     private bool KickOutbox()
     {
+        if (!Features.TransferEnabled()) return false;
         var started = false;
         List<OutItem> pending;
         lock (PendingSends) pending = PendingSends.ToList();
@@ -378,6 +383,11 @@ public sealed partial class ClipboardSyncService
         if (id.Length < 16 || !id.All(char.IsAsciiHexDigitLower) || sha.Length != 64 || size < 0)
         {
             await Reject("参数错误");
+            return;
+        }
+        if (!Features.TransferEnabled())
+        {
+            await Reject("对方关闭了文件传输");
             return;
         }
         if (s.Incoming.TryRemove(id, out var old)) CloseIncoming(old);

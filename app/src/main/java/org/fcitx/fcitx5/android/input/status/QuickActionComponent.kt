@@ -21,6 +21,7 @@ import org.fcitx.fcitx5.android.core.Action
 import org.fcitx.fcitx5.android.core.SubtypeManager
 import org.fcitx.fcitx5.android.daemon.launchOnReady
 import org.fcitx.fcitx5.android.data.prefs.AppPrefs
+import org.fcitx.fcitx5.android.ifboard.Features
 import org.fcitx.fcitx5.android.ifboard.IfboardSync
 import org.fcitx.fcitx5.android.ifboard.clipsync.ClipSync
 import org.fcitx.fcitx5.android.input.clipboard.ClipboardWindow
@@ -36,6 +37,8 @@ import org.fcitx.fcitx5.android.input.keyboard.KeyboardWindow
 import org.fcitx.fcitx5.android.input.picker.PickerWindow
 import org.fcitx.fcitx5.android.input.status.StatusAreaEntry.Android.Type
 import org.fcitx.fcitx5.android.input.wm.InputWindowManager
+import org.fcitx.fcitx5.android.input.KeyboardPopupMenu
+import org.fcitx.fcitx5.android.input.keyboardMenuContext
 import org.fcitx.fcitx5.android.utils.AppUtil
 import org.fcitx.fcitx5.android.utils.DeviceUtil
 import org.fcitx.fcitx5.android.utils.alpha
@@ -90,10 +93,10 @@ class QuickActionComponent : UniqueComponent<QuickActionComponent>(), Dependent,
     fun androidEntries(): List<StatusAreaEntry.Android> = buildList {
         add(entry(Type.Translate, "翻译", R.drawable.ic_gb_g_translate, inputView.translatePanel.active))
         add(entry(Type.Undo, "撤销", R.drawable.ic_gb_undo))
-        add(entry(Type.Clipboard, context.getString(R.string.clipboard), R.drawable.ic_gb_content_paste))
+        if (Features.clipboardAvailable) add(entry(Type.Clipboard, context.getString(R.string.clipboard), R.drawable.ic_gb_content_paste))
         add(entry(Type.Emoji, "表情", R.drawable.ic_gb_sentiment_satisfied))
         add(entry(Type.Settings, "设置", R.drawable.ic_gb_settings))
-        add(
+        if (Features.dictSyncAvailable) add(
             entry(
                 Type.SyncDict,
                 if (syncing.get()) "正在同步…" else "同步词库",
@@ -109,7 +112,7 @@ class QuickActionComponent : UniqueComponent<QuickActionComponent>(), Dependent,
                 R.drawable.ic_gb_floating_keyboard, floatingKeyboard.getValue()
             )
         )
-        add(
+        if (Features.clipSyncAvailable) add(
             entry(
                 // 菜单里直接显示同步状态：已连电脑 / 网盘中转 / 待机 / 缺账号
                 Type.ClipSync,
@@ -118,7 +121,7 @@ class QuickActionComponent : UniqueComponent<QuickActionComponent>(), Dependent,
                 ClipSync.isEnabled()
             )
         )
-        add(entry(Type.Transfer, "传输文件", R.drawable.ic_baseline_send_24))
+        if (Features.transferAvailable) add(entry(Type.Transfer, "传输文件", R.drawable.ic_baseline_send_24))
         add(entry(Type.AutoSpace, "「. ,」后加空格", R.drawable.ic_baseline_space_bar_24, autoSpaceAfterPeriod.getValue()))
         add(entry(Type.ThemeList, context.getString(R.string.theme), R.drawable.ic_baseline_palette_24))
         add(entry(Type.InputMethod, context.getString(R.string.input_method_options), R.drawable.ic_baseline_language_24))
@@ -197,7 +200,8 @@ class QuickActionComponent : UniqueComponent<QuickActionComponent>(), Dependent,
             activateAction(action)
             return
         }
-        val popup = PopupMenu(context, anchor)
+        val menuContext = context.keyboardMenuContext()
+        val popup = KeyboardPopupMenu(context, anchor)
         val menu = popup.menu
         val hasDivider =
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P && !DeviceUtil.isHMOS && !DeviceUtil.isHonorMagicOS) {
@@ -213,7 +217,7 @@ class QuickActionComponent : UniqueComponent<QuickActionComponent>(), Dependent,
                     groupId++
                 } else {
                     val dividerString = buildSpannedString {
-                        color(context.styledColorCompat(android.R.attr.colorForeground).alpha(0.4f)) {
+                        color(menuContext.styledColorCompat(android.R.attr.colorForeground).alpha(0.4f)) {
                             append("──────────")
                         }
                     }
@@ -309,7 +313,7 @@ class QuickActionComponent : UniqueComponent<QuickActionComponent>(), Dependent,
                 r.onSuccess {
                     androidx.preference.PreferenceManager.getDefaultSharedPreferences(appCtx).edit()
                         .putLong("ifb_webdav_last", System.currentTimeMillis()).apply()
-                    val via = if (IfboardSync.usesCloud()) "经云中转" else "经 WebDAV"
+                    val via = IfboardSync.lastVia(appCtx)
                     toast("词库已同步（$via）：上传 ${it.uploaded} 个，合并 ${it.downloaded} 个（${it.devices.size} 台其他设备）", long = true)
                 }.onFailure {
                     toast(it.message ?: "同步失败", long = true)

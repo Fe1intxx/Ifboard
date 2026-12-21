@@ -9,7 +9,6 @@ import android.content.Intent
 import android.content.pm.PackageManager
 import android.os.Build
 import android.os.Bundle
-import android.view.MotionEvent
 import android.view.View
 import android.view.ViewGroup
 import androidx.activity.viewModels
@@ -28,7 +27,6 @@ import org.fcitx.fcitx5.android.BuildConfig
 import org.fcitx.fcitx5.android.R
 import org.fcitx.fcitx5.android.data.prefs.AppPrefs
 import org.fcitx.fcitx5.android.databinding.ActivityMainBinding
-import org.fcitx.fcitx5.android.ui.common.MonetBackgroundView
 import org.fcitx.fcitx5.android.ui.common.PaddingPreferenceFragment
 import org.fcitx.fcitx5.android.ui.common.WarmPaperUi
 import org.fcitx.fcitx5.android.ui.common.showWarm
@@ -45,21 +43,12 @@ class MainActivity : AppCompatActivity() {
 
     private lateinit var navController: NavController
 
-    private var monetBg: MonetBackgroundView? = null
     private lateinit var toolbarView: androidx.appcompat.widget.Toolbar
-
-    override fun dispatchTouchEvent(ev: MotionEvent): Boolean {
-        when (ev.actionMasked) {
-            MotionEvent.ACTION_DOWN, MotionEvent.ACTION_MOVE -> monetBg?.pauseTemporarily()
-        }
-        return super.dispatchTouchEvent(ev)
-    }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         WarmPaperUi.enableEdgeToEdge(this)
         val binding = ActivityMainBinding.inflate(layoutInflater)
-        monetBg = binding.monetBg
         toolbarView = binding.toolbar
         ViewCompat.setOnApplyWindowInsetsListener(binding.root) { _, windowInsets ->
             val statusBars = windowInsets.getInsets(WindowInsetsCompat.Type.statusBars())
@@ -108,6 +97,8 @@ class MainActivity : AppCompatActivity() {
             dest.label?.let { viewModel.setToolbarTitle(it.toString()) }
             val isHome = dest.hasRoute<SettingsRoute.Index>()
             supportActionBar?.setDisplayHomeAsUpEnabled(!isHome)
+            // 首页的大标题跟着内容一起滚动，不占一条顶栏
+            binding.toolbar.visibility = if (isHome) View.INVISIBLE else View.VISIBLE
             if (dest.hasRoute<SettingsRoute.Theme>()) {
                 viewModel.disableToolbarShadow()
             } else {
@@ -115,7 +106,6 @@ class MainActivity : AppCompatActivity() {
             }
         }
         processIntent(intent)
-        checkNotificationPermission()
         // Ifboard: a page opened from the keyboard menu goes straight back to the app being typed in
         onBackPressedDispatcher.addCallback(this, object : androidx.activity.OnBackPressedCallback(true) {
             override fun handleOnBackPressed() {
@@ -134,8 +124,20 @@ class MainActivity : AppCompatActivity() {
 
     private var routeFromKeyboard = false
 
+    /** 引导页刚要打开：这些弹窗等走完引导回来再问，免得压在下面，引导里还会重复问 */
+    private var setupOpening = false
+    private var notificationAsked = false
+
     override fun onResume() {
         super.onResume()
+        if (setupOpening) {
+            setupOpening = false
+            return
+        }
+        if (!notificationAsked) {
+            notificationAsked = true
+            checkNotificationPermission()
+        }
         promptBackgroundStart()
         if (bgStartDialog?.isShowing != true) promptGrammarModel()
         org.fcitx.fcitx5.android.ifboard.IfboardSync.maybeAutoSync(applicationContext)
@@ -166,11 +168,11 @@ class MainActivity : AppCompatActivity() {
             .setMessage(
                 "万象语法模型能让整句输入的候选更准确，约 400 MB，建议连接 Wi-Fi 后下载。\n\n" +
                         "下载后自动配置好，保存在应用内，以后升级 Ifboard 不用重新下载。" +
-                        "不下载也能正常打字，之后可以在「同步与更新」里随时下载。"
+                        "不下载也能正常打字，之后可以在「词库与联想」里随时下载。"
             )
             .setPositiveButton("下载") { _, _ ->
                 gm.start(this)
-                android.widget.Toast.makeText(this, "已开始下载，进度可在「同步与更新」里查看", android.widget.Toast.LENGTH_LONG).show()
+                android.widget.Toast.makeText(this, "已开始下载，进度可在「词库与联想」里查看", android.widget.Toast.LENGTH_LONG).show()
             }
             .setNegativeButton("暂不") { _, _ -> }
             .setOnDismissListener { sp.edit().putBoolean(gm.PREF_ASKED, true).apply() }
@@ -217,7 +219,8 @@ class MainActivity : AppCompatActivity() {
     private fun processIntent(intent: Intent?) {
         val action = intent?.action ?: return
         when (action) {
-            Intent.ACTION_MAIN -> if (SetupActivity.shouldShowUp()) {
+            Intent.ACTION_MAIN -> if (SetupActivity.shouldShowUp(this)) {
+                setupOpening = true
                 startActivity<SetupActivity>()
             }
             Intent.ACTION_VIEW -> intent.data?.let {

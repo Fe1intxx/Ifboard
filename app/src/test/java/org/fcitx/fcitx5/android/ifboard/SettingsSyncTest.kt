@@ -40,6 +40,10 @@ class SettingsSyncTest {
             contentTypes[clean] = contentType
         }
 
+        override fun delete(path: String) {
+            files.remove(path.trim('/'))
+        }
+
         override fun list(path: String): List<String> {
             val prefix = path.trim('/') + "/"
             return files.keys
@@ -282,18 +286,6 @@ class SettingsSyncTest {
     }
 
     @Test
-    fun bootstrap_ensure_rime_correction_handles_android_public_default_header() {
-        val rimeDir = tmp.newFolder("rime_bootstrap")
-        val flypy = File(rimeDir, "double_pinyin_flypy.custom.yaml")
-        flypy.writeText(
-            "${SettingsSync.ANDROID_DEFAULT_MARKER}\npatch:\n  translator/max_homophones: 8\n"
-        )
-        Bootstrap.ensureRimeCorrection(rimeDir)
-        val updated = flypy.readText()
-        assertTrue(updated.contains("translator/enable_correction: true"))
-    }
-
-    @Test
     fun real_http_webdav_sync_and_error_handling() {
         val storage = ConcurrentHashMap<String, Pair<ByteArray, String>>()
         val server = HttpServer.create(InetSocketAddress("127.0.0.1", 0), 0)
@@ -359,5 +351,24 @@ class SettingsSyncTest {
         } finally {
             server.stop(0)
         }
+    }
+
+    @Test
+    fun completions_edited_on_two_devices_are_merged_line_by_line() {
+        val store = InMemoryRemoteStore()
+        val a = tmp.newFolder("devA"); val b = tmp.newFolder("devB")
+        val sa = File(tmp.newFolder("stA"), "s.json"); val sb = File(tmp.newFolder("stB"), "s.json")
+        val name = WordLearner.MANUAL_FILE
+        val only = setOf(name)
+        fun sync(dir: File, st: File, id: String) = SettingsSync.syncAll(dir, st, store, "Ifb", id, only = only)
+        File(a, name).writeText("mail = one@x.com\naddr = 上海\n")
+        sync(a, sa, "A"); sync(b, sb, "B")
+        // A 删掉 addr 并加一条，B 同时加另一条
+        File(a, name).writeText("mail = one@x.com\nfromA = aaa\n")
+        File(b, name).writeText("mail = one@x.com\naddr = 上海\nfromB = bbb\n")
+        sync(a, sa, "A"); sync(b, sb, "B"); sync(a, sa, "A")
+        val want = setOf("mail = one@x.com", "fromA = aaa", "fromB = bbb")
+        assertEquals(want, File(b, name).readLines().filter { it.isNotBlank() }.toSet())
+        assertEquals(want, File(a, name).readLines().filter { it.isNotBlank() }.toSet())
     }
 }

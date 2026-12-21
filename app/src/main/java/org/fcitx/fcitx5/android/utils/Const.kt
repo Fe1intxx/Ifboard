@@ -7,7 +7,7 @@ package org.fcitx.fcitx5.android.utils
 import org.fcitx.fcitx5.android.BuildConfig
 
 object Const {
-    const val versionName = "${BuildConfig.VERSION_NAME}-${BuildConfig.BUILD_TYPE}"
+    val versionName = if (BuildConfig.DEBUG) "${BuildConfig.VERSION_NAME}-debug" else BuildConfig.VERSION_NAME
     const val githubRepo = "https://github.com/Wlaina/Ifboard"
     const val licenseSpdxId = "LGPL-2.1-or-later"
     const val licenseUrl = "https://www.gnu.org/licenses/old-licenses/lgpl-2.1"

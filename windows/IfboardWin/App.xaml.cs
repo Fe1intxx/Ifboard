@@ -65,14 +65,10 @@ public partial class App : System.Windows.Application
     private static extern bool GetCursorPos(out Win32Point lpPoint);
 
     [DllImport("user32.dll")]
-    private static extern nint MonitorFromPoint(Win32Point pt, uint dwFlags);
-
-    [DllImport("shcore.dll")]
-    private static extern int GetDpiForMonitor(nint hmonitor, int dpiType, out uint dpiX, out uint dpiY);
+    private static extern bool SetWindowPos(nint hWnd, nint after, int x, int y, int cx, int cy, uint flags);
 
     private const int SwRestore = 9;
     private const int AsfwAny = -1;
-    private const uint MonitorDefaultToNearest = 2;
 
     private const string MutexName = @"Local\IfboardWin_SingleInstance_Mutex";
     private const string WakeEventName = @"Local\IfboardWin_WakeWindow_Event";
@@ -98,17 +94,40 @@ public partial class App : System.Windows.Application
     {
         base.OnStartup(e);
 
-        if (e.Args.Any(a => string.Equals(a, "--quit", StringComparison.OrdinalIgnoreCase)))
+        if (Elevation.RelaunchAsNormalUser(e.Args))
         {
-            ForwardArgsToExistingInstance(e.Args);
+            Shutdown();
+            return;
+        }
+        var args = Elevation.StripFlag(e.Args);
+
+        if (args.Any(a => string.Equals(a, "--quit", StringComparison.OrdinalIgnoreCase)))
+        {
+            ForwardArgsToExistingInstance(args);
             Shutdown();
             return;
         }
 
-        _singleMutex = new Mutex(true, MutexName, out var createdNew);
+        InstallCrashHandlers();
+
+        bool createdNew;
+        try
+        {
+            _singleMutex = new Mutex(true, MutexName, out createdNew);
+        }
+        catch (UnauthorizedAccessException)
+        {
+            // 已经有一份以管理员身份运行的在占着：普通权限连不上它，只能告诉用户怎么办
+            if (!args.Any(a => string.Equals(a, "--tray", StringComparison.OrdinalIgnoreCase)))
+                System.Windows.MessageBox.Show(
+                    "Ifboard 已经在以管理员身份运行。\n\n请在任务栏右下角的托盘图标上右键选「退出托盘」，再重新打开。",
+                    "Ifboard", MessageBoxButton.OK, MessageBoxImage.Information);
+            Shutdown();
+            return;
+        }
         if (!createdNew)
         {
-            ForwardArgsToExistingInstance(e.Args);
+            ForwardArgsToExistingInstance(args);
             Shutdown();
             return;
         }
@@ -131,21 +150,20 @@ public partial class App : System.Windows.Application
 
         var settings = AppSettingsService.Load();
         WarmPaperPalette.ApplyToResources(Resources, settings.UiMode);
-        AppSettingsService.SyncAutoStartRegistry(settings.AutoFollowSystemAccentTray);
+        AppSettingsService.RefreshAutoStartPath();
         // 默认不改动系统任务栏；仅当用户主动关闭任务栏图标时，启动时重新应用（防止 Windows 更新后复原）
         if (!settings.ShowTaskbarImeIcon)
             _ = Task.Run(() => RimeProcessService.ApplyTaskbarImeIconState(false));
+        TitleBarTheme.Install();
         EnsureImeIconCustomConfigOnStartup(settings);
         _ = Task.Run(EnsureSelectAllOnStartupAsync);
 
-        ConfigureJumpList();
-        _ = Task.Run(EnsureSendToShortcut);
+        ConfigureJumpList(settings);
+        _ = Task.Run(() => Features.SyncSendToShortcut(settings));
         InitializeTrayIcon();
         OneDriveService.LoadSaved();
         TransferWindow.HookEvents();
-        RegisterClipPanelHotkey();
-        // 启动空闲后静默预创建并预热 Alt+V 剪贴板面板，确保首次按下即刻弹出不闪烁
-        Dispatcher.BeginInvoke(PrewarmClipPanel, DispatcherPriority.ApplicationIdle);
+        SyncClipboardFeatureRuntime(settings);
         // 文件收发的托盘通知；点通知在资源管理器里选中收到的文件
         ClipboardSyncService.Notify += (title, text, path) => Dispatcher.BeginInvoke(() =>
         {
@@ -162,12 +180,12 @@ public partial class App : System.Windows.Application
             };
         SystemEvents.UserPreferenceChanged += OnSystemPreferenceChanged;
         StartBackgroundMaintenance();
-        // 剪贴板同步：仅在用户开启后启动（空闲时只有监听线程，几乎不占资源）
-        if (settings.ClipboardSyncEnabled)
+        // 加密连接：剪贴板同步或文件传输任何一个在用就启动
+        if (Features.ConnectionNeeded(settings))
             _ = StartClipboardSyncThenTrimAsync();
 
-        var startInTray = e.Args.Any(a => string.Equals(a, "--tray", StringComparison.OrdinalIgnoreCase)) || IsSendCommand(e.Args);
-        if (IsSendCommand(e.Args)) ExecuteStartupCommand(e.Args);
+        var startInTray = args.Any(a => string.Equals(a, "--tray", StringComparison.OrdinalIgnoreCase)) || IsSendCommand(args);
+        if (IsSendCommand(args)) ExecuteStartupCommand(args);
         if (startInTray)
         {
             // 冷启动纯托盘模式下延迟裁剪工作集，保持极低后台占用
@@ -175,7 +193,49 @@ public partial class App : System.Windows.Application
         }
         else
         {
-            ExecuteStartupCommand(e.Args);
+            ExecuteStartupCommand(args);
+        }
+    }
+
+    private readonly Queue<long> _recentErrors = new();
+
+    /// <summary>
+    /// 某个按钮或后台任务出错时记日志并继续：托盘程序管着剪贴板和同步，不该因为一次点击失败整个退出。
+    /// 10 秒内连着出错超过 5 次说明已经停不下来，交给系统结束。
+    /// </summary>
+    private void InstallCrashHandlers()
+    {
+        DispatcherUnhandledException += (_, e) =>
+        {
+            LogCrash("界面", e.Exception);
+            var now = Environment.TickCount64;
+            _recentErrors.Enqueue(now);
+            while (_recentErrors.Count > 0 && now - _recentErrors.Peek() > 10_000) _recentErrors.Dequeue();
+            if (_recentErrors.Count > 5) return;
+            e.Handled = true;
+            if (_recentErrors.Count == 1)
+                try { ShowTrayNotification("刚才的操作没有完成", e.Exception.Message, isError: true); } catch { }
+        };
+        AppDomain.CurrentDomain.UnhandledException += (_, e) => LogCrash("致命", e.ExceptionObject as Exception);
+        TaskScheduler.UnobservedTaskException += (_, e) =>
+        {
+            LogCrash("后台", e.Exception);
+            e.SetObserved();
+        };
+    }
+
+    private static void LogCrash(string where, Exception? ex)
+    {
+        try
+        {
+            Directory.CreateDirectory(Paths.IfboardDataDir);
+            var file = Path.Combine(Paths.IfboardDataDir, "error.log");
+            if (File.Exists(file) && new FileInfo(file).Length > 512 * 1024) File.Delete(file);
+            File.AppendAllText(file, $"{DateTime.Now:yyyy-MM-dd HH:mm:ss} v{Paths.AppVersion} [{where}] {ex}\n\n");
+        }
+        catch
+        {
+            // 写不了日志也不能再抛
         }
     }
 
@@ -212,7 +272,7 @@ public partial class App : System.Windows.Application
     /// <summary>启动后在屏幕外预创建并预热剪贴板面板（不抢焦点、不闪烁）</summary>
     private void PrewarmClipPanel()
     {
-        if (_isExplicitExit || _clipPanel != null) return;
+        if (_isExplicitExit || _clipPanel != null || !Features.ClipboardEnabled()) return;
         try
         {
             _clipPanel = new ClipPanelWindow();
@@ -224,9 +284,56 @@ public partial class App : System.Windows.Application
         }
     }
 
+    private void SyncClipboardFeatureRuntime(AppSettings settings)
+    {
+        ClipboardSyncService.SetLocalMonitor(settings.ClipboardFeatureEnabled, Dispatcher);
+        if (settings.ClipboardFeatureEnabled)
+        {
+            if (_hotkey == null)
+                RegisterClipPanelHotkey();
+            if (_clipPanel == null)
+                Dispatcher.BeginInvoke(PrewarmClipPanel, DispatcherPriority.ApplicationIdle);
+        }
+        else
+        {
+            UnregisterClipPanelHotkey();
+            CloseClipPanelIfOpen();
+        }
+    }
+
+    private void UnregisterClipPanelHotkey()
+    {
+        try
+        {
+            if (_hotkey != null)
+            {
+                HotkeyHost.UnregisterHotKey(_hotkey.Handle, 1);
+                _hotkey.DestroyHandle();
+                _hotkey = null;
+            }
+        }
+        catch
+        {
+            _hotkey = null;
+        }
+    }
+
+    public void CloseClipPanelIfOpen()
+    {
+        if (_clipPanel == null) return;
+        try
+        {
+            _clipPanel.AllowClose = true;
+            _clipPanel.Close();
+        }
+        catch { }
+        _clipPanel = null;
+    }
+
     /// <summary>Alt+V 呼出全设备剪贴板面板；被别的程序占用时提示一次</summary>
     private void RegisterClipPanelHotkey()
     {
+        if (_hotkey != null || !Features.ClipboardEnabled()) return;
         const uint MOD_ALT = 0x0001, MOD_NOREPEAT = 0x4000, VK_V = 0x56;
         try
         {
@@ -249,7 +356,7 @@ public partial class App : System.Windows.Application
 
     public void ShowClipPanel()
     {
-        if (_isExplicitExit || _clipPanelToggling) return;
+        if (_isExplicitExit || _clipPanelToggling || !Features.ClipboardEnabled()) return;
         _clipPanelToggling = true;
         try
         {
@@ -273,6 +380,18 @@ public partial class App : System.Windows.Application
     /// <summary>打开（或切到）传输文件窗口；staged 为「发送到」带来的待发文件</summary>
     public void ShowTransferWindow(IReadOnlyCollection<string>? staged)
     {
+        var settings = AppSettingsService.Load();
+        if (!Features.TransferEnabled(settings))
+        {
+            ShowTrayNotification("文件传输已关闭", "如需收发文件，请在「Ifboard 控制中心 → 同步」中开启文件传输。");
+            return;
+        }
+        if (!ClipboardSyncService.IsPaired)
+        {
+            ShowTrayNotification("尚未配对设备", "请先在「Ifboard 控制中心 → 同步」中完成配对。");
+            ShowMainWindow();
+            return;
+        }
         _trimCts?.Cancel();
         if (_transferWindow == null)
         {
@@ -288,6 +407,28 @@ public partial class App : System.Windows.Application
             _transferWindow.Stage(staged);
         }
         ForceForegroundWindow(_transferWindow);
+    }
+
+    public void CloseTransferWindowIfOpen()
+    {
+        if (_transferWindow == null) return;
+        try { _transferWindow.Close(); } catch { }
+        _transferWindow = null;
+    }
+
+    /// <summary>同步开关、剪贴板开关、配对状态或同步配置变化后，同步刷新运行时状态、跳转列表和系统「发送到」入口</summary>
+    public void RefreshFeatureEntries()
+    {
+        var settings = AppSettingsService.Load();
+        SyncClipboardFeatureRuntime(settings);
+        if (!Features.ConnectionNeeded(settings))
+            ClipboardSyncService.Stop();
+        else if (ClipboardSyncService.Current == null)
+            _ = StartClipboardSyncThenTrimAsync();
+        if (!Features.TransferAvailable(settings))
+            CloseTransferWindowIfOpen();
+        ConfigureJumpList(settings);
+        _ = Task.Run(() => Features.SyncSendToShortcut(settings, allowRemoveOutsideInstallDir: true));
     }
 
     public void ShowMainWindow() => ShowMainWindow(startGrammarDownload: false);
@@ -459,6 +600,7 @@ public partial class App : System.Windows.Application
     {
         _isExplicitExit = true;
         ClipboardSyncService.Stop();
+        ClipboardSyncService.SetLocalMonitor(false, Dispatcher);
         try { if (_hotkey != null) { HotkeyHost.UnregisterHotKey(_hotkey.Handle, 1); _hotkey.DestroyHandle(); } } catch { }
         _autoBgTimer?.Stop();
         _autoBgTimer = null;
@@ -521,38 +663,6 @@ public partial class App : System.Windows.Application
             : args.Skip(1);
 
     private string? _lastNotifyPath;
-
-    /// <summary>
-    /// 给当前登录的用户补上资源管理器右键「发送到 → Ifboard 手机」。安装器以管理员身份运行，
-    /// 用别的管理员账号授权安装时快捷方式会建到那个账号里；这里按当前用户再确认一次。
-    /// 只在从安装目录运行时创建，开发构建不动用户的「发送到」菜单。
-    /// </summary>
-    private static void EnsureSendToShortcut()
-    {
-        try
-        {
-            var exe = Environment.ProcessPath;
-            var programFiles = Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles);
-            if (string.IsNullOrEmpty(exe) || !exe.StartsWith(programFiles, StringComparison.OrdinalIgnoreCase)) return;
-            var sendTo = Environment.GetFolderPath(Environment.SpecialFolder.SendTo);
-            if (string.IsNullOrEmpty(sendTo)) return;
-            var lnk = Path.Combine(sendTo, "Ifboard 手机.lnk");
-            if (File.Exists(lnk)) return;
-            var shellType = Type.GetTypeFromProgID("WScript.Shell");
-            if (shellType == null) return;
-            dynamic shell = Activator.CreateInstance(shellType)!;
-            dynamic sc = shell.CreateShortcut(lnk);
-            sc.TargetPath = exe;
-            sc.Arguments = "--send";
-            sc.IconLocation = exe + ",0";
-            sc.Description = "把文件加密发送到手机（Ifboard）";
-            sc.Save();
-        }
-        catch
-        {
-            // 创建失败不影响其他功能
-        }
-    }
 
     private void ExecuteStartupCommand(string[] args)
     {
@@ -703,13 +813,14 @@ public partial class App : System.Windows.Application
         }, ct);
     }
 
-    private void ConfigureJumpList()
+    private void ConfigureJumpList(AppSettings? settings = null)
     {
         try
         {
             var exePath = Process.GetCurrentProcess().MainModule?.FileName ?? Environment.ProcessPath;
             if (string.IsNullOrEmpty(exePath)) return;
 
+            settings ??= AppSettingsService.Load();
             var jumpList = new JumpList();
             jumpList.JumpItems.Add(new JumpTask
             {
@@ -720,27 +831,33 @@ public partial class App : System.Windows.Application
                 IconResourcePath = exePath,
                 CustomCategory = "快捷操作"
             });
+            if (Features.TransferAvailable(settings))
+            {
+                jumpList.JumpItems.Add(new JumpTask
+                {
+                    Title = "传输文件（手机 ⇄ 电脑）",
+                    Description = "选择设备，发送或接收文件",
+                    ApplicationPath = exePath,
+                    Arguments = "--transfer",
+                    IconResourcePath = exePath,
+                    CustomCategory = "快捷操作"
+                });
+            }
+            if (Features.DictSyncAvailable(settings))
+            {
+                jumpList.JumpItems.Add(new JumpTask
+                {
+                    Title = "立即同步词库与设置",
+                    Description = "同步本机词频、个人设置与短语到其他设备",
+                    ApplicationPath = exePath,
+                    Arguments = "--sync",
+                    IconResourcePath = exePath,
+                    CustomCategory = "快捷操作"
+                });
+            }
             jumpList.JumpItems.Add(new JumpTask
             {
-                Title = "传输文件（手机 ⇄ 电脑）",
-                Description = "选择设备，发送或接收文件",
-                ApplicationPath = exePath,
-                Arguments = "--transfer",
-                IconResourcePath = exePath,
-                CustomCategory = "快捷操作"
-            });
-            jumpList.JumpItems.Add(new JumpTask
-            {
-                Title = "同步云端词库与设置（WebDAV）",
-                Description = "导出本机词频与个人设置，并与云端多设备数据合并",
-                ApplicationPath = exePath,
-                Arguments = "--sync",
-                IconResourcePath = exePath,
-                CustomCategory = "快捷操作"
-            });
-            jumpList.JumpItems.Add(new JumpTask
-            {
-                Title = "切换：Claude 陶土橙皮肤",
+                Title = "切换：陶土橙皮肤",
                 Description = "应用默认暖纸陶土橙小狼毫候选窗",
                 ApplicationPath = exePath,
                 Arguments = "--theme-terracotta",
@@ -758,8 +875,8 @@ public partial class App : System.Windows.Application
             });
             jumpList.JumpItems.Add(new JumpTask
             {
-                Title = "重新部署小狼毫（/deploy）",
-                Description = "热重载小狼毫输入方案、词库与外观皮肤",
+                Title = "重新部署小狼毫",
+                Description = "重新加载小狼毫输入方案、词库与外观皮肤",
                 ApplicationPath = exePath,
                 Arguments = "--deploy",
                 IconResourcePath = exePath,
@@ -858,15 +975,33 @@ public partial class App : System.Windows.Application
         Separator MakeSep() => new() { Style = (Style)Resources["WpTraySeparatorStyle"] };
 
         menu.Items.Add(MakeItem("打开 Ifboard 控制中心", ShowMainWindow, bold: true));
+
+        var hasFeatureItem = false;
+        void AddFeatureItem(MenuItem item)
+        {
+            if (!hasFeatureItem)
+            {
+                menu.Items.Add(MakeSep());
+                hasFeatureItem = true;
+            }
+            menu.Items.Add(item);
+        }
+
+        if (Features.TransferAvailable(settings))
+            AddFeatureItem(MakeItem("传输文件…（手机 ⇄ 电脑）", () => ShowTransferWindow(null)));
+        if (Features.ClipPanelAvailable(settings))
+            AddFeatureItem(MakeItem("剪贴板面板（Alt+V）", ShowClipPanel));
+        if (Features.DictSyncAvailable(settings))
+            AddFeatureItem(MakeItem("立即同步词库与设置", () => _ = RunTrayWebDavSyncAsync(), isEnabled: !busy));
+        if (Features.ClipSyncAvailable(settings))
+        {
+            AddFeatureItem(MakeItem(
+                settings.ClipboardSyncEnabled ? $"剪贴板同步：{ClipboardSyncService.Status}" : "剪贴板同步（手机 ⇄ 电脑）",
+                () => _ = ToggleClipboardSyncAsync(), isChecked: settings.ClipboardSyncEnabled));
+        }
+
         menu.Items.Add(MakeSep());
-        menu.Items.Add(MakeItem("传输文件…（手机 ⇄ 电脑）", () => ShowTransferWindow(null)));
-        menu.Items.Add(MakeItem("剪贴板面板（Alt+V）", ShowClipPanel));
-        menu.Items.Add(MakeItem("同步云端词库与设置（WebDAV）", () => _ = RunTrayWebDavSyncAsync(), isEnabled: !busy));
-        menu.Items.Add(MakeItem(
-            settings.ClipboardSyncEnabled ? $"剪贴板同步：{ClipboardSyncService.Status}" : "剪贴板同步（手机 ⇄ 电脑）",
-            () => _ = ToggleClipboardSyncAsync(), isChecked: settings.ClipboardSyncEnabled));
-        menu.Items.Add(MakeSep());
-        menu.Items.Add(MakeItem("重新部署小狼毫（/deploy）", () => _ = SafeDeployFromTrayAsync(), isEnabled: !busy));
+        menu.Items.Add(MakeItem("重新部署小狼毫", () => _ = SafeDeployFromTrayAsync(), isEnabled: !busy));
         menu.Items.Add(MakeSep());
         menu.Items.Add(MakeItem("退出托盘", ExitApplication));
 
@@ -883,47 +1018,17 @@ public partial class App : System.Windows.Application
         _trayMenuHost = menuHost;
         _trayMenu = menu;
 
-        var (scaleX, scaleY) = GetMonitorDpiScale(pt);
-        var dipX = pt.X / scaleX;
-        var dipY = pt.Y / scaleY;
-
-        menuHost.Left = dipX - 1;
-        menuHost.Top = dipY - 1;
         menuHost.Show();
 
+        // 用物理像素摆到光标下：几块屏幕缩放不同时，先换算成 WPF 单位再摆会跑到别的屏幕上
         var hostHwnd = new WindowInteropHelper(menuHost).EnsureHandle();
+        SetWindowPos(hostHwnd, -1, pt.X - 1, pt.Y - 1, 0, 0, 0x0001 | 0x0010); // NOSIZE | NOACTIVATE
         AllowSetForegroundWindow(AsfwAny);
         SetForegroundWindow(hostHwnd);
 
         menu.PlacementTarget = menuHost;
-        menu.Placement = PlacementMode.AbsolutePoint;
-        menu.HorizontalOffset = dipX;
-        menu.VerticalOffset = dipY;
+        menu.Placement = PlacementMode.MousePoint;
         menu.IsOpen = true;
-    }
-
-    private static (double ScaleX, double ScaleY) GetMonitorDpiScale(Win32Point pt)
-    {
-        try
-        {
-            var hMon = MonitorFromPoint(pt, MonitorDefaultToNearest);
-            if (hMon != nint.Zero && GetDpiForMonitor(hMon, 0, out var dpiX, out var dpiY) == 0 && dpiX > 0 && dpiY > 0)
-                return (dpiX / 96.0, dpiY / 96.0);
-        }
-        catch
-        {
-            // 非 Windows 8.1+ 或无 shcore 时回退 GDI DPI
-        }
-
-        try
-        {
-            using var g = Graphics.FromHwnd(nint.Zero);
-            return (Math.Max(1.0, g.DpiX / 96.0), Math.Max(1.0, g.DpiY / 96.0));
-        }
-        catch
-        {
-            return (1.0, 1.0);
-        }
     }
 
     public void ShowTrayNotification(string title, string message, bool isError = false)
@@ -942,7 +1047,8 @@ public partial class App : System.Windows.Application
 
     private void StartBackgroundMaintenance()
     {
-        _autoBgTimer = new DispatcherTimer { Interval = TimeSpan.FromMinutes(30) };
+        // 每 1 分钟检查一次纯内存调度条件，确保固定时间点（HH:mm）与短间隔（30 分钟）准时触发
+        _autoBgTimer = new DispatcherTimer { Interval = TimeSpan.FromMinutes(1) };
         _autoBgTimer.Tick += (_, _) => _ = TryAutoDailySyncAsync();
         _autoBgTimer.Start();
         ClipboardSyncService.CloudFilesChanged += OnCloudFilesChanged;
@@ -982,22 +1088,24 @@ public partial class App : System.Windows.Application
         }
     }
 
+    /// <summary>自动同步失败后隔一阵再试，免得断网时每分钟重连一次；睡眠唤醒后网络还没好也靠它重试</summary>
+    private static readonly TimeSpan AutoSyncRetryDelay = TimeSpan.FromMinutes(10);
+    private long _autoSyncRetryAtTick;
+
     private async Task TryAutoDailySyncAsync()
     {
-        if (_isExplicitExit) return;
+        if (_isExplicitExit || Environment.TickCount64 < _autoSyncRetryAtTick) return;
         var settings = AppSettingsService.Load();
-        if (!settings.AutoSyncDaily) return;
+        if (!Features.SyncEnabled(settings)) return;
 
         var cfg = WebDavService.LoadConfig();
-        if (!CloudStore.Available && (string.IsNullOrWhiteSpace(cfg.User) || string.IsNullOrWhiteSpace(cfg.Password)))
+        if (!WebDavService.IsAnySyncConfigured(cfg, settings))
             return;
 
-        var nowMs = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
-        const long dayMs = 24L * 60 * 60 * 1000;
-        // 升级后第一次：新版本可能多同步了文件（例如个人补全词条），不等 24 小时
         var appVersion = typeof(App).Assembly.GetName().Version?.ToString() ?? "";
-        var upgraded = !string.Equals(settings.LastSyncAppVersion, appVersion, StringComparison.Ordinal);
-        if (!upgraded && cfg.LastSyncUnixMs > 0 && nowMs - cfg.LastSyncUnixMs < dayMs)
+        var lastSyncMs = Math.Max(settings.LastSyncUnixMs, cfg.LastSyncUnixMs);
+        var isMetered = settings.AutoSyncWifiOnly && SyncPolicy.IsMeteredNetwork();
+        if (!SyncPolicy.ShouldAutoSync(settings, lastSyncMs, DateTimeOffset.Now, isMetered, appVersion))
             return;
 
         if (!await OperationGate.WaitAsync(0))
@@ -1006,14 +1114,11 @@ public partial class App : System.Windows.Application
         try
         {
             await WebDavService.SyncUserDbAsync(cfg);
-            var s2 = AppSettingsService.Load();
-            s2.LastSyncAppVersion = appVersion;
-            AppSettingsService.Save(s2);
             await Dispatcher.InvokeAsync(() => _mainWindow?.RefreshExternalState());
         }
         catch
         {
-            // 后台自动同步失败静默忽略，待下次周期或用户手动触发
+            _autoSyncRetryAtTick = Environment.TickCount64 + (long)AutoSyncRetryDelay.TotalMilliseconds;
         }
         finally
         {
@@ -1030,8 +1135,10 @@ public partial class App : System.Windows.Application
 
     private void OnCloudFilesChanged()
     {
-        if (_isExplicitExit || !CloudStore.Available) return;
-        if (!AppSettingsService.Load().AutoSyncDaily) return;
+        var settings = AppSettingsService.Load();
+        if (_isExplicitExit || !CloudStore.Available || !Features.SyncEnabled(settings)) return;
+        if (!settings.AutoSyncDaily || settings.PendingRestoreSyncChoice) return;
+        if (settings.AutoSyncWifiOnly && SyncPolicy.IsMeteredNetwork()) return;
         // 先马上拉一次个人补全词条 / 屏蔽表，完整同步照旧限频
         ScheduleLightSync(TimeSpan.FromSeconds(2), "pull");
         if (Interlocked.Exchange(ref _notifySyncPending, 1) == 1) return;
@@ -1042,7 +1149,9 @@ public partial class App : System.Windows.Application
             await Task.Delay(wait);
             try
             {
-                if (_isExplicitExit || !await OperationGate.WaitAsync(0)) return;
+                var latest = AppSettingsService.Load();
+                if (_isExplicitExit || !Features.SyncEnabled(latest) || latest.PendingRestoreSyncChoice) return;
+                if (!await OperationGate.WaitAsync(0)) return;
                 try
                 {
                     _lastNotifySyncUtc = DateTime.UtcNow;
@@ -1051,7 +1160,7 @@ public partial class App : System.Windows.Application
                 }
                 catch
                 {
-                    // 后台同步失败静默忽略，下次通知或每日同步再来
+                    // 后台同步失败静默忽略，下次通知或自动同步再来
                 }
                 finally
                 {
@@ -1069,8 +1178,6 @@ public partial class App : System.Windows.Application
 
     private FileSystemWatcher? _lightWatcher;
     private CancellationTokenSource? _lightCts;
-    /// <summary>轻量同步自己写文件引起的变动不再触发上传</summary>
-    private DateTime _lightIgnoreUntilUtc = DateTime.MinValue;
 
     private void StartLightWatcher()
     {
@@ -1098,9 +1205,10 @@ public partial class App : System.Windows.Application
     private void OnLightFileChanged(string? name)
     {
         if (name == null || !WebDavService.LightFiles.Contains(name)) return;
-        if (DateTime.UtcNow < _lightIgnoreUntilUtc) return;
-        if (_isExplicitExit || !AppSettingsService.Load().AutoSyncDaily) return;
-        // 记事本保存会连发几次事件：合并成一次
+        if (DateTime.UtcNow < WebDavService.LightFilesIgnoreUntilUtc) return;
+        var s = AppSettingsService.Load();
+        if (_isExplicitExit || !Features.SyncEnabled(s) || !s.AutoSyncDaily || s.PendingRestoreSyncChoice) return;
+        // 记事本或编辑器保存可能连发几次事件：合并成一次
         ScheduleLightSync(TimeSpan.FromSeconds(2), "push");
     }
 
@@ -1117,14 +1225,14 @@ public partial class App : System.Windows.Application
                 if (_isExplicitExit || !await OperationGate.WaitAsync(0)) return;
                 try
                 {
-                    _lightIgnoreUntilUtc = DateTime.MaxValue;
+                    WebDavService.LightFilesIgnoreUntilUtc = DateTime.MaxValue;
                     var res = await WebDavService.SyncLightAsync(cts.Token);
                     if (res != null && res.Downloaded > 0)
                         await Dispatcher.InvokeAsync(() => _mainWindow?.RefreshExternalState());
                 }
                 finally
                 {
-                    _lightIgnoreUntilUtc = DateTime.UtcNow.AddSeconds(3);
+                    WebDavService.LightFilesIgnoreUntilUtc = DateTime.UtcNow.AddSeconds(3);
                     OperationGate.Release();
                 }
             }
@@ -1138,6 +1246,19 @@ public partial class App : System.Windows.Application
 
     private async Task RunTrayWebDavSyncAsync()
     {
+        var settings = AppSettingsService.Load();
+        if (!Features.SyncEnabled(settings))
+        {
+            _trayIcon?.ShowBalloonTip(2500, "Ifboard", "同步总开关已关闭。", WinForms.ToolTipIcon.Info);
+            return;
+        }
+        if (settings.PendingRestoreSyncChoice)
+        {
+            _trayIcon?.ShowBalloonTip(3000, "Ifboard", "刚导入过备份，请在控制中心选择以云端还是以备份为准。", WinForms.ToolTipIcon.Info);
+            await Dispatcher.InvokeAsync(ShowMainWindow);
+            return;
+        }
+
         if (!await OperationGate.WaitAsync(0))
         {
             _trayIcon?.ShowBalloonTip(2500, "Ifboard", "当前已有任务正在执行，请稍后再试。", WinForms.ToolTipIcon.Info);
@@ -1147,9 +1268,9 @@ public partial class App : System.Windows.Application
         try
         {
             var cfg = WebDavService.LoadConfig();
-            if (!CloudStore.Available && (string.IsNullOrWhiteSpace(cfg.User) || string.IsNullOrWhiteSpace(cfg.Password)))
+            if (!WebDavService.IsAnySyncConfigured(cfg, settings))
             {
-                _trayIcon?.ShowBalloonTip(3000, "Ifboard", "尚未配置云中转或 WebDAV，请在控制中心填写。", WinForms.ToolTipIcon.Info);
+                _trayIcon?.ShowBalloonTip(3000, "Ifboard", "尚未配置云同步方式，请在控制中心完成设置。", WinForms.ToolTipIcon.Info);
                 await Dispatcher.InvokeAsync(ShowMainWindow);
                 return;
             }
@@ -1161,7 +1282,7 @@ public partial class App : System.Windows.Application
             if (res.CompletionsSynced) settingsPart += "（含个人补全词条）";
             _trayIcon?.ShowBalloonTip(
                 3000,
-                "Ifboard 云端同步完成",
+                $"Ifboard 同步完成（{res.Via}）",
                 $"词库上传 {res.Uploaded} 份，合并下载 {res.Downloaded} 份{settingsPart}",
                 WinForms.ToolTipIcon.Info
             );
@@ -1193,7 +1314,7 @@ public partial class App : System.Windows.Application
             settings.WeaselTheme = kind;
             AppSettingsService.Save(settings);
             WeaselSkinService.WriteWeaselCustomYaml(settings);
-            await RimeProcessService.DeployAsync();
+            await RimeProcessService.DeployOrThrowAsync();
             await Dispatcher.InvokeAsync(() => _mainWindow?.RefreshExternalState());
         }
         catch (Exception ex)
@@ -1291,7 +1412,7 @@ public partial class App : System.Windows.Application
             var showTaskbarIcon = settings.ShowTaskbarImeIcon;
             await Task.Run(() => RimeProcessService.ApplyTaskbarImeIconState(showTaskbarIcon));
             WeaselSkinService.WriteWeaselCustomYaml(settings);
-            await RimeProcessService.DeployAsync();
+            await RimeProcessService.DeployOrThrowAsync();
             await Dispatcher.InvokeAsync(() => _mainWindow?.RefreshImeIconChecksFromSettings(settings));
             _trayIcon?.ShowBalloonTip(
                 2500,
@@ -1325,6 +1446,7 @@ public partial class App : System.Windows.Application
         settings.ClipboardSyncEnabled = !settings.ClipboardSyncEnabled;
         AppSettingsService.Save(settings);
         var status = await ClipboardSyncService.StartAsync(Dispatcher);
+        RefreshFeatureEntries();
         ScheduleTrayTrim(aggressive: true, delayMs: 15000);
         await Dispatcher.InvokeAsync(() => _mainWindow?.RefreshClipboardSyncUi());
         _trayIcon?.ShowBalloonTip(
@@ -1348,7 +1470,7 @@ public partial class App : System.Windows.Application
             settings.ShowAsciiSwitchTip = !settings.ShowAsciiSwitchTip;
             AppSettingsService.Save(settings);
             WeaselSkinService.WriteWeaselCustomYaml(settings);
-            await RimeProcessService.DeployAsync();
+            await RimeProcessService.DeployOrThrowAsync();
             await Dispatcher.InvokeAsync(() => _mainWindow?.RefreshImeIconChecksFromSettings(settings));
             _trayIcon?.ShowBalloonTip(
                 2500,
@@ -1379,7 +1501,7 @@ public partial class App : System.Windows.Application
 
         try
         {
-            await RimeProcessService.DeployAsync();
+            await RimeProcessService.DeployOrThrowAsync();
             _trayIcon?.ShowBalloonTip(2500, "Ifboard", "小狼毫已重新部署生效。", WinForms.ToolTipIcon.Info);
         }
         catch (Exception ex)
@@ -1416,6 +1538,7 @@ public partial class App : System.Windows.Application
                     {
                         WarmPaperPalette.ApplyToResources(Resources, settings.UiMode);
                         _mainWindow?.RefreshSystemThemePreview();
+                        TitleBarTheme.ApplyAll(settings.UiMode);
                     });
 
                     if (settings.WeaselTheme == ThemePresetKind.SystemAccent && settings.AutoFollowSystemAccentTray)

@@ -41,7 +41,8 @@ object SettingsSync {
         "translator/max_homophones: 8",
         "translator/enable_correction: true",
         "translator/enable_correction: false",
-        "engine/filters/+: [ lua_filter@*ifb_learn ]"
+        "engine/filters/+: [ lua_filter@*ifb_learn ]",
+        "engine/processors/@before 0: lua_processor@*ifb_forget"
     )
 
     enum class Scope(val subdir: String, val files: List<String>) {
@@ -74,6 +75,7 @@ object SettingsSync {
         fun getWithMeta(path: String): RemoteBlob?
         fun put(path: String, bytes: ByteArray, contentType: String = "application/octet-stream")
         fun list(path: String): List<String>
+        fun delete(path: String)
     }
 
     data class MetaEntry(
@@ -150,6 +152,15 @@ object SettingsSync {
         return lines.isNotEmpty() && lines.all { it in legacyPublicLines }
     }
 
+    private val autoLine = Regex("(?m)^\\s*engine/(filters/\\+: *\\[ *]|processors/@before 0: *lua_processor@\\*ifb_forget) *\\r?\\n?")
+
+    private fun sameButAuto(fileName: String, a: ByteArray, b: ByteArray): Boolean {
+        if (!fileName.endsWith(".custom.yaml", ignoreCase = true)) return false
+        fun plain(x: ByteArray) = (stripBomUtf8(x).trimEnd() + "\n")
+            .replace(Regex("lua_filter@\\*ifb_learn *,? *"), "").replace(autoLine, "").replace("\r", "").trimEnd()
+        return plain(a) == plain(b)
+    }
+
     fun decide(
         fileName: String,
         localBytes: ByteArray?,
@@ -161,6 +172,14 @@ object SettingsSync {
         val localEmpty = localBytes == null || isEffectivelyEmpty(fileName, localBytes)
         val remoteEmpty = remoteBytes == null || isEffectivelyEmpty(fileName, remoteBytes)
         val localIsDefault = localBytes != null && isPublicDefault(fileName, localBytes)
+
+        // 词表被用户清空过：同步过的设备之间要把「清空」传过去，不能当成「这边还没有」又把旧词拉回来
+        if (lastSync != null && localEmpty != remoteEmpty && localBytes != null && remoteBytes != null &&
+            isCleared(fileName, if (localEmpty) localBytes else remoteBytes)
+        ) {
+            if (localEmpty && sha256Hex(remoteBytes) == lastSync.sha256) return Decision.UPLOAD_CONFLICT
+            if (remoteEmpty && sha256Hex(localBytes) == lastSync.sha256) return Decision.DOWNLOAD_WITH_BACKUP
+        }
 
         if (remoteEmpty) {
             return if (localEmpty || localIsDefault) Decision.SKIP else Decision.UPLOAD
@@ -174,6 +193,8 @@ object SettingsSync {
         if (localSha == remoteSha) {
             return Decision.IN_SYNC
         }
+        // 只差 Ifboard 自己补上的几行（每台设备都会自己补）：不算改动，否则会互相推来推去
+        if (sameButAuto(fileName, localBytes, remoteBytes)) return Decision.SKIP
         // 新设备或未改动公开默认配置，绝不用本地较新的安装时间覆盖云端个人配置
         if (localIsDefault) {
             return Decision.DOWNLOAD_WITH_BACKUP
@@ -194,6 +215,44 @@ object SettingsSync {
         } else {
             Decision.DOWNLOAD_WITH_BACKUP
         }
+    }
+
+    /** 用户故意清空的词表（写着「已清空」），和刚装好时只有说明文字的空表不同 */
+    internal fun isCleared(fileName: String, bytes: ByteArray) =
+        fileName in MERGE_FILES && CompletionsStore.isCleared(stripBomUtf8(bytes))
+
+    /**
+     * 写回本机。决定怎么合并用的是 [expected]；这期间用户刚好又改了文件就不写，返回 false，留给下一次同步重新合并
+     */
+    private fun replaceLocal(target: File, expected: ByteArray?, bytes: ByteArray): Boolean {
+        synchronized(WordLearner.fileLock) {
+            val now = if (target.isFile && target.canRead()) target.readBytes() else null
+            if (if (now == null) expected != null else !now.contentEquals(expected)) return false
+            writeAtomically(target, bytes, 0L)
+        }
+        if (target.name in MERGE_FILES) WordLearner.onSynced(target)
+        return true
+    }
+
+    /** 一行一条的词表：两台设备都改过时按行合并，不整份取舍 */
+    private val MERGE_FILES = setOf(WordLearner.MANUAL_FILE, WordLearner.BLOCK_FILE)
+
+    /** 上次同步完的内容；合并时靠它分清「别处新增」和「这里删掉」 */
+    private fun baseFile(stateFile: File, fileName: String) = File(stateFile.parentFile, "${stateFile.nameWithoutExtension}_base_$fileName")
+
+    internal fun shouldMerge(
+        fileName: String, local: ByteArray?, remote: ByteArray?, lastSync: LocalSyncRecord?
+    ): Boolean {
+        if (fileName !in MERGE_FILES || local == null || remote == null) return false
+        // 一边是用户清空的：只去掉清空时已经有的词，另一边后来新加的留下。新装、还没有词的不算清空
+        val localEmpty = isEffectivelyEmpty(fileName, local)
+        val remoteEmpty = isEffectivelyEmpty(fileName, remote)
+        if (localEmpty && remoteEmpty) return false
+        if (localEmpty && (lastSync == null || !isCleared(fileName, local))) return false
+        if (remoteEmpty && (lastSync == null || !isCleared(fileName, remote))) return false
+        val l = sha256Hex(local)
+        val r = sha256Hex(remote)
+        return l != r && (lastSync == null || (l != lastSync.sha256 && r != lastSync.sha256))
     }
 
     fun parseMeta(jsonText: String?): MutableMap<String, MetaEntry> {
@@ -331,122 +390,158 @@ object SettingsSync {
         var skipped = 0
         val changed = ArrayList<String>()
 
-        store.mkcol("$baseDir/$SETTINGS_ROOT_DIR")
+        try {
+            store.mkcol("$baseDir/$SETTINGS_ROOT_DIR")
 
-        for (scope in Scope.entries) {
-            if (only != null && scope.files.none { it in only }) continue
-            val remoteDir = "$baseDir/$SETTINGS_ROOT_DIR/${scope.subdir}"
-            store.mkcol(remoteDir)
+            for (scope in Scope.entries) {
+                if (only != null && scope.files.none { it in only }) continue
+                val remoteDir = "$baseDir/$SETTINGS_ROOT_DIR/${scope.subdir}"
+                store.mkcol(remoteDir)
 
-            val metaPath = "$remoteDir/$META_FILE"
-            val metaBlob = store.getWithMeta(metaPath)
-            val metaMap = parseMeta(metaBlob?.bytes?.toString(Charsets.UTF_8))
-            var metaDirty = false
+                val metaPath = "$remoteDir/$META_FILE"
+                val metaBlob = store.getWithMeta(metaPath)
+                val metaMap = parseMeta(metaBlob?.bytes?.toString(Charsets.UTF_8))
+                var metaDirty = false
 
-            for (fileName in scope.files) {
-                if (only != null && fileName !in only) continue
-                val stateKey = "${scope.subdir}/$fileName"
-                val localFile = File(rimeDir, fileName)
-                val localBytes = if (localFile.isFile && localFile.canRead()) localFile.readBytes() else null
-                val localMtime = if (localBytes != null) localFile.lastModified() else 0L
+                for (fileName in scope.files) {
+                    if (only != null && fileName !in only) continue
+                    val stateKey = "${scope.subdir}/$fileName"
+                    val localFile = File(rimeDir, fileName)
+                    val remoteFilePath = "$remoteDir/$fileName"
+                    val remoteBlob = store.getWithMeta(remoteFilePath)
+                    // 等网络回来再读本机的：下载要几秒，先读的话这几秒里的改动会被旧内容盖掉
+                    val localBytes = if (localFile.isFile && localFile.canRead()) localFile.readBytes() else null
+                    val localMtime = if (localBytes != null) localFile.lastModified() else 0L
 
-                val remoteFilePath = "$remoteDir/$fileName"
-                val remoteBlob = store.getWithMeta(remoteFilePath)
-                val remoteBytes = remoteBlob?.bytes
-                val remoteSha = remoteBytes?.let(::sha256Hex)
-                val remoteEffectiveMtime = if (remoteBlob != null && remoteSha != null) {
-                    resolveRemoteEffectiveMtimeMs(remoteSha, remoteBlob.lastModifiedMs, metaMap[fileName])
-                } else {
-                    0L
-                }
-
-                val decision = decide(
-                    fileName = fileName,
-                    localBytes = localBytes,
-                    localMtimeMs = localMtime,
-                    remoteBytes = remoteBytes,
-                    remoteEffectiveMtimeMs = remoteEffectiveMtime,
-                    lastSync = state[stateKey]
-                )
-
-                when (decision) {
-                    Decision.SKIP -> {
-                        skipped++
+                    val remoteBytes = remoteBlob?.bytes
+                    val remoteSha = remoteBytes?.let(::sha256Hex)
+                    val remoteEffectiveMtime = if (remoteBlob != null && remoteSha != null) {
+                        resolveRemoteEffectiveMtimeMs(remoteSha, remoteBlob.lastModifiedMs, metaMap[fileName])
+                    } else {
+                        0L
                     }
-                    Decision.IN_SYNC -> {
-                        val sha = sha256Hex(localBytes!!)
-                        val rec = LocalSyncRecord(sha, localMtime, remoteEffectiveMtime)
-                        if (state[stateKey] != rec) {
-                            state[stateKey] = rec
-                            stateDirty = true
+
+                    val decision = decide(
+                        fileName = fileName,
+                        localBytes = localBytes,
+                        localMtimeMs = localMtime,
+                        remoteBytes = remoteBytes,
+                        remoteEffectiveMtimeMs = remoteEffectiveMtime,
+                        lastSync = state[stateKey]
+                    )
+
+                    if (shouldMerge(fileName, localBytes, remoteBytes, state[stateKey])) {
+                        val base = baseFile(stateFile, fileName).takeIf { it.isFile }?.readBytes()
+                            ?.takeIf { sha256Hex(it) == state[stateKey]?.sha256 }
+                        val merged = CompletionsStore.merge(
+                            base?.let(::stripBomUtf8), stripBomUtf8(localBytes!!), stripBomUtf8(remoteBytes!!)
+                        ).toByteArray(Charsets.UTF_8)
+                        val sha = sha256Hex(merged)
+                        backupBytes(rimeDir, fileName, localBytes, "local", nowMs)
+                        backedUp++
+                        if (sha != sha256Hex(localBytes)) {
+                            if (!replaceLocal(localFile, localBytes, merged)) continue
+                            downloaded++
                         }
-                        if (metaMap[fileName]?.sha256 != sha) {
-                            val ts = if (remoteEffectiveMtime > 0L) remoteEffectiveMtime else localMtime.takeIf { it > 0L } ?: nowMs
-                            metaMap[fileName] = MetaEntry(sha, ts, localBytes.size, deviceId)
+                        val ts = localFile.lastModified().takeIf { it > 0L } ?: nowMs
+                        if (sha != remoteSha) {
+                            store.put(remoteFilePath, merged, contentTypeFor(fileName))
+                            metaMap[fileName] = MetaEntry(sha, ts, merged.size, deviceId)
                             metaDirty = true
+                            uploaded++
+                        }
+                        state[stateKey] = LocalSyncRecord(sha, localFile.lastModified(), ts)
+                        stateDirty = true
+                        changed += fileName
+                        runCatching { writeAtomically(baseFile(stateFile, fileName), merged, 0L) }
+                        continue
+                    }
+
+                    when (decision) {
+                        Decision.SKIP -> {
+                            skipped++
+                        }
+                        Decision.IN_SYNC -> {
+                            val sha = sha256Hex(localBytes!!)
+                            val rec = LocalSyncRecord(sha, localMtime, remoteEffectiveMtime)
+                            if (state[stateKey] != rec) {
+                                state[stateKey] = rec
+                                stateDirty = true
+                            }
+                            if (metaMap[fileName]?.sha256 != sha) {
+                                val ts = if (remoteEffectiveMtime > 0L) remoteEffectiveMtime else localMtime.takeIf { it > 0L } ?: nowMs
+                                metaMap[fileName] = MetaEntry(sha, ts, localBytes.size, deviceId)
+                                metaDirty = true
+                            }
+                        }
+                        Decision.UPLOAD -> {
+                            val bytes = localBytes!!
+                            val sha = sha256Hex(bytes)
+                            val ts = localMtime.takeIf { it > 0L } ?: nowMs
+                            store.put(remoteFilePath, bytes, contentTypeFor(fileName))
+                            metaMap[fileName] = MetaEntry(sha, ts, bytes.size, deviceId)
+                            metaDirty = true
+                            state[stateKey] = LocalSyncRecord(sha, localMtime, ts)
+                            stateDirty = true
+                            uploaded++
+                            changed += fileName
+                        }
+                        Decision.UPLOAD_CONFLICT -> {
+                            if (remoteBytes != null && !isEffectivelyEmpty(fileName, remoteBytes)) {
+                                backupBytes(rimeDir, fileName, remoteBytes, "remote", nowMs)
+                                backedUp++
+                            }
+                            val bytes = localBytes!!
+                            val sha = sha256Hex(bytes)
+                            val ts = localMtime.takeIf { it > 0L } ?: nowMs
+                            store.put(remoteFilePath, bytes, contentTypeFor(fileName))
+                            metaMap[fileName] = MetaEntry(sha, ts, bytes.size, deviceId)
+                            metaDirty = true
+                            state[stateKey] = LocalSyncRecord(sha, localMtime, ts)
+                            stateDirty = true
+                            uploaded++
+                            changed += fileName
+                        }
+                        Decision.DOWNLOAD -> {
+                            val bytes = remoteBytes!!
+                            val sha = remoteSha!!
+                            // 保留当前写入时间而不回拨为旧的远端 mtime，确保 librime 部署时识别源文件更新并重编译 build/*
+                            if (!replaceLocal(localFile, localBytes, bytes)) continue
+                            state[stateKey] = LocalSyncRecord(sha, localFile.lastModified(), remoteEffectiveMtime)
+                            stateDirty = true
+                            downloaded++
+                            changed += fileName
+                        }
+                        Decision.DOWNLOAD_WITH_BACKUP -> {
+                            if (localBytes != null && !isEffectivelyEmpty(fileName, localBytes)) {
+                                backupBytes(rimeDir, fileName, localBytes, "local", nowMs)
+                                backedUp++
+                            }
+                            val bytes = remoteBytes!!
+                            val sha = remoteSha!!
+                            if (!replaceLocal(localFile, localBytes, bytes)) continue
+                            state[stateKey] = LocalSyncRecord(sha, localFile.lastModified(), remoteEffectiveMtime)
+                            stateDirty = true
+                            downloaded++
+                            changed += fileName
                         }
                     }
-                    Decision.UPLOAD -> {
-                        val bytes = localBytes!!
-                        val sha = sha256Hex(bytes)
-                        val ts = localMtime.takeIf { it > 0L } ?: nowMs
-                        store.put(remoteFilePath, bytes, contentTypeFor(fileName))
-                        metaMap[fileName] = MetaEntry(sha, ts, bytes.size, deviceId)
-                        metaDirty = true
-                        state[stateKey] = LocalSyncRecord(sha, localMtime, ts)
-                        stateDirty = true
-                        uploaded++
-                        changed += fileName
-                    }
-                    Decision.UPLOAD_CONFLICT -> {
-                        if (remoteBytes != null && !isEffectivelyEmpty(fileName, remoteBytes)) {
-                            backupBytes(rimeDir, fileName, remoteBytes, "remote", nowMs)
-                            backedUp++
+                    if (fileName in MERGE_FILES && localFile.isFile) runCatching {
+                        val base = baseFile(stateFile, fileName)
+                        val now = localFile.readBytes()
+                        if (sha256Hex(now) == state[stateKey]?.sha256 && (!base.isFile || !base.readBytes().contentEquals(now))) {
+                            writeAtomically(base, now, 0L)
                         }
-                        val bytes = localBytes!!
-                        val sha = sha256Hex(bytes)
-                        val ts = localMtime.takeIf { it > 0L } ?: nowMs
-                        store.put(remoteFilePath, bytes, contentTypeFor(fileName))
-                        metaMap[fileName] = MetaEntry(sha, ts, bytes.size, deviceId)
-                        metaDirty = true
-                        state[stateKey] = LocalSyncRecord(sha, localMtime, ts)
-                        stateDirty = true
-                        uploaded++
-                        changed += fileName
-                    }
-                    Decision.DOWNLOAD -> {
-                        val bytes = remoteBytes!!
-                        val sha = remoteSha!!
-                        // 保留当前写入时间而不回拨为旧的远端 mtime，确保 librime 部署时识别源文件更新并重编译 build/*
-                        writeAtomically(localFile, bytes, 0L)
-                        state[stateKey] = LocalSyncRecord(sha, localFile.lastModified(), remoteEffectiveMtime)
-                        stateDirty = true
-                        downloaded++
-                        changed += fileName
-                    }
-                    Decision.DOWNLOAD_WITH_BACKUP -> {
-                        if (localBytes != null && !isEffectivelyEmpty(fileName, localBytes)) {
-                            backupBytes(rimeDir, fileName, localBytes, "local", nowMs)
-                            backedUp++
-                        }
-                        val bytes = remoteBytes!!
-                        val sha = remoteSha!!
-                        writeAtomically(localFile, bytes, 0L)
-                        state[stateKey] = LocalSyncRecord(sha, localFile.lastModified(), remoteEffectiveMtime)
-                        stateDirty = true
-                        downloaded++
-                        changed += fileName
                     }
                 }
-            }
 
-            if (metaDirty) {
-                store.put(metaPath, serializeMeta(metaMap).toByteArray(Charsets.UTF_8), "application/json")
+                if (metaDirty) {
+                    store.put(metaPath, serializeMeta(metaMap).toByteArray(Charsets.UTF_8), "application/json")
+                }
             }
-        }
-
-        if (stateDirty) {
-            saveState(stateFile, state)
+        } finally {
+            // 中途断网也要记下已经同步好的几份：不然下次会把它们当成两边都改过，按时间取舍
+            if (stateDirty) saveState(stateFile, state)
         }
 
         return SyncOutcome(uploaded = uploaded, downloaded = downloaded, backedUp = backedUp, skipped = skipped, changedFiles = changed)

@@ -118,6 +118,8 @@ class PagedCandidatesUi(
         layoutManager = candidatesLayoutManager
         overScrollMode = View.OVER_SCROLL_NEVER
         itemAnimator = null
+        // 默认只留 5 个格子，每次按键都要重建其余的
+        recycledViewPool.setMaxRecycledViews(0, 12)
     }
 
     @SuppressLint("NotifyDataSetChanged")

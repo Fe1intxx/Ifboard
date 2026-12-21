@@ -26,6 +26,14 @@ foreach ($d in $dirsToCopy) {
     if (-not (Test-Path $src)) { throw "缺少上游目录: $src" }
     Copy-Item -Path $src -Destination (Join-Path $stageDir $d) -Recurse -Force
 }
+# 随包的雾凇中文词典优先用单独存放的官方最新版（..\..\rime-ice-dicts，由 GitHub 下载并核对过），不动电脑上自己用的 Rime 目录
+$iceDicts = if ($env:RIME_ICE_DICTS) { $env:RIME_ICE_DICTS } else { Join-Path (Split-Path $RepoRoot -Parent | Split-Path -Parent) "rime-ice-dicts" }
+if (Test-Path (Join-Path $iceDicts "cn_dicts")) {
+    foreach ($n in @("8105", "41448", "base", "ext", "others", "tencent")) {
+        Copy-Item -Path (Join-Path $iceDicts "cn_dicts\$n.dict.yaml") -Destination (Join-Path $stageDir "cn_dicts") -Force
+    }
+    Write-Host "[Ifboard Stage] 雾凇中文词典使用 $iceDicts" -ForegroundColor Cyan
+}
 
 # 2. 复制纯净上游单文件
 $filesToCopy = @(
@@ -46,9 +54,31 @@ foreach ($f in $filesToCopy) {
     Copy-Item -Path $src -Destination (Join-Path $stageDir $f) -Force
 }
 
+# 本机换成万象词库时，rime_ice.dict.yaml 已被替换：打包必须用备份的雾凇原文件
+$dictPath = Join-Path $stageDir "rime_ice.dict.yaml"
+if (Select-String -Path $dictPath -Pattern "^# Ifboard: wanxiang dictionary" -Quiet) {
+    $orig = Join-Path $RimeIceSource "rime_ice.dict.yaml.ifb_orig"
+    if (-not (Test-Path $orig)) { throw "本机正在用万象词库，且找不到雾凇原文件: $orig" }
+    Copy-Item -Path $orig -Destination $dictPath -Force
+}
+
 # 3. 补齐雾凇全拼主方案 rime_ice.schema.yaml
 if (-not (Test-Path $RimeIceSchemaSource)) { throw "缺少 rime_ice.schema.yaml: $RimeIceSchemaSource" }
 Copy-Item -Path $RimeIceSchemaSource -Destination (Join-Path $stageDir "rime_ice.schema.yaml") -Force
+
+# 自学习脚本：以仓库里的正本为准（上面从本机小狼毫拷来的可能是旧版）
+Copy-Item -Path (Join-Path (Split-Path $RepoRoot -Parent) "ifboard\data\lua\*.lua") -Destination (Join-Path $stageDir "lua") -Force
+
+# 3b. 其余双拼与墨奇音形：和安卓端用仓库里的同一份（默认不启用，在控制中心里选）
+$extraSchemas = Join-Path (Split-Path $RepoRoot -Parent) "ifboard\data\schemas"
+Copy-Item -Path (Join-Path $extraSchemas "*.schema.yaml") -Destination $stageDir -Force
+Copy-Item -Path (Join-Path $extraSchemas "moqi\*.yaml") -Destination $stageDir -Force
+Copy-Item -Path (Join-Path $extraSchemas "moqi\moqi_dicts") -Destination (Join-Path $stageDir "moqi_dicts") -Recurse -Force
+New-Item -ItemType Directory -Path (Join-Path $stageDir "lua\sbxlm") -Force | Out-Null
+Copy-Item -Path (Join-Path $extraSchemas "moqi\lua\sbxlm\*.lua") -Destination (Join-Path $stageDir "lua\sbxlm") -Force
+foreach ($n in @("LICENSE.moqi", "LICENSE.sbsrf")) {
+    Copy-Item -Path (Join-Path $extraSchemas "moqi\$n") -Destination (Join-Path $stageDir $n) -Force
+}
 
 # 4. 万象语法模型（wanxiang-lts-zh-hans.gram，约 400 MB）不再内置到安装包，改为控制中心按需下载
 Write-Host "[Ifboard Stage] 跳过内置 wanxiang-lts-zh-hans.gram（安装包瘦身，改为程序内可选下载）" -ForegroundColor DarkGray

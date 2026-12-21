@@ -26,6 +26,7 @@ public static class WebDavService
         "default.custom.yaml",
         "double_pinyin_flypy.custom.yaml",
         "rime_ice.custom.yaml",
+        .. RimeSchemaCatalog.OtherDoublePinyin.Select(id => id + ".custom.yaml"),
         "weasel.custom.yaml",
         "custom_phrase.txt",
         "custom_phrase_double.txt",
@@ -187,7 +188,7 @@ public static class WebDavService
 
     public static async Task<string> TestConnectionAsync(WebDavConfig cfg, CancellationToken ct = default)
     {
-        ValidateConfig(cfg);
+        var urlCheck = ValidateConfig(cfg);
         using var http = CreateClient(cfg);
         var baseUrl = await EnsureMkcolPathAsync(http, cfg, ct);
         var items = await PropFindAsync(http, baseUrl, ct);
@@ -196,42 +197,305 @@ public static class WebDavService
             .Select(i => i.Name)
             .OrderBy(n => n, StringComparer.OrdinalIgnoreCase)
             .ToList();
-        var hasProfile = items.Any(i => i.IsDirectory && i.Name == "_pc_profile");
-        var touchSamples = await TryReadRemoteTouchModelSamplesAsync(http, baseUrl, ct);
         var store = new WebDavSettingsRemoteStore(http, baseUrl);
         var cloudSettings = 0;
         try { cloudSettings = await SettingsSyncEngine.CountCloudSettingsAsync(store, ct); } catch { }
         var listStr = deviceNames.Count > 0 ? $"（{string.Join(" · ", deviceNames)}）" : "";
-        var touchStr = touchSamples > 0 ? $" · 手机触摸习惯（{touchSamples} 样本）" : "";
         var settingsStr = cloudSettings > 0 ? $" · 云端设置（{cloudSettings} 项）" : "";
-        return hasProfile
-            ? $"连接成功：云端已存在 {deviceNames.Count} 台同步设备{listStr} 与个人配置快照{touchStr}{settingsStr}"
-            : $"连接成功：云端已存在 {deviceNames.Count} 台同步设备{listStr}{touchStr}{settingsStr}";
+        var warnStr = urlCheck.IsPlaintextLanWarning ? "（注意：当前使用 http://，密码会明文传输）" : "";
+        return $"WebDAV 连接成功：云端已有 {deviceNames.Count} 台同步设备{listStr}{settingsStr}{warnStr}";
+    }
+
+    public static async Task<string> TestOneDriveSyncAsync(CancellationToken ct = default)
+    {
+        var od = OneDriveService.Current
+            ?? throw new InvalidOperationException("请先登录 OneDrive 账号。");
+        var store = new OneDriveRemoteStore(od);
+        await store.EnsureDirAsync("", ct);
+        var dirs = await store.ListDirsAsync("", ct);
+        var deviceNames = dirs
+            .Where(n => !n.StartsWith("_", StringComparison.Ordinal) && !n.StartsWith(".", StringComparison.Ordinal))
+            .OrderBy(n => n, StringComparer.OrdinalIgnoreCase)
+            .ToList();
+        var cloudSettings = 0;
+        try { cloudSettings = await SettingsSyncEngine.CountCloudSettingsAsync(store, ct); } catch { }
+        var listStr = deviceNames.Count > 0 ? $"（{string.Join(" · ", deviceNames)}）" : "";
+        var settingsStr = cloudSettings > 0 ? $" · 云端设置（{cloudSettings} 项）" : "";
+        return $"OneDrive 连接成功（{od.Account}）：云端已有 {deviceNames.Count} 台同步设备{listStr}{settingsStr}";
     }
 
     private static string CloudMigratedFlag => Path.Combine(Paths.IfboardDataDir, "cf-store-migrated");
-    private static string CloudSettingsStateFile => Path.Combine(Paths.IfboardDataDir, "settings_sync_state_cf.json");
+    internal static string CloudSettingsStateFile => Path.Combine(Paths.IfboardDataDir, "settings_sync_state_cf.json");
+    internal static string OneDriveSettingsStateFile => Path.Combine(Paths.IfboardDataDir, "settings_sync_state_od.json");
+    internal const long BackupIntervalMs = 7L * 24 * 60 * 60 * 1000;
+
+    /// <summary>WebDAV 是否已配好账号与密码</summary>
+    public static bool IsBackupConfigured(WebDavConfig? cfg = null)
+    {
+        cfg ??= LoadConfig();
+        return !string.IsNullOrWhiteSpace(cfg.User) && !string.IsNullOrWhiteSpace(cfg.Password);
+    }
+
+    /// <summary>当前主同步或备用同步至少配好了一个云渠道（Cloudflare / WebDAV / OneDrive）</summary>
+    public static bool IsAnySyncConfigured(WebDavConfig? cfg = null, AppSettings? settings = null)
+    {
+        settings ??= AppSettingsService.Load();
+        if (!settings.SyncFeatureEnabled) return false;
+        cfg ??= LoadConfig();
+        var isPaired = ClipboardSyncService.IsPaired;
+        var odReady = OneDriveService.Current != null;
+        var primary = SyncPolicy.ResolvePrimaryMethod(settings, cfg, isPaired, odReady);
+        var backup = SyncPolicy.ResolveBackupMethod(settings, cfg, isPaired, odReady);
+        return SyncPolicy.IsMethodConfigured(primary, settings, cfg, isPaired, odReady) ||
+               (backup != SyncPolicy.BackupNone && SyncPolicy.IsMethodConfigured(backup, settings, cfg, isPaired, odReady));
+    }
+
+    /// <summary>上一次同步实际走的通道，给界面显示</summary>
+    public static string LastSyncVia(AppSettings? settings = null)
+    {
+        settings ??= AppSettingsService.Load();
+        if (!string.IsNullOrWhiteSpace(settings.LastSyncVia))
+        {
+            return settings.LastSyncVia switch
+            {
+                "网盘" => "WebDAV",
+                "备用网盘" => "备用 WebDAV",
+                _ => settings.LastSyncVia!
+            };
+        }
+        return SyncPolicy.MethodDisplayName(SyncPolicy.ResolvePrimaryMethod(settings));
+    }
+
+    /// <summary>清空全部本机同步进度记录（用于导入备份后防止旧数据静默覆盖云端）</summary>
+    public static void ClearSyncProgress(string? dataDir = null)
+    {
+        var dir = dataDir ?? Paths.IfboardDataDir;
+        foreach (var name in new[] { "settings_sync_state.json", "settings_sync_state_cf.json", "settings_sync_state_od.json" })
+        {
+            var p = Path.Combine(dir, name);
+            try { if (File.Exists(p)) File.Delete(p); } catch { }
+        }
+    }
+
+    /// <summary>按当前主同步方式创建远端存储（给云端备份与恢复共用）；若主同步未配好或为仅局域网则返回 null</summary>
+    public static async Task<(SettingsSyncEngine.IRemoteStore Store, IDisposable? Cleanup, string Label)?> OpenPrimaryStoreAsync(
+        AppSettings settings,
+        WebDavConfig cfg,
+        CancellationToken ct)
+    {
+        var method = SyncPolicy.ResolvePrimaryMethod(settings, cfg, ClipboardSyncService.IsPaired, OneDriveService.Current != null);
+        switch (method)
+        {
+            case SyncPolicy.MethodCloudflare:
+            {
+                var cloud = CloudStore.TryCreate();
+                if (cloud == null) return null;
+                return (cloud, cloud, "Cloudflare");
+            }
+            case SyncPolicy.MethodWebDav:
+            {
+                if (!IsBackupConfigured(cfg) || !SyncPolicy.ValidateWebDavUrl(cfg.Url).IsValid) return null;
+                var http = CreateClient(cfg);
+                try
+                {
+                    var root = await EnsureMkcolPathAsync(http, cfg, ct);
+                    return (new WebDavSettingsRemoteStore(http, root), http, "WebDAV");
+                }
+                catch
+                {
+                    http.Dispose();
+                    throw;
+                }
+            }
+            case SyncPolicy.MethodOneDrive:
+            {
+                var od = OneDriveService.Current;
+                if (od == null) return null;
+                var store = new OneDriveRemoteStore(od);
+                await store.EnsureDirAsync("", ct);
+                return (store, null, "OneDrive");
+            }
+            default:
+                return null;
+        }
+    }
 
     /// <summary>
-    /// 「立即同步」与每日自动同步的统一入口：填了云中转地址并且已配对 → Cloudflare；否则 WebDAV。
-    /// 第一次走 Cloudflare 时，先从 WebDAV 拉旧数据合并到本机，再整体写进 Cloudflare。
+    /// 主同步 + 备用同步调度核心（供 SyncUserDbAsync 与单元测试共用）：
+    /// · 配了主同步就先走主同步；失败且备用已配好时自动改走备用；
+    /// · 取消操作（ct.IsCancellationRequested）绝不触发回落；
+    /// · 主同步正常时，若距上次备用同步超过 7 天，顺带静默同步一次备用（备用失败不影响主结果）。
+    /// </summary>
+    internal static async Task<SyncResult> ExecuteWithFallbackAsync(
+        bool hasPrimary,
+        bool hasBackup,
+        long lastBackupUnixMs,
+        long nowUnixMs,
+        Func<CancellationToken, Task<SyncResult>> runPrimary,
+        Func<CancellationToken, Task<SyncResult>> runBackup,
+        Action<string> setLastVia,
+        Action<long> setLastBackupUnixMs,
+        IProgress<string>? progress = null,
+        CancellationToken ct = default,
+        string primaryVia = "Cloudflare",
+        string backupVia = "WebDAV",
+        string backupFallbackVia = "备用 WebDAV")
+    {
+        if (!hasPrimary)
+        {
+            var webRes = await runBackup(ct);
+            setLastBackupUnixMs(nowUnixMs);
+            setLastVia(backupVia);
+            return webRes with { Via = backupVia };
+        }
+
+        SyncResult primaryRes;
+        try
+        {
+            primaryRes = await runPrimary(ct);
+        }
+        catch (OperationCanceledException) when (ct.IsCancellationRequested)
+        {
+            throw;
+        }
+        catch (Exception)
+        {
+            if (!hasBackup) throw;
+            progress?.Report($"{primaryVia} 连接失败，自动改走{backupFallbackVia}…");
+            var fallbackRes = await runBackup(ct);
+            setLastBackupUnixMs(nowUnixMs);
+            setLastVia(backupFallbackVia);
+            return fallbackRes with { Via = backupFallbackVia };
+        }
+
+        setLastVia(primaryVia);
+        if (hasBackup && nowUnixMs - lastBackupUnixMs > BackupIntervalMs)
+        {
+            try
+            {
+                await runBackup(ct);
+                setLastBackupUnixMs(nowUnixMs);
+            }
+            catch (OperationCanceledException) when (ct.IsCancellationRequested)
+            {
+                throw;
+            }
+            catch
+            {
+                // 每周顺带备份失败不影响主同步结果
+            }
+        }
+        return primaryRes with { Via = primaryVia };
+    }
+
+    /// <summary>
+    /// 「立即同步」与自动同步的统一入口：
+    /// 按 ifb_sync_method（cloudflare / webdav / onedrive / lan）走主同步，
+    /// 按 ifb_sync_backup（none / webdav / onedrive）在主同步失败时回落并在主同步正常时每 7 天顺带同步一次。
     /// </summary>
     public static async Task<SyncResult> SyncUserDbAsync(
         WebDavConfig cfg,
         IProgress<string>? progress = null,
-        CancellationToken ct = default)
+        CancellationToken ct = default,
+        SettingsSyncEngine.ConflictStrategy strategy = SettingsSyncEngine.ConflictStrategy.Default)
     {
-        using var cloud = CloudStore.TryCreate();
-        if (cloud == null) return await SyncUserDbWebDavAsync(cfg, progress, ct);
+        var settings = AppSettingsService.Load();
+        if (!settings.SyncFeatureEnabled)
+            throw new InvalidOperationException("同步总开关已关闭。");
 
-        var webDavReady = !string.IsNullOrWhiteSpace(cfg.User) && !string.IsNullOrWhiteSpace(cfg.Password);
+        var isPaired = ClipboardSyncService.IsPaired;
+        var odReady = OneDriveService.Current != null;
+        var primaryMethod = SyncPolicy.ResolvePrimaryMethod(settings, cfg, isPaired, odReady);
+        var backupMethod = SyncPolicy.ResolveBackupMethod(settings, cfg, isPaired, odReady);
+
+        var hasPrimary = SyncPolicy.IsMethodConfigured(primaryMethod, settings, cfg, isPaired, odReady);
+        var hasBackup = backupMethod != SyncPolicy.BackupNone &&
+                        SyncPolicy.IsMethodConfigured(backupMethod, settings, cfg, isPaired, odReady);
+
+        if (!hasPrimary && !hasBackup)
+        {
+            throw new InvalidOperationException(primaryMethod == SyncPolicy.MethodLan
+                ? "当前主同步方式为「仅局域网」，不进行云端词库同步。如需云端同步，请更换同步方式或配置备用同步。"
+                : $"当前主同步（{SyncPolicy.MethodDisplayName(primaryMethod)}）尚未配好，请先完成配置。");
+        }
+
+        var nowMs = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
+        var primaryLabel = primaryMethod switch
+        {
+            SyncPolicy.MethodCloudflare => "Cloudflare",
+            SyncPolicy.MethodWebDav => "WebDAV",
+            SyncPolicy.MethodOneDrive => "OneDrive",
+            _ => "WebDAV"
+        };
+        var backupLabel = backupMethod == SyncPolicy.BackupOneDrive ? "OneDrive" : "WebDAV";
+        var backupFallbackLabel = backupMethod == SyncPolicy.BackupOneDrive ? "备用 OneDrive" : "备用 WebDAV";
+
+        Task<SyncResult> RunMethod(string method, CancellationToken token, SettingsSyncEngine.ConflictStrategy how) => method switch
+        {
+            SyncPolicy.MethodCloudflare => SyncUserDbCloudAsync(cfg, IsBackupConfigured(cfg) && SyncPolicy.ValidateWebDavUrl(cfg.Url).IsValid, progress, token, how),
+            SyncPolicy.MethodWebDav => SyncUserDbWebDavAsync(cfg, progress, token, how),
+            SyncPolicy.MethodOneDrive => SyncUserDbOneDriveAsync(progress, token, how),
+            _ => throw new InvalidOperationException("当前同步方式不支持云端词库同步。")
+        };
+
+        // 主同步成功后顺带写的备用只是它的副本：以刚同步好的本机为准，
+        // 不然备用里的旧内容会反过来盖掉刚从主同步拿到的新设置。主同步失败改走备用时仍按用户选的来
+        var primaryOk = false;
+        var result = await ExecuteWithFallbackAsync(
+            hasPrimary: hasPrimary,
+            hasBackup: hasBackup,
+            lastBackupUnixMs: settings.LastBackupUnixMs,
+            nowUnixMs: nowMs,
+            runPrimary: async token =>
+            {
+                var r = await RunMethod(primaryMethod, token, strategy);
+                primaryOk = true;
+                return r;
+            },
+            runBackup: token => RunMethod(backupMethod, token, primaryOk ? SettingsSyncEngine.ConflictStrategy.PreferLocal : strategy),
+            setLastVia: via =>
+            {
+                var latest = AppSettingsService.Load();
+                latest.LastSyncVia = via;
+                latest.LastSyncAppVersion = typeof(Paths).Assembly.GetName().Version?.ToString() ?? "";
+                latest.LastSyncUnixMs = nowMs;
+                AppSettingsService.Save(latest);
+            },
+            setLastBackupUnixMs: ts =>
+            {
+                var latest = AppSettingsService.Load();
+                latest.LastBackupUnixMs = ts;
+                AppSettingsService.Save(latest);
+            },
+            progress: progress,
+            ct: ct,
+            primaryVia: primaryLabel,
+            backupVia: backupLabel,
+            backupFallbackVia: backupFallbackLabel);
+
+        return result;
+    }
+
+    private static async Task<SyncResult> SyncUserDbCloudAsync(
+        WebDavConfig cfg,
+        bool webDavReady,
+        IProgress<string>? progress,
+        CancellationToken ct,
+        SettingsSyncEngine.ConflictStrategy strategy = SettingsSyncEngine.ConflictStrategy.Default)
+    {
+        using var cloud = CloudStore.TryCreate()
+            ?? throw new InvalidOperationException("请先配置 Cloudflare 中转地址并完成配对。");
+
         var migrated = File.Exists(CloudMigratedFlag);
+        // 别的设备已经把设置搬到 Cloudflare 了：不要再让 WebDAV 上的旧内容经本机盖过去
+        if (!migrated && webDavReady && await SettingsSyncEngine.CountCloudSettingsAsync(cloud, ct) > 0)
+            migrated = true;
         if (!migrated && webDavReady)
         {
             try
             {
-                progress?.Report("首次使用云中转：先从 WebDAV 拉取旧数据...");
-                await SyncUserDbWebDavAsync(cfg, progress, ct);
+                progress?.Report("首次使用云中转：先从 WebDAV 拉取旧数据…");
+                await SyncUserDbWebDavAsync(cfg, progress, ct, strategy);
                 migrated = true;
             }
             catch (OperationCanceledException) when (ct.IsCancellationRequested)
@@ -248,7 +512,7 @@ public static class WebDavService
             migrated = true;
         }
 
-        var res = await SyncWithStoreAsync(cloud, CloudSettingsStateFile, "云中转", progress, ct);
+        var res = await SyncWithStoreAsync(cloud, CloudSettingsStateFile, "Cloudflare", progress, ct, strategy);
         if (migrated)
         {
             Directory.CreateDirectory(Paths.IfboardDataDir);
@@ -256,30 +520,45 @@ public static class WebDavService
         }
         cfg.LastSyncUnixMs = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
         SaveConfig(cfg);
-        return res;
+        return res with { Via = "Cloudflare" };
     }
 
     public static async Task<SyncResult> SyncUserDbWebDavAsync(
         WebDavConfig cfg,
         IProgress<string>? progress = null,
-        CancellationToken ct = default)
+        CancellationToken ct = default,
+        SettingsSyncEngine.ConflictStrategy strategy = SettingsSyncEngine.ConflictStrategy.Default)
     {
         ValidateConfig(cfg);
         using var http = CreateClient(cfg);
         var remoteRoot = await EnsureMkcolPathAsync(http, cfg, ct);
-        var res = await SyncWithStoreAsync(new WebDavSettingsRemoteStore(http, remoteRoot), Paths.SettingsSyncStateFile, "WebDAV", progress, ct);
+        var res = await SyncWithStoreAsync(new WebDavSettingsRemoteStore(http, remoteRoot), Paths.SettingsSyncStateFile, "WebDAV", progress, ct, strategy);
         cfg.LastSyncUnixMs = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
         SaveConfig(cfg);
-        return res;
+        return res with { Via = "WebDAV" };
     }
 
-    /// <summary>词库快照与个人设置的完整同步，WebDAV 与 Cloudflare 共用（云端布局：&lt;设备号&gt;/*.userdb.txt、_settings/…）</summary>
+    public static async Task<SyncResult> SyncUserDbOneDriveAsync(
+        IProgress<string>? progress = null,
+        CancellationToken ct = default,
+        SettingsSyncEngine.ConflictStrategy strategy = SettingsSyncEngine.ConflictStrategy.Default)
+    {
+        var od = OneDriveService.Current
+            ?? throw new InvalidOperationException("请先登录 OneDrive 账号。");
+        var store = new OneDriveRemoteStore(od);
+        await store.EnsureDirAsync("", ct);
+        var res = await SyncWithStoreAsync(store, OneDriveSettingsStateFile, "OneDrive", progress, ct, strategy);
+        return res with { Via = "OneDrive" };
+    }
+
+    /// <summary>词库快照与个人设置的完整同步，Cloudflare / WebDAV / OneDrive 共用（云端布局：&lt;设备号&gt;/*.userdb.txt、_settings/…）</summary>
     private static async Task<SyncResult> SyncWithStoreAsync(
         SettingsSyncEngine.IRemoteStore store,
         string settingsStateFile,
         string via,
         IProgress<string>? progress,
-        CancellationToken ct)
+        CancellationToken ct,
+        SettingsSyncEngine.ConflictStrategy strategy = SettingsSyncEngine.ConflictStrategy.Default)
     {
         var cloud = store as CloudStore;
 
@@ -349,12 +628,22 @@ public static class WebDavService
         }
 
         progress?.Report("5/5 正在同步个人设置与自定义短语...");
-        var settingsRes = await SettingsSyncEngine.SyncAllAsync(
-            Paths.RimeUserDir,
-            settingsStateFile,
-            store,
-            deviceId,
-            ct);
+        SettingsSyncEngine.SyncOutcome settingsRes;
+        LightFilesIgnoreUntilUtc = DateTime.MaxValue; // 自己写下来的文件不用再触发一次轻量上传
+        try
+        {
+            settingsRes = await SettingsSyncEngine.SyncAllAsync(
+                Paths.RimeUserDir,
+                settingsStateFile,
+                store,
+                deviceId,
+                ct,
+                strategy: strategy);
+        }
+        finally
+        {
+            LightFilesIgnoreUntilUtc = DateTime.UtcNow.AddSeconds(3);
+        }
         if (settingsRes.Downloaded > 0)
         {
             progress?.Report($"正在应用 {settingsRes.Downloaded} 项设置并重新部署小狼毫...");
@@ -394,29 +683,95 @@ public static class WebDavService
             settingsRes.ChangedFiles.Any(LightFiles.Contains));
     }
 
+    /// <summary>同步正在写个人词条 / 屏蔽表：这段时间里的文件变动是自己造成的</summary>
+    public static DateTime LightFilesIgnoreUntilUtc = DateTime.MinValue;
+
     /// <summary>轻量同步只管个人补全词条和学词屏蔽表：不导出词库、不重新部署（Lua 每 15 秒按修改时间重读）</summary>
     public static readonly IReadOnlySet<string> LightFiles =
         new HashSet<string>(StringComparer.OrdinalIgnoreCase) { LearnLua.CompletionsFile, LearnLua.BlockFile };
 
+    internal static async Task<T?> ExecuteLightWithFallbackAsync<T>(
+        bool hasPrimary,
+        bool hasBackup,
+        Func<CancellationToken, Task<T>> runPrimary,
+        Func<CancellationToken, Task<T>> runBackup,
+        CancellationToken ct = default) where T : class
+    {
+        if (hasPrimary)
+        {
+            try
+            {
+                return await runPrimary(ct);
+            }
+            catch (OperationCanceledException) when (ct.IsCancellationRequested)
+            {
+                throw;
+            }
+            catch
+            {
+                if (!hasBackup) throw;
+            }
+        }
+        if (!hasBackup) return null;
+        return await runBackup(ct);
+    }
+
     /// <summary>
-    /// 只同步个人补全词条和学词屏蔽表。上传后云中转会通知其他在线设备「文件变了」，它们随即拉取。
-    /// 没配置云中转也没配置 WebDAV 时返回 null。
+    /// 只同步个人补全词条和学词屏蔽表。按当前主同步与备用同步执行；同步总开关关闭、等待恢复确认或都没配置时返回 null。
     /// </summary>
     public static async Task<SettingsSyncEngine.SyncOutcome?> SyncLightAsync(CancellationToken ct = default)
     {
-        Directory.CreateDirectory(GetSyncRoot());
-        var deviceId = ResolveDeviceId(GetSyncRoot());
-        using (var cloud = CloudStore.TryCreate())
-        {
-            if (cloud != null)
-                return await SettingsSyncEngine.SyncAllAsync(Paths.RimeUserDir, CloudSettingsStateFile, cloud, deviceId, ct, LightFiles);
-        }
+        var settings = AppSettingsService.Load();
+        if (!settings.SyncFeatureEnabled || settings.PendingRestoreSyncChoice) return null;
+
+        var syncRoot = GetSyncRoot();
+        Directory.CreateDirectory(syncRoot);
+        var deviceId = ResolveDeviceId(syncRoot);
         var cfg = LoadConfig();
-        if (string.IsNullOrWhiteSpace(cfg.User) || string.IsNullOrWhiteSpace(cfg.Password)) return null;
-        using var http = CreateClient(cfg);
-        var remoteRoot = await EnsureMkcolPathAsync(http, cfg, ct);
-        return await SettingsSyncEngine.SyncAllAsync(
-            Paths.RimeUserDir, Paths.SettingsSyncStateFile, new WebDavSettingsRemoteStore(http, remoteRoot), deviceId, ct, LightFiles);
+        var isPaired = ClipboardSyncService.IsPaired;
+        var odReady = OneDriveService.Current != null;
+        var primaryMethod = SyncPolicy.ResolvePrimaryMethod(settings, cfg, isPaired, odReady);
+        var backupMethod = SyncPolicy.ResolveBackupMethod(settings, cfg, isPaired, odReady);
+        var hasPrimary = SyncPolicy.IsMethodConfigured(primaryMethod, settings, cfg, isPaired, odReady);
+        var hasBackup = backupMethod != SyncPolicy.BackupNone &&
+                        SyncPolicy.IsMethodConfigured(backupMethod, settings, cfg, isPaired, odReady);
+
+        async Task<SettingsSyncEngine.SyncOutcome> RunMethod(string method, CancellationToken token)
+        {
+            switch (method)
+            {
+                case SyncPolicy.MethodCloudflare:
+                {
+                    using var cloud = CloudStore.TryCreate()
+                        ?? throw new InvalidOperationException("云中转尚未配置");
+                    return await SettingsSyncEngine.SyncAllAsync(Paths.RimeUserDir, CloudSettingsStateFile, cloud, deviceId, token, LightFiles);
+                }
+                case SyncPolicy.MethodWebDav:
+                {
+                    ValidateConfig(cfg);
+                    using var http = CreateClient(cfg);
+                    var remoteRoot = await EnsureMkcolPathAsync(http, cfg, token);
+                    return await SettingsSyncEngine.SyncAllAsync(
+                        Paths.RimeUserDir, Paths.SettingsSyncStateFile, new WebDavSettingsRemoteStore(http, remoteRoot), deviceId, token, LightFiles);
+                }
+                case SyncPolicy.MethodOneDrive:
+                {
+                    var od = OneDriveService.Current ?? throw new InvalidOperationException("OneDrive 未登录");
+                    var store = new OneDriveRemoteStore(od);
+                    await store.EnsureDirAsync("", token);
+                    return await SettingsSyncEngine.SyncAllAsync(Paths.RimeUserDir, OneDriveSettingsStateFile, store, deviceId, token, LightFiles);
+                }
+                default:
+                    throw new InvalidOperationException("不支持轻同步的同步方式");
+            }
+        }
+
+        return await ExecuteLightWithFallbackAsync(
+            hasPrimary: hasPrimary,
+            hasBackup: hasBackup,
+            runPrimary: token => RunMethod(primaryMethod, token),
+            runBackup: token => RunMethod(backupMethod, token),
+            ct: ct);
     }
 
     public static async Task<ProfileTransferResult> BackupProfileAsync(
@@ -620,7 +975,7 @@ public static class WebDavService
         try
         {
             await RimeProcessService.SyncAsync();
-            await RimeProcessService.DeployAsync();
+            await RimeProcessService.DeployOrThrowAsync();
         }
         finally
         {
@@ -833,12 +1188,14 @@ public static class WebDavService
         using var _ = await http.SendAsync(req, ct);
     }
 
-    private static void ValidateConfig(WebDavConfig cfg)
+    private static SyncPolicy.WebDavUrlValidation ValidateConfig(WebDavConfig cfg)
     {
-        if (string.IsNullOrWhiteSpace(cfg.Url))
-            throw new InvalidOperationException("请先填写 WebDAV 服务器地址。");
+        var check = SyncPolicy.ValidateWebDavUrl(cfg.Url);
+        if (!check.IsValid)
+            throw new InvalidOperationException(check.ErrorMessage ?? "WebDAV 服务器地址无效。");
         if (string.IsNullOrWhiteSpace(cfg.User) || string.IsNullOrWhiteSpace(cfg.Password))
             throw new InvalidOperationException("请填写 WebDAV 账号与应用专用密码。");
+        return check;
     }
 
     private static IEnumerable<string> GetDirSegments(WebDavConfig cfg)
@@ -876,10 +1233,10 @@ public static class WebDavService
         return client;
     }
 
-    private static string GetSyncRoot() =>
+    internal static string GetSyncRoot() =>
         Paths.ReadInstallationSyncDir() ?? Path.Combine(Paths.RimeUserDir, "sync");
 
-    private static string ResolveDeviceId(string syncRoot)
+    internal static string ResolveDeviceId(string syncRoot)
     {
         var fromYaml = Paths.ReadInstallationId();
         if (!string.IsNullOrWhiteSpace(fromYaml)) return fromYaml;
@@ -1061,7 +1418,7 @@ public static class WebDavService
 
             var mod = DateTimeOffset.MinValue;
             var modStr = node.Descendants().FirstOrDefault(x => x.Name.LocalName == "getlastmodified")?.Value;
-            if (DateTimeOffset.TryParse(modStr, out var parsedMod)) mod = parsedMod;
+            if (DateTimeOffset.TryParse(modStr, System.Globalization.CultureInfo.InvariantCulture, System.Globalization.DateTimeStyles.AssumeUniversal, out var parsedMod)) mod = parsedMod;
 
             list.Add(new DavEntry(name, isDir, size, mod));
         }
@@ -1226,6 +1583,19 @@ public static class WebDavService
             {
                 return [];
             }
+        }
+
+        public async Task DeleteAsync(string relPath, CancellationToken ct)
+        {
+            var url = BuildUrl(relPath);
+            using var resp = await SendWithRetryAsync(
+                http,
+                () => new HttpRequestMessage(HttpMethod.Delete, url),
+                HttpCompletionOption.ResponseContentRead,
+                "删除远端文件",
+                ct);
+            if (resp.StatusCode == HttpStatusCode.NotFound) return;
+            EnsureSuccessOrThrowDav(resp, "删除远端文件", url);
         }
     }
 

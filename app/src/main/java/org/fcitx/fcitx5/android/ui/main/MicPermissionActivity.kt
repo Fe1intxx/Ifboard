@@ -18,6 +18,7 @@ import android.widget.Toast
 class MicPermissionActivity : Activity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
+        org.fcitx.fcitx5.android.utils.UiLanguage.legacyApply(resources)
         super.onCreate(savedInstanceState)
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.M ||
             checkSelfPermission(Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED

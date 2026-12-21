@@ -21,6 +21,9 @@ open class KeyDef(
         val viewId: Int,
         val soundEffect: InputFeedbacks.SoundEffect
     ) {
+        /** 不跟随统一的按键间距，自己定留边和圆角；也用来占两行 */
+        var frame: KeyFrame? = null
+
         enum class Variant {
             Normal, AltForeground, Alternative, Accent
         }
@@ -86,7 +89,9 @@ open class KeyDef(
             variant: Variant = Variant.Normal,
             border: Border = Border.Default,
             margin: Boolean = true,
-            viewId: Int = -1
+            viewId: Int = -1,
+            /** 大于 0 时只显示图标，居中，这么大（dp） */
+            val iconOnlyDp: Int = 0
         ) : Text(displayText, textSize, textStyle, percentWidth, variant, border, margin, viewId)
     }
 

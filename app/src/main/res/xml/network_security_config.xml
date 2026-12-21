@@ -1,0 +1,5 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- 系统这里不能按网段放行，所以只打开明文；真正的限制在 IfboardHttp：http / ws 只许连局域网地址 -->
+<network-security-config>
+    <base-config cleartextTrafficPermitted="true" />
+</network-security-config>

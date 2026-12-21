@@ -89,6 +89,9 @@ sealed class InputWindow : Dependent {
             return null
         }
 
+        /** 标题右边的小标签，占标题和扩展按钮之间的空位 */
+        open fun onCreateTitleBadge(): View? = null
+
         override val type: KClass<out IUniqueComponent<*>> by lazy { defaultType() }
 
         override fun equals(other: Any?): Boolean = defaultEquals(other)

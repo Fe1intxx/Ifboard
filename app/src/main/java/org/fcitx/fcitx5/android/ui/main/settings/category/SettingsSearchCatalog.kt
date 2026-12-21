@@ -1,83 +1,141 @@
 /*
  * SPDX-License-Identifier: LGPL-2.1-or-later
- * Ifboard: 与 Windows 控制中心 / iOS 严格对齐的 8 大设置分类与搜索关键词目录。
+ * Ifboard: 设置分类与搜索关键词目录。
  */
 package org.fcitx.fcitx5.android.ui.main.settings.category
 
 import androidx.annotation.DrawableRes
 import androidx.annotation.StringRes
 import org.fcitx.fcitx5.android.R
+import org.fcitx.fcitx5.android.ifboard.Features
+import org.fcitx.fcitx5.android.ifboard.SyncPlan
 import org.fcitx.fcitx5.android.ifboard.clipsync.ClipSync
-import org.fcitx.fcitx5.android.ifboard.clipsync.CloudDrive
+import org.fcitx.fcitx5.android.input.clipboard.ClipboardSyncBarState
 import org.fcitx.fcitx5.android.ifboard.voice.OfflineVoiceModel
+import org.fcitx.fcitx5.android.input.keyboard.DeviceType
 import org.fcitx.fcitx5.android.ui.main.settings.SettingsRoute
 import java.util.Locale
 
-/** 与 Windows 左侧栏、iOS 首页严格对齐的 8 个设置分类（同名同序） */
+/** 设置分类，顺序就是首页的顺序。[group] 为空的不在首页列表里（由顶部的状态卡片进入） */
 enum class SettingsCategory(
     @StringRes val titleRes: Int,
     val titleText: String,
     @DrawableRes val iconRes: Int,
-    val shortDesc: String
+    val shortDesc: String,
+    val group: String?
 ) {
     Common(
         R.string.ifb_cat_common,
-        "常用",
+        "启用与权限",
         R.drawable.ic_ifb_cat_common,
-        "启用键盘、试打与语音输入"
+        "启用键盘、试打和系统权限",
+        null
     ),
-    Keys(
-        R.string.ifb_cat_keys,
-        "按键",
-        R.drawable.ic_ifb_cat_keys,
-        "英文辅助、手势、滑行与触感"
+    Languages(
+        R.string.ifb_cat_languages,
+        "输入方案与语言",
+        R.drawable.ic_baseline_language_24,
+        "全拼、双拼、英文和其他语言",
+        "输入"
+    ),
+    Dictionary(
+        R.string.ifb_cat_dictionary,
+        "词库与联想",
+        R.drawable.ic_ifb_cat_dictionary,
+        "词库、语法模型、常用短语",
+        "输入"
     ),
     Candidates(
         R.string.ifb_cat_candidates,
-        "候选",
+        "候选与表情",
         R.drawable.ic_ifb_cat_candidates,
-        "候选网格、纠错、模糊音与表情"
+        "候选栏样式、表情",
+        "输入"
+    ),
+    Keys(
+        R.string.ifb_cat_keys,
+        "按键与手势",
+        R.drawable.ic_ifb_cat_keys,
+        "滑行、长按空格、下滑动作",
+        "输入"
+    ),
+    /** 只在平板上出现 */
+    Tablet(
+        R.string.ifb_cat_tablet,
+        "平板",
+        R.drawable.ic_ifb_cat_tablet,
+        "双指移动光标、左右分体键盘",
+        "输入"
+    ),
+    Voice(
+        R.string.ifb_cat_voice,
+        "语音输入",
+        R.drawable.ic_baseline_keyboard_voice_24,
+        "离线识别与语音按钮",
+        "输入"
     ),
     Appearance(
         R.string.ifb_cat_appearance,
         "外观",
         R.drawable.ic_ifb_cat_appearance,
-        "键盘皮肤、尺寸、圆角与动效"
+        "主题、键盘大小、按键样式",
+        "外观与反馈"
+    ),
+    Feedback(
+        R.string.ifb_cat_feedback,
+        "声音与振动",
+        R.drawable.ic_ifb_cat_feedback,
+        "振动、按键音、按键气泡",
+        "外观与反馈"
+    ),
+    Clipboard(
+        R.string.ifb_cat_clipboard,
+        "剪贴板",
+        R.drawable.ic_baseline_content_paste_24,
+        "历史记录、短信验证码",
+        "剪贴板与同步"
     ),
     Sync(
         R.string.ifb_cat_sync,
-        "同步",
+        "同步与传输",
         R.drawable.ic_ifb_cat_sync,
-        "剪贴板同步、传文件与网盘"
-    ),
-    Dictionary(
-        R.string.ifb_cat_dictionary,
-        "词库",
-        R.drawable.ic_ifb_cat_dictionary,
-        "万象语法模型、短语与词典"
+        "剪贴板、词库和文件互通",
+        "剪贴板与同步"
     ),
     Advanced(
         R.string.ifb_cat_advanced,
-        "高级",
+        "备份与高级",
         R.drawable.ic_ifb_cat_advanced,
-        "备份恢复、引擎专家项与日志"
+        "备份恢复、兼容选项、日志",
+        "其他"
     ),
     About(
         R.string.ifb_cat_about,
-        "关于",
+        "关于与帮助",
         R.drawable.ic_ifb_cat_about,
-        "版本更新、FAQ、隐私与许可"
+        "检查更新、新手引导、常见问题",
+        "其他"
     );
 
     fun route(highlightKey: String? = null): SettingsRoute = when (this) {
         Common -> SettingsRoute.CategoryCommon(highlightKey)
-        Keys -> SettingsRoute.CategoryKeys(highlightKey)
-        Candidates -> SettingsRoute.CategoryCandidates(highlightKey)
-        Appearance -> SettingsRoute.CategoryAppearance(highlightKey)
-        Sync -> SettingsRoute.CategorySync(highlightKey)
+        Languages -> SettingsRoute.CategoryLanguages(highlightKey)
         Dictionary -> SettingsRoute.CategoryDictionary(highlightKey)
+        Candidates -> SettingsRoute.CategoryCandidates(highlightKey)
+        Keys -> SettingsRoute.CategoryKeys(highlightKey)
+        Tablet -> SettingsRoute.CategoryTablet(highlightKey)
+        Voice -> SettingsRoute.CategoryVoice(highlightKey)
+        Appearance -> SettingsRoute.CategoryAppearance(highlightKey)
+        Feedback -> SettingsRoute.CategoryFeedback(highlightKey)
+        Clipboard -> SettingsRoute.CategoryClipboard(highlightKey)
+        Sync -> SettingsRoute.CategorySync(highlightKey)
         Advanced -> SettingsRoute.CategoryAdvanced(highlightKey)
         About -> SettingsRoute.CategoryAbout(highlightKey)
+    }
+
+    companion object {
+        val available: List<SettingsCategory>
+            get() = if (DeviceType.isTablet) entries else entries.filter { it != Tablet }
     }
 }
 
@@ -111,7 +169,24 @@ object SettingsSearchCatalog {
     )
 
     val allItems: List<SearchableSettingItem> = listOf(
-        // ==================== 1. 常用 ====================
+        SearchableSettingItem(
+            id = "sync_wizard",
+            category = SettingsCategory.Sync,
+            sectionTitle = "状态",
+            title = "同步设置向导",
+            subtitle = "一步步连好手机、电脑和平板",
+            targetKey = "ifb_sync_wizard",
+            keywords = "同步 向导 引导 配置 教程 cloudflare webdav onedrive wizard setup tb xd"
+        ),
+        SearchableSettingItem(
+            id = "sync_feature_transfer",
+            category = SettingsCategory.Sync,
+            sectionTitle = "同步内容",
+            title = "文件传输",
+            subtitle = "关闭后不收发文件，菜单里也不再显示",
+            targetKey = Features.PREF_TRANSFER,
+            keywords = "文件传输 开关 关闭 传文件 transfer wjcs"
+        ),
         SearchableSettingItem(
             id = "common_enable",
             category = SettingsCategory.Common,
@@ -132,43 +207,25 @@ object SettingsSearchCatalog {
         ),
         SearchableSettingItem(
             id = "common_im_list",
-            category = SettingsCategory.Common,
-            sectionTitle = "输入方案",
-            title = "输入法与中文方案管理",
-            subtitle = "管理中文 Rime（雾凇全拼 / 小鹤双拼）与英文输入法",
+            category = SettingsCategory.Languages,
+            sectionTitle = "切换语言",
+            title = "已启用的输入法",
+            subtitle = "增加、删除和排序已启用的输入法",
             targetKey = "ifb_common_im_list",
             keywords = "全拼 双拼 小鹤 雾凇 拼音方案 输入法 简繁 标点 rime schema qp sp xhsp ws srf"
         ),
         SearchableSettingItem(
-            id = "common_rime_deploy",
-            category = SettingsCategory.Common,
-            sectionTitle = "输入方案",
-            title = "重新部署 Rime 词库",
-            subtitle = "立即重载输入方案配置、语法模型与同步词库",
-            targetKey = "ifb_common_rime_deploy",
-            keywords = "重新部署 重载 部署 rime deploy cxbs cz"
-        ),
-        SearchableSettingItem(
             id = "common_sms_otp",
-            category = SettingsCategory.Common,
-            sectionTitle = "输入方案",
+            category = SettingsCategory.Clipboard,
+            sectionTitle = "短信验证码",
             title = "短信验证码自动复制",
             subtitle = "收到验证码短信后自动提取并在工具栏一键粘贴",
             targetKey = "ifb_sms_otp_ctrl",
             keywords = "短信 验证码 自动复制 otp sms yzm dx"
         ),
         SearchableSettingItem(
-            id = "common_grammar_shortcut",
-            category = SettingsCategory.Common,
-            sectionTitle = "整句输入",
-            title = "万象语法模型状态",
-            subtitle = "查看语法模型安装状态并前往词库页管理",
-            targetKey = "ifb_common_grammar_entry",
-            keywords = "语法模型 万象 整句 预测 gram wanxiang yfmx wx zj"
-        ),
-        SearchableSettingItem(
             id = "common_voice_btn",
-            category = SettingsCategory.Common,
+            category = SettingsCategory.Voice,
             sectionTitle = "语音输入",
             title = "显示语音输入按钮",
             subtitle = "在工具栏最右侧显示麦克风，点击即可语音输入",
@@ -177,7 +234,7 @@ object SettingsSearchCatalog {
         ),
         SearchableSettingItem(
             id = "common_preferred_voice",
-            category = SettingsCategory.Common,
+            category = SettingsCategory.Voice,
             sectionTitle = "语音输入",
             title = "首选语音输入法",
             subtitle = "无系统语音识别服务时使用的备用语音输入法",
@@ -186,7 +243,7 @@ object SettingsSearchCatalog {
         ),
         SearchableSettingItem(
             id = "common_offline_voice_model",
-            category = SettingsCategory.Common,
+            category = SettingsCategory.Voice,
             sectionTitle = "语音输入",
             title = "中英离线语音模型",
             subtitle = "下载或查看 sherpa-onnx 本地流式离线语音识别模型",
@@ -195,7 +252,7 @@ object SettingsSearchCatalog {
         ),
         SearchableSettingItem(
             id = "common_offline_voice_pref",
-            category = SettingsCategory.Common,
+            category = SettingsCategory.Voice,
             sectionTitle = "语音输入",
             title = "语音输入优先用离线识别",
             subtitle = "已下载模型时完全在本地识别语音，不联网不上传声音",
@@ -204,7 +261,7 @@ object SettingsSearchCatalog {
         ),
         SearchableSettingItem(
             id = "common_offline_voice_delete",
-            category = SettingsCategory.Common,
+            category = SettingsCategory.Voice,
             sectionTitle = "语音输入",
             title = "删除离线语音模型",
             subtitle = "释放本地空间并改回系统语音识别",
@@ -221,11 +278,19 @@ object SettingsSearchCatalog {
             keywords = "后台弹出界面 权限 小米 澎湃 vivo 弹窗 permission background httc qx"
         ),
 
-        // ==================== 2. 按键 ====================
+        SearchableSettingItem(
+            id = "keys_swipe_actions",
+            category = SettingsCategory.Keys,
+            sectionTitle = "滑动与长按",
+            title = "按键下滑动作",
+            subtitle = "给字母键指定下滑时做什么，或输入一段自定义文字",
+            targetKey = "ifb_keys_swipe_actions",
+            keywords = "下滑 滑动 手势 自定义 快捷 全选 复制 粘贴 撤销 swipe gesture xh zdy ss"
+        ),
         SearchableSettingItem(
             id = "keys_auto_space",
-            category = SettingsCategory.Keys,
-            sectionTitle = "英文与智能空格",
+            category = SettingsCategory.Languages,
+            sectionTitle = "英文",
             title = "英文模式下「.」「,」后自动加空格",
             subtitle = "句点、逗号后自动补空格，小数与网址不受影响",
             targetKey = "auto_space_after_period",
@@ -233,8 +298,8 @@ object SettingsSearchCatalog {
         ),
         SearchableSettingItem(
             id = "keys_en_autocorrect",
-            category = SettingsCategory.Keys,
-            sectionTitle = "英文与智能空格",
+            category = SettingsCategory.Languages,
+            sectionTitle = "英文",
             title = "英文拼写自动更正",
             subtitle = "仅英文：按空格自动纠错，退格可撤销",
             targetKey = "gb_auto_correct",
@@ -242,8 +307,8 @@ object SettingsSearchCatalog {
         ),
         SearchableSettingItem(
             id = "keys_en_autocap",
-            category = SettingsCategory.Keys,
-            sectionTitle = "英文与智能空格",
+            category = SettingsCategory.Languages,
+            sectionTitle = "英文",
             title = "英文句首自动大写",
             subtitle = "仅英文：在句首自动切换为大写",
             targetKey = "gb_auto_capitalize",
@@ -251,8 +316,8 @@ object SettingsSearchCatalog {
         ),
         SearchableSettingItem(
             id = "keys_en_double_space",
-            category = SettingsCategory.Keys,
-            sectionTitle = "英文与智能空格",
+            category = SettingsCategory.Languages,
+            sectionTitle = "英文",
             title = "连按两下空格输入句号",
             subtitle = "仅英文：双击空格自动输入句号和空格",
             targetKey = "gb_double_space_period",
@@ -260,8 +325,8 @@ object SettingsSearchCatalog {
         ),
         SearchableSettingItem(
             id = "keys_lang_switch_show",
-            category = SettingsCategory.Keys,
-            sectionTitle = "按键与手势",
+            category = SettingsCategory.Languages,
+            sectionTitle = "切换语言",
             title = "显示语言切换键",
             subtitle = "在空格左侧显示地球 / 中英切换键",
             targetKey = "show_lang_switch_key",
@@ -269,8 +334,8 @@ object SettingsSearchCatalog {
         ),
         SearchableSettingItem(
             id = "keys_lang_switch_behavior",
-            category = SettingsCategory.Keys,
-            sectionTitle = "按键与手势",
+            category = SettingsCategory.Languages,
+            sectionTitle = "切换语言",
             title = "语言切换键行为",
             subtitle = "自定义点击地球键时的切换动作",
             targetKey = "lang_switch_key_behavior",
@@ -279,8 +344,8 @@ object SettingsSearchCatalog {
         SearchableSettingItem(
             id = "keys_space_swipe",
             category = SettingsCategory.Keys,
-            sectionTitle = "按键与手势",
-            title = "空格键左右滑动移动光标",
+            sectionTitle = "滑动与长按",
+            title = "在空格键上滑动移动光标",
             subtitle = "在空格键上左右划动控制文本光标",
             targetKey = "space_swipe_move_cursor",
             keywords = "光标 空格 滑动 移动光标 cursor space swipe gb kg"
@@ -288,7 +353,7 @@ object SettingsSearchCatalog {
         SearchableSettingItem(
             id = "keys_space_long_press",
             category = SettingsCategory.Keys,
-            sectionTitle = "按键与手势",
+            sectionTitle = "滑动与长按",
             title = "长按空格键行为",
             subtitle = "设置长按空格键时触发的动作",
             targetKey = "space_long_press_behavior",
@@ -297,7 +362,7 @@ object SettingsSearchCatalog {
         SearchableSettingItem(
             id = "keys_swipe_symbol",
             category = SettingsCategory.Keys,
-            sectionTitle = "按键与手势",
+            sectionTitle = "滑动与长按",
             title = "字母键滑动输入符号",
             subtitle = "设置上滑或下滑字母键快速输入符号与数字",
             targetKey = "swipe_symbol_behavior",
@@ -306,7 +371,7 @@ object SettingsSearchCatalog {
         SearchableSettingItem(
             id = "keys_long_press_delay",
             category = SettingsCategory.Keys,
-            sectionTitle = "按键与手势",
+            sectionTitle = "滑动与长按",
             title = "长按延迟",
             subtitle = "调节按住多久触发长按弹出字符（100~700 ms）",
             targetKey = "keyboard_long_press_delay",
@@ -315,7 +380,7 @@ object SettingsSearchCatalog {
         SearchableSettingItem(
             id = "keys_expand_area",
             category = SettingsCategory.Keys,
-            sectionTitle = "按键与手势",
+            sectionTitle = "滑动与长按",
             title = "边缘空白并入边缘按键",
             subtitle = "把每行两端的空白热区算进最边缘的按键",
             targetKey = "expand_keypress_area",
@@ -324,7 +389,7 @@ object SettingsSearchCatalog {
         SearchableSettingItem(
             id = "keys_glide",
             category = SettingsCategory.Keys,
-            sectionTitle = "按键与手势",
+            sectionTitle = "滑动与长按",
             title = "滑行输入",
             subtitle = "划过字母连词输入（支持全拼、小鹤双拼与英文）",
             targetKey = "glide_typing",
@@ -333,11 +398,20 @@ object SettingsSearchCatalog {
         SearchableSettingItem(
             id = "keys_glide_trail",
             category = SettingsCategory.Keys,
-            sectionTitle = "按键与手势",
+            sectionTitle = "滑动与长按",
             title = "显示滑行轨迹",
             subtitle = "滑行输入时显示渐隐轨迹线",
             targetKey = "glide_typing_trail",
             keywords = "轨迹 拖尾 滑行 线条 trail glide gj"
+        ),
+        SearchableSettingItem(
+            id = "keys_english_layout",
+            category = SettingsCategory.Languages,
+            sectionTitle = "语言和键盘",
+            title = "英文键盘布局",
+            subtitle = "Dvorak、Colemak、ClearFlow 等，想用哪种加哪种，可以同时加好几种",
+            targetKey = "ifb_keyboard_store",
+            keywords = "布局 键位 英文 英语 英式 滑行 clearflow kasroz qwerty dvorak colemak workman layout yw bj"
         ),
         SearchableSettingItem(
             id = "keys_expand_toolbar",
@@ -367,6 +441,24 @@ object SettingsSearchCatalog {
             keywords = "自动填充 密码管理器 建议 bitwarden autofill inline suggestions zdtc"
         ),
         SearchableSettingItem(
+            id = "keys_inline_suggestions_compact",
+            category = SettingsCategory.Keys,
+            sectionTitle = "键盘行为",
+            title = "把自动填充缩成一个图标",
+            subtitle = "不占满菜单栏，点图标才展开账号建议",
+            targetKey = "ifb_inline_suggestions_compact",
+            keywords = "自动填充 密码管理器 图标 缩小 钥匙 autofill compact icon zdtc tb sx"
+        ),
+        SearchableSettingItem(
+            id = "keys_inline_suggestions_place",
+            category = SettingsCategory.Keys,
+            sectionTitle = "键盘行为",
+            title = "自动填充图标顶替哪个按钮",
+            subtitle = "语音键，或语音键左边第一个按钮",
+            targetKey = "ifb_inline_suggestions_place",
+            keywords = "自动填充 密码管理器 图标 位置 语音 麦克风 替换 顶替 autofill place voice zdtc wz yy"
+        ),
+        SearchableSettingItem(
             id = "keys_reset_on_focus",
             category = SettingsCategory.Keys,
             sectionTitle = "键盘行为",
@@ -377,8 +469,8 @@ object SettingsSearchCatalog {
         ),
         SearchableSettingItem(
             id = "keys_popup",
-            category = SettingsCategory.Keys,
-            sectionTitle = "键盘行为",
+            category = SettingsCategory.Feedback,
+            sectionTitle = "按键气泡",
             title = "按键时弹出字符气泡",
             subtitle = "按下按键时在上方弹出放大的字符气泡预览",
             targetKey = "popup_on_key_press",
@@ -404,8 +496,8 @@ object SettingsSearchCatalog {
         ),
         SearchableSettingItem(
             id = "keys_haptic_press",
-            category = SettingsCategory.Keys,
-            sectionTitle = "触感与音效",
+            category = SettingsCategory.Feedback,
+            sectionTitle = "振动",
             title = "按键振动反馈",
             subtitle = "按下按键时提供触感振动，支持跟随系统或自定义",
             targetKey = "haptic_on_keypress",
@@ -413,8 +505,8 @@ object SettingsSearchCatalog {
         ),
         SearchableSettingItem(
             id = "keys_haptic_up",
-            category = SettingsCategory.Keys,
-            sectionTitle = "触感与音效",
+            category = SettingsCategory.Feedback,
+            sectionTitle = "振动",
             title = "松手时二次轻振",
             subtitle = "手指抬起离开按键时额外轻振一次",
             targetKey = "haptic_on_keyup",
@@ -422,8 +514,8 @@ object SettingsSearchCatalog {
         ),
         SearchableSettingItem(
             id = "keys_haptic_repeat",
-            category = SettingsCategory.Keys,
-            sectionTitle = "触感与音效",
+            category = SettingsCategory.Feedback,
+            sectionTitle = "振动",
             title = "连续操作步进振动",
             subtitle = "长按退格连续删除、滑移光标时每步振动",
             targetKey = "haptic_on_repeat",
@@ -431,8 +523,8 @@ object SettingsSearchCatalog {
         ),
         SearchableSettingItem(
             id = "keys_vibe_ms",
-            category = SettingsCategory.Keys,
-            sectionTitle = "触感与音效",
+            category = SettingsCategory.Feedback,
+            sectionTitle = "振动",
             title = "按键振动时长",
             subtitle = "分别调节点击与长按时的振动持续毫秒数",
             targetKey = "button_vibration_press_milliseconds",
@@ -440,8 +532,8 @@ object SettingsSearchCatalog {
         ),
         SearchableSettingItem(
             id = "keys_vibe_amp",
-            category = SettingsCategory.Keys,
-            sectionTitle = "触感与音效",
+            category = SettingsCategory.Feedback,
+            sectionTitle = "振动",
             title = "按键振动强度",
             subtitle = "分别调节点击与长按时的马达振幅力度",
             targetKey = "button_vibration_press_amplitude",
@@ -449,8 +541,8 @@ object SettingsSearchCatalog {
         ),
         SearchableSettingItem(
             id = "keys_sound",
-            category = SettingsCategory.Keys,
-            sectionTitle = "触感与音效",
+            category = SettingsCategory.Feedback,
+            sectionTitle = "按键音",
             title = "按键音",
             subtitle = "按下按键时播放按键提示音",
             targetKey = "sound_on_keypress",
@@ -458,8 +550,8 @@ object SettingsSearchCatalog {
         ),
         SearchableSettingItem(
             id = "keys_sound_vol",
-            category = SettingsCategory.Keys,
-            sectionTitle = "触感与音效",
+            category = SettingsCategory.Feedback,
+            sectionTitle = "按键音",
             title = "按键音量",
             subtitle = "调节按键提示音的音量大小",
             targetKey = "button_sound_volume",
@@ -475,11 +567,10 @@ object SettingsSearchCatalog {
             keywords = "快捷键 实体键盘 全局选项 翻页 ctrl shift tab hotkey global kjj stjp"
         ),
 
-        // ==================== 3. 候选 ====================
         SearchableSettingItem(
             id = "cand_horizontal",
             category = SettingsCategory.Candidates,
-            sectionTitle = "虚拟键盘候选栏",
+            sectionTitle = "候选栏",
             title = "横向候选栏样式",
             subtitle = "控制候选词在顶部候选条中的排布方式",
             targetKey = "horizontal_candidate_style",
@@ -488,7 +579,7 @@ object SettingsSearchCatalog {
         SearchableSettingItem(
             id = "cand_expanded_style",
             category = SettingsCategory.Candidates,
-            sectionTitle = "虚拟键盘候选栏",
+            sectionTitle = "候选栏",
             title = "展开候选样式",
             subtitle = "点开候选栏右侧箭头后更多候选词的布局样式",
             targetKey = "expanded_candidate_style",
@@ -497,7 +588,7 @@ object SettingsSearchCatalog {
         SearchableSettingItem(
             id = "cand_grid_span",
             category = SettingsCategory.Candidates,
-            sectionTitle = "虚拟键盘候选栏",
+            sectionTitle = "候选栏",
             title = "展开候选网格列数（竖屏 / 横屏）",
             subtitle = "调整展开多行候选词网格时的每行列数",
             targetKey = "expanded_candidate_grid_span_count_portrait",
@@ -505,8 +596,8 @@ object SettingsSearchCatalog {
         ),
         SearchableSettingItem(
             id = "cand_touch_model",
-            category = SettingsCategory.Candidates,
-            sectionTitle = "纠错与模糊音",
+            category = SettingsCategory.Keys,
+            sectionTitle = "盲打与误触",
             title = "触摸习惯（邻键纠错）",
             subtitle = "查看或重置拼音打字落点偏移自动学习模型",
             targetKey = "ifb_touch_model",
@@ -514,12 +605,12 @@ object SettingsSearchCatalog {
         ),
         SearchableSettingItem(
             id = "cand_rime_fuzzy",
-            category = SettingsCategory.Candidates,
-            sectionTitle = "纠错与模糊音",
-            title = "模糊音与 Rime 方案配置",
-            subtitle = "管理雾凇全拼 / 小鹤双拼、平翘舌与前后鼻音模糊音等 Rime 设置",
+            category = SettingsCategory.Languages,
+            sectionTitle = "中文",
+            title = "模糊音",
+            subtitle = "分不清平翘舌（z / zh）、前后鼻音（in / ing）或 n / l 时打开",
             targetKey = "ifb_cand_rime_fuzzy",
-            keywords = "模糊音 平翘舌 前后鼻音 zh ch sh z c s en eng in ing 双拼 全拼 编码 rime fuzzy mhy mohuyin pqs qhby sp"
+            keywords = "模糊音 平翘舌 前后鼻音 zh ch sh z c s n l f h r l an ang en eng in ing 双拼 全拼 fuzzy mhy mohuyin pqs qhby"
         ),
         SearchableSettingItem(
             id = "cand_win_mode",
@@ -603,7 +694,6 @@ object SettingsSearchCatalog {
             keywords = "豆腐块 表情 符号 emoji 隐藏 不支持 unsupported bq"
         ),
 
-        // ==================== 4. 外观 ====================
         SearchableSettingItem(
             id = "look_theme_gallery",
             category = SettingsCategory.Appearance,
@@ -785,119 +875,244 @@ object SettingsSearchCatalog {
             keywords = "动画 省电 性能 过渡 关闭动画 animation dh"
         ),
 
-        // ==================== 5. 同步 ====================
         SearchableSettingItem(
             id = "sync_clip_toggle",
             category = SettingsCategory.Sync,
-            sectionTitle = "跨设备剪贴板与文件",
+            sectionTitle = "同步内容",
             title = "剪贴板同步（手机 ⇄ 电脑）",
             subtitle = "局域网直连或经云端端到端加密同步文字、图片与文件",
             targetKey = "ifb_sync_clip_enabled",
             keywords = "剪贴板 同步 手机 电脑 跨设备 clipboard sync jtb tb jiantieban"
         ),
         SearchableSettingItem(
+            id = "sync_master",
+            category = SettingsCategory.Sync,
+            sectionTitle = "同步",
+            title = "启用同步",
+            subtitle = "总开关，关掉后剪贴板、词库同步和文件传输都停",
+            targetKey = Features.PREF_SYNC,
+            keywords = "同步 总开关 关闭 开启 sync tb kg"
+        ),
+        SearchableSettingItem(
+            id = "sync_method",
+            category = SettingsCategory.Sync,
+            sectionTitle = "主同步",
+            title = "更换同步方式",
+            subtitle = "Cloudflare、WebDAV、OneDrive 或同一个 Wi-Fi",
+            targetKey = SyncPlan.PREF_METHOD,
+            keywords = "同步方式 主同步 cloudflare webdav onedrive 局域网 wifi 更换 tbfs"
+        ),
+        SearchableSettingItem(
             id = "sync_clip_pairing",
             category = SettingsCategory.Sync,
-            sectionTitle = "跨设备剪贴板与文件",
-            title = "剪贴板同步配对码",
-            subtitle = "查看、输入或生成 24 位端到端加密配对码",
+            sectionTitle = "主同步",
+            title = "配对码",
+            subtitle = "几台设备用同一个配对码就能互通",
             targetKey = "ifb_clip_pairing",
             keywords = "配对 配对码 钥匙 指纹 加密 pairing code pd pdm"
         ),
         SearchableSettingItem(
             id = "sync_relay_url",
             category = SettingsCategory.Sync,
-            sectionTitle = "跨设备剪贴板与文件",
-            title = "云中转地址（Cloudflare）",
-            subtitle = "配置自建 Cloudflare Workers 中转，不在同一局域网也能实时同步",
+            sectionTitle = "主同步",
+            title = "Cloudflare 中转地址",
+            subtitle = "不在同一个 Wi-Fi 也能马上同步",
             targetKey = ClipSync.PREF_RELAY_URL,
             keywords = "云中转 中转 cloudflare workers relay 外网 跨网络 实时 yzz zz"
         ),
         SearchableSettingItem(
+            id = "sync_webdav_account",
+            category = SettingsCategory.Sync,
+            sectionTitle = "主同步",
+            title = "WebDAV 服务器和账号",
+            subtitle = "Koofr、坚果云、Nextcloud、群晖或自己搭的服务器",
+            targetKey = "ifb_webdav_user",
+            keywords = "webdav koofr 坚果云 网盘 nextcloud 群晖 自建 服务器 地址 账号 密码 文件夹 jgy wp zh mm"
+        ),
+        SearchableSettingItem(
+            id = "sync_webdav_test",
+            category = SettingsCategory.Sync,
+            sectionTitle = "主同步",
+            title = "测试 WebDAV 连接",
+            subtitle = "检查账号密码对不对",
+            targetKey = "ifb_webdav_test",
+            keywords = "测试连接 验证 webdav test connection cslj"
+        ),
+        SearchableSettingItem(
             id = "sync_onedrive",
             category = SettingsCategory.Sync,
-            sectionTitle = "跨设备剪贴板与文件",
-            title = "OneDrive 跨网络同步",
-            subtitle = "登录微软账号，通过 OneDrive 应用文件夹加密中转剪贴板与文件",
+            sectionTitle = "主同步",
+            title = "OneDrive 账号",
+            subtitle = "登录或退出微软账号",
             targetKey = "ifb_sync_onedrive",
             keywords = "onedrive 微软 云 跨网络 外网 中转 登录 microsoft"
         ),
         SearchableSettingItem(
-            id = "sync_onedrive_cid",
+            id = "sync_backup",
             category = SettingsCategory.Sync,
-            sectionTitle = "跨设备剪贴板与文件",
-            title = "OneDrive 应用 ID",
-            subtitle = "自定义 Azure 客户端 ID，留空使用 Ifboard 内置值",
-            targetKey = CloudDrive.PREF_CLIENT_ID,
-            keywords = "onedrive client id azure 应用id"
+            sectionTitle = "主同步",
+            title = "备用同步",
+            subtitle = "主同步连不上时改走这里",
+            targetKey = SyncPlan.PREF_BACKUP,
+            keywords = "备用 备份 同步 webdav onedrive backup bytb"
+        ),
+        SearchableSettingItem(
+            id = "sync_auto",
+            category = SettingsCategory.Sync,
+            sectionTitle = "同步内容",
+            title = "自动同步的时间",
+            subtitle = "每隔多久一次，或每天固定几个时间",
+            targetKey = SyncPlan.PREF_AUTO_INTERVAL,
+            keywords = "自动同步 每日 每天 定时 间隔 次数 时间 auto sync daily zdtb"
+        ),
+        SearchableSettingItem(
+            id = "sync_auto_wifi",
+            category = SettingsCategory.Sync,
+            sectionTitle = "同步内容",
+            title = "只在 Wi-Fi 下自动同步",
+            subtitle = "用流量时不自动同步词库和设置",
+            targetKey = SyncPlan.PREF_AUTO_WIFI,
+            keywords = "wifi 流量 自动同步 无线 ll"
+        ),
+        SearchableSettingItem(
+            id = "keys_swipe_distance",
+            category = SettingsCategory.Keys,
+            sectionTitle = "滑动与长按",
+            title = "下滑要滑多远",
+            subtitle = "在「按键下滑动作」里调，容易误触就选长一点",
+            targetKey = "ifb_keys_swipe_actions",
+            keywords = "下滑 距离 灵敏度 误触 swipe xh lmd"
+        ),
+        SearchableSettingItem(
+            id = "keys_glide_sensitivity",
+            category = SettingsCategory.Keys,
+            sectionTitle = "滑动与长按",
+            title = "滑行输入触发灵敏度",
+            subtitle = "总是误触成滑行就调低",
+            targetKey = "glide_sensitivity",
+            keywords = "滑行 灵敏度 误触 glide hx lmd"
+        ),
+        SearchableSettingItem(
+            id = "keys_smart_target",
+            category = SettingsCategory.Keys,
+            sectionTitle = "盲打与误触",
+            title = "盲打纠正",
+            subtitle = "点在两个键中间时，猜你想按哪个键",
+            targetKey = "ifb_smart_target",
+            keywords = "盲打 误触 纠错 纠正 点错 猜键 智能 smart typo md wc"
+        ),
+        SearchableSettingItem(
+            id = "adv_cloud_backup",
+            category = SettingsCategory.Advanced,
+            sectionTitle = "备份与恢复",
+            title = "备份到云端",
+            subtitle = "存到同步用的云端，换手机时取回",
+            targetKey = "ifb_adv_cloud_backup",
+            keywords = "备份 云端 backup cloud bf"
+        ),
+        SearchableSettingItem(
+            id = "adv_cloud_restore",
+            category = SettingsCategory.Advanced,
+            sectionTitle = "备份与恢复",
+            title = "从云端恢复",
+            subtitle = "选一份以前的备份",
+            targetKey = "ifb_adv_cloud_restore",
+            keywords = "恢复 还原 云端 restore hf"
+        ),
+        SearchableSettingItem(
+            id = "clip_keep",
+            category = SettingsCategory.Clipboard,
+            sectionTitle = "历史记录",
+            title = "剪贴板记录保留多久",
+            subtitle = "超过时间自动清理，已固定的除外",
+            targetKey = "clipboard_keep",
+            keywords = "剪贴板 保留 清理 过期 时间 天 jtb bl ql"
+        ),
+        SearchableSettingItem(
+            id = "clip_panel_sync",
+            category = SettingsCategory.Clipboard,
+            sectionTitle = "历史记录",
+            title = "键盘剪贴板里显示连接信息",
+            subtitle = "在「剪贴板」标题旁看连着哪台设备",
+            targetKey = ClipboardSyncBarState.PREF_SHOW_PANEL_SYNC,
+            keywords = "剪贴板 同步 状态 面板 jtb tb"
+        ),
+        SearchableSettingItem(
+            id = "tablet_cursor",
+            category = SettingsCategory.Tablet,
+            sectionTitle = "双指手势",
+            title = "双指滑动移动光标",
+            subtitle = "两根手指一起滑，或按住再滑",
+            targetKey = "ifb_tablet_cursor_pad",
+            keywords = "平板 双指 光标 触控板 ipad tablet cursor pb gb"
+        ),
+        SearchableSettingItem(
+            id = "tablet_split",
+            category = SettingsCategory.Tablet,
+            sectionTitle = "左右分体键盘",
+            title = "左右分体键盘",
+            subtitle = "键盘分成两半，拇指更好够",
+            targetKey = "ifb_tablet_split",
+            keywords = "平板 分体 分离 左右 两半 split pb ft"
+        ),
+        SearchableSettingItem(
+            id = "tablet_split_gesture",
+            category = SettingsCategory.Tablet,
+            sectionTitle = "双指手势",
+            title = "双指拉开分体、捏拢合并",
+            subtitle = "像 iPad 一样用手势切换",
+            targetKey = "ifb_tablet_split_gesture",
+            keywords = "平板 双指 手势 分体 split gesture pb"
+        ),
+        SearchableSettingItem(
+            id = "tablet_split_gap",
+            category = SettingsCategory.Tablet,
+            sectionTitle = "左右分体键盘",
+            title = "中间空多宽",
+            subtitle = "两半键盘之间的距离",
+            targetKey = "ifb_tablet_split_gap",
+            keywords = "平板 分体 宽度 间距 gap pb"
+        ),
+        SearchableSettingItem(
+            id = "device_type",
+            category = SettingsCategory.About,
+            sectionTitle = "帮助与文档",
+            title = "设备类型",
+            subtitle = "认错手机或平板时在这里改",
+            targetKey = DeviceType.PREF,
+            keywords = "设备 类型 手机 平板 识别 device tablet phone sb"
         ),
         SearchableSettingItem(
             id = "sync_transfer",
             category = SettingsCategory.Sync,
-            sectionTitle = "跨设备剪贴板与文件",
+            sectionTitle = "同步内容",
             title = "传输文件",
             subtitle = "选择电脑或另一台手机端到端加密互传文件与照片",
             targetKey = "ifb_open_transfer",
             keywords = "传输 文件 发送 接收 互传 照片 相册 transfer localsend cswj wj chuanshuwenjian"
         ),
         SearchableSettingItem(
-            id = "sync_webdav_provider",
-            category = SettingsCategory.Sync,
-            sectionTitle = "WebDAV 网盘同步",
-            title = "WebDAV 服务商与服务器地址",
-            subtitle = "一键选择 Koofr / 坚果云或填写自定义 WebDAV 服务器",
-            targetKey = "ifb_webdav_provider",
-            keywords = "webdav koofr 坚果云 网盘 服务器 地址 nextcloud jgy wp"
-        ),
-        SearchableSettingItem(
-            id = "sync_webdav_account",
-            category = SettingsCategory.Sync,
-            sectionTitle = "WebDAV 网盘同步",
-            title = "WebDAV 账号与专用密码",
-            subtitle = "配置网盘登录邮箱、应用专用密码及同步文件夹名",
-            targetKey = "ifb_webdav_user",
-            keywords = "webdav 账号 密码 文件夹 邮箱 凭证 account password zh mm"
-        ),
-        SearchableSettingItem(
-            id = "sync_webdav_test",
-            category = SettingsCategory.Sync,
-            sectionTitle = "WebDAV 网盘同步",
-            title = "测试 WebDAV 连接",
-            subtitle = "验证网盘凭证及云端设备、设置与触摸习惯状态",
-            targetKey = "ifb_webdav_test",
-            keywords = "测试连接 验证 webdav test connection cslj"
-        ),
-        SearchableSettingItem(
             id = "sync_webdav_now",
             category = SettingsCategory.Sync,
-            sectionTitle = "WebDAV 网盘同步",
+            sectionTitle = "同步",
             title = "立即同步词库、设置与习惯",
             subtitle = "双向同步 Rime 词频、个人配置、自定义短语、补全词条与触摸习惯",
             targetKey = "ifb_webdav_sync_now",
             keywords = "立即同步 同步 词库 词频 上传 下载 sync now ljtb tb"
         ),
         SearchableSettingItem(
-            id = "sync_auto_daily",
-            category = SettingsCategory.Sync,
-            sectionTitle = "WebDAV 网盘同步",
-            title = "每日自动同步",
-            subtitle = "每 24 小时在后台自动同步词库、个人设置与触摸习惯",
-            targetKey = "ifb_auto_sync_daily",
-            keywords = "自动同步 每日 定时 auto sync daily zdtb"
-        ),
-        SearchableSettingItem(
             id = "sync_local_clip_enable",
-            category = SettingsCategory.Sync,
-            sectionTitle = "本地剪贴板",
-            title = "记录剪贴板历史",
+            category = SettingsCategory.Clipboard,
+            sectionTitle = "历史记录",
+            title = "剪贴板总开关",
             subtitle = "记录复制过的文字并结合最近截图显示在键盘剪贴板里",
             targetKey = "clipboard_enable",
             keywords = "剪贴板 历史 记录 复制 截图 clipboard listening jtb ls"
         ),
         SearchableSettingItem(
             id = "sync_local_clip_limit",
-            category = SettingsCategory.Sync,
-            sectionTitle = "本地剪贴板",
+            category = SettingsCategory.Clipboard,
+            sectionTitle = "历史记录",
             title = "剪贴板历史保留条数",
             subtitle = "设置未固定剪贴板历史最多保留的条数上限",
             targetKey = "clipboard_limit",
@@ -905,8 +1120,8 @@ object SettingsSearchCatalog {
         ),
         SearchableSettingItem(
             id = "sync_local_clip_suggest",
-            category = SettingsCategory.Sync,
-            sectionTitle = "本地剪贴板",
+            category = SettingsCategory.Clipboard,
+            sectionTitle = "历史记录",
             title = "工具栏显示剪贴板快捷粘贴",
             subtitle = "刚复制文本后在工具栏展示一键粘贴提示胶囊",
             targetKey = "clipboard_suggestion",
@@ -914,8 +1129,8 @@ object SettingsSearchCatalog {
         ),
         SearchableSettingItem(
             id = "sync_local_clip_timeout",
-            category = SettingsCategory.Sync,
-            sectionTitle = "本地剪贴板",
+            category = SettingsCategory.Clipboard,
+            sectionTitle = "历史记录",
             title = "快捷粘贴提示保留时间",
             subtitle = "设置工具栏粘贴提示自动隐藏的秒数",
             targetKey = "clipboard_item_timeout",
@@ -923,8 +1138,8 @@ object SettingsSearchCatalog {
         ),
         SearchableSettingItem(
             id = "sync_local_clip_return",
-            category = SettingsCategory.Sync,
-            sectionTitle = "本地剪贴板",
+            category = SettingsCategory.Clipboard,
+            sectionTitle = "历史记录",
             title = "剪贴板粘贴后自动返回键盘",
             subtitle = "从剪贴板面板点击粘贴后自动切回字母主键盘",
             targetKey = "clipboard_return_after_paste",
@@ -932,8 +1147,8 @@ object SettingsSearchCatalog {
         ),
         SearchableSettingItem(
             id = "sync_local_clip_mask",
-            category = SettingsCategory.Sync,
-            sectionTitle = "本地剪贴板",
+            category = SettingsCategory.Clipboard,
+            sectionTitle = "历史记录",
             title = "遮挡敏感剪贴板内容",
             subtitle = "将密码、验证码等敏感条目以圆点遮盖保护隐私",
             targetKey = "clipboard_mask_sensitive",
@@ -941,15 +1156,23 @@ object SettingsSearchCatalog {
         ),
         SearchableSettingItem(
             id = "sync_local_clip_clear",
-            category = SettingsCategory.Sync,
-            sectionTitle = "本地剪贴板",
+            category = SettingsCategory.Clipboard,
+            sectionTitle = "历史记录",
             title = "清空剪贴板数据库",
             subtitle = "永久删除本机已保存的全部剪贴板历史记录",
             targetKey = "ifb_sync_clear_clipboard",
             keywords = "清空 删除 剪贴板 历史 数据库 clear clipboard qk jtb"
         ),
 
-        // ==================== 6. 词库 ====================
+        SearchableSettingItem(
+            id = "dict_chinese",
+            category = SettingsCategory.Dictionary,
+            sectionTitle = "中文词库",
+            title = "拼音词库（雾凇 / 万象）",
+            subtitle = "在内置的雾凇词库和按需下载的万象词库之间切换",
+            targetKey = "ifb_dict_chinese",
+            keywords = "词库 雾凇 万象 词典 换词库 wanxiang wusong ciku ck wx"
+        ),
         SearchableSettingItem(
             id = "dict_gram_status",
             category = SettingsCategory.Dictionary,
@@ -978,54 +1201,90 @@ object SettingsSearchCatalog {
             keywords = "删除 卸载 语法模型 释放空间 delete grammar sc yfmx"
         ),
         SearchableSettingItem(
-            id = "dict_sync_now",
-            category = SettingsCategory.Dictionary,
-            sectionTitle = "词库同步与部署",
-            title = "立即同步词库与设置",
-            subtitle = "双向合并个人词频（userdb）、配置、自定义短语与补全词条",
-            targetKey = "ifb_dict_sync_now",
-            keywords = "词库 同步 词频 userdb 上传 下载 dict sync ck cktb"
-        ),
-        SearchableSettingItem(
             id = "dict_rime_deploy",
             category = SettingsCategory.Dictionary,
-            sectionTitle = "词库同步与部署",
-            title = "重新部署 Rime 词库",
+            sectionTitle = "出问题时",
+            title = "重新部署词库",
             subtitle = "重新编译并加载词典、方案配置与自定义短语",
             targetKey = "ifb_dict_rime_deploy",
             keywords = "重新部署 词库 rime deploy cxbs"
         ),
         SearchableSettingItem(
             id = "dict_device_id",
-            category = SettingsCategory.Dictionary,
-            sectionTitle = "词库同步与部署",
+            category = SettingsCategory.Sync,
+            sectionTitle = "更多",
             title = "本机 Rime 设备号",
             subtitle = "查看或复制当前设备的 Rime installation_id",
             targetKey = "ifb_dict_device_id",
             keywords = "rime 设备号 installation id 同步通道 sbh"
         ),
         SearchableSettingItem(
+            id = "dict_schemas",
+            category = SettingsCategory.Languages,
+            sectionTitle = "中文",
+            title = "输入方案",
+            subtitle = "全拼、九键、14 键、双拼、五笔、注音、粤语等，也能导入自己的方案",
+            targetKey = "ifb_dict_schemas",
+            keywords = "方案 schema 全拼 九键 九宫格 t9 14键 18键 双拼 小鹤 自然码 微软 搜狗 紫光 万象 音形 墨奇 五笔 仓颉 速成 注音 粤语 粤拼 笔画 导入 自动补全 srfa jj sp fa wb"
+        ),
+        SearchableSettingItem(
+            id = "dict_japanese",
+            category = SettingsCategory.Languages,
+            sectionTitle = "语言和键盘",
+            title = "日语",
+            subtitle = "下载日语词典并启用，或删除词典",
+            targetKey = "ifb_keyboard_store",
+            keywords = "日语 日文 假名 罗马字 语言 japanese anthy ry yy"
+        ),
+        SearchableSettingItem(
+            id = "lang_keyboard_store",
+            category = SettingsCategory.Languages,
+            sectionTitle = "语言和键盘",
+            title = "添加语言和键盘",
+            subtitle = "匈牙利语、日语等 30 种语言和多种英文布局，要用哪种下载哪种",
+            targetKey = "ifb_keyboard_store",
+            keywords = "语言 键盘 下载 词典 外语 小语种 匈牙利 德语 法语 西班牙 葡萄牙 意大利 俄语 希腊 土耳其 波兰 捷克 越南 印尼 language keyboard store yy jp xzl"
+        ),
+        SearchableSettingItem(
             id = "dict_quick_phrase",
             category = SettingsCategory.Dictionary,
-            sectionTitle = "短语与词典",
+            sectionTitle = "联想与短语",
             title = "快速短语",
             subtitle = "管理 Fcitx 快捷短语缩写展开条目",
             targetKey = "ifb_dict_quick_phrase",
             keywords = "快速短语 快捷短语 缩写 quickphrase ksdy dy"
         ),
         SearchableSettingItem(
+            id = "dict_rime_ice_update",
+            category = SettingsCategory.Dictionary,
+            sectionTitle = "中文词库",
+            title = "雾凇词库 · 检查更新",
+            subtitle = "看现在用的是哪天的词库，有新的就更新",
+            targetKey = "ifb_dict_rime_ice_update",
+            keywords = "雾凇 词库 更新 检查更新 rime-ice wusong ws ciku ck gx"
+        ),
+        SearchableSettingItem(
+            id = "dict_wanxiang_update",
+            category = SettingsCategory.Dictionary,
+            sectionTitle = "中文词库",
+            title = "万象词库 · 检查更新",
+            subtitle = "看现在用的是哪一版，有新的就更新",
+            targetKey = "ifb_dict_wanxiang_update",
+            keywords = "万象 词库 更新 检查更新 wanxiang wx ciku ck gx"
+        ),
+        SearchableSettingItem(
             id = "dict_completions",
             category = SettingsCategory.Dictionary,
-            sectionTitle = "短语与词典",
+            sectionTitle = "联想与短语",
             title = "个人补全词条",
             subtitle = "邮箱、地址等打到前 4 个字母就提示；常打的新词自动学习",
             targetKey = "ifb_dict_completions",
-            keywords = "补全 邮箱 自学习 新词 学习 个人词条 completions bq yx zxx"
+            keywords = "补全 邮箱 地址 常用语 缩写 批量导入 导出 自学习 新词 学习 个人词条 completions bq yx zxx sx"
         ),
         SearchableSettingItem(
             id = "dict_learned_words",
             category = SettingsCategory.Dictionary,
-            sectionTitle = "短语与词典",
+            sectionTitle = "联想与短语",
             title = "学到的词",
             subtitle = "查看、删除或全部清除自动学到的新词（跨设备同步屏蔽）",
             targetKey = "ifb_dict_learned_words",
@@ -1034,7 +1293,7 @@ object SettingsSearchCatalog {
         SearchableSettingItem(
             id = "dict_custom_phrase",
             category = SettingsCategory.Dictionary,
-            sectionTitle = "短语与词典",
+            sectionTitle = "Fcitx 自带拼音",
             title = "拼音自定义短语",
             subtitle = "添加或编辑置顶候选的自定义短语",
             targetKey = "ifb_dict_custom_phrase",
@@ -1043,7 +1302,7 @@ object SettingsSearchCatalog {
         SearchableSettingItem(
             id = "dict_pinyin_dict",
             category = SettingsCategory.Dictionary,
-            sectionTitle = "短语与词典",
+            sectionTitle = "Fcitx 自带拼音",
             title = "拼音词典管理",
             subtitle = "导入或管理扩展词库与细胞词库（.dict / .scel）",
             targetKey = "ifb_dict_pinyin_dict",
@@ -1051,24 +1310,14 @@ object SettingsSearchCatalog {
         ),
         SearchableSettingItem(
             id = "dict_table_im",
-            category = SettingsCategory.Dictionary,
-            sectionTitle = "短语与词典",
-            title = "码表输入法管理",
+            category = SettingsCategory.Languages,
+            sectionTitle = "语言和键盘",
+            title = "码表输入法",
             subtitle = "导入或管理五笔、仓颉等码表输入法",
-            targetKey = "ifb_dict_table_im",
+            targetKey = "ifb_keyboard_store",
             keywords = "码表 五笔 仓颉 table im mb"
         ),
-        SearchableSettingItem(
-            id = "dict_user_dir",
-            category = SettingsCategory.Dictionary,
-            sectionTitle = "短语与词典",
-            title = "浏览 Rime 与用户数据目录",
-            subtitle = "在系统文件管理器中打开词库、custom_phrase 与配置文件目录",
-            targetKey = "ifb_dict_browse_dir",
-            keywords = "用户数据目录 rime 目录 文件夹 custom_phrase folder dir ml"
-        ),
 
-        // ==================== 7. 高级 ====================
         SearchableSettingItem(
             id = "adv_ignore_cursor",
             category = SettingsCategory.Advanced,
@@ -1106,18 +1355,9 @@ object SettingsSearchCatalog {
             keywords = "窗口边距 导航栏 全面屏 insets"
         ),
         SearchableSettingItem(
-            id = "adv_bg_start",
-            category = SettingsCategory.Advanced,
-            sectionTitle = "兼容与系统集成",
-            title = "后台弹出界面权限",
-            subtitle = "允许键盘拉起设置、剪贴板编辑与麦克风授权页",
-            targetKey = "ifb_adv_bg_start",
-            keywords = "后台弹出界面 权限 小米 vivo permission httc qx"
-        ),
-        SearchableSettingItem(
             id = "adv_browse_data",
             category = SettingsCategory.Advanced,
-            sectionTitle = "数据备份与恢复",
+            sectionTitle = "备份与恢复",
             title = "浏览用户数据目录",
             subtitle = "用系统文件管理器访问全部配置与词库文件",
             targetKey = "ifb_adv_browse_data",
@@ -1126,7 +1366,7 @@ object SettingsSearchCatalog {
         SearchableSettingItem(
             id = "adv_export_data",
             category = SettingsCategory.Advanced,
-            sectionTitle = "数据备份与恢复",
+            sectionTitle = "备份与恢复",
             title = "导出用户数据",
             subtitle = "将词库、主题和配置完整打包导出为 ZIP 备份",
             targetKey = "ifb_adv_export_data",
@@ -1135,29 +1375,11 @@ object SettingsSearchCatalog {
         SearchableSettingItem(
             id = "adv_import_data",
             category = SettingsCategory.Advanced,
-            sectionTitle = "数据备份与恢复",
+            sectionTitle = "备份与恢复",
             title = "导入用户数据",
             subtitle = "从 ZIP 备份文件恢复全部设置与个人词库",
             targetKey = "ifb_adv_import_data",
             keywords = "导入 恢复 还原 zip import restore dr hf"
-        ),
-        SearchableSettingItem(
-            id = "adv_global_config",
-            category = SettingsCategory.Advanced,
-            sectionTitle = "专家选项（Fcitx 引擎）",
-            title = "全局选项",
-            subtitle = "Fcitx 底层快捷键、每页候选数与默认输入状态",
-            targetKey = "ifb_adv_global",
-            keywords = "全局选项 引擎 fcitx global options qjxx"
-        ),
-        SearchableSettingItem(
-            id = "adv_im_list",
-            category = SettingsCategory.Advanced,
-            sectionTitle = "专家选项（Fcitx 引擎）",
-            title = "输入法列表",
-            subtitle = "增删与排序已启用的输入法（中文 Rime、英文等）",
-            targetKey = "ifb_adv_im_list",
-            keywords = "输入法 列表 管理 input method list srf"
         ),
         SearchableSettingItem(
             id = "adv_addons",
@@ -1205,7 +1427,6 @@ object SettingsSearchCatalog {
             keywords = "开发者 详细日志 调试 内存转储 重置运行数据 developer debug hprof kfz"
         ),
 
-        // ==================== 8. 关于 ====================
         SearchableSettingItem(
             id = "about_version",
             category = SettingsCategory.About,
@@ -1220,9 +1441,9 @@ object SettingsSearchCatalog {
             category = SettingsCategory.About,
             sectionTitle = "版本与更新",
             title = "检查更新",
-            subtitle = "前往 GitHub Releases 检查 Ifboard 安卓新版本",
+            subtitle = "软件、词库和模型一起查，查完顺便同步一次",
             targetKey = "ifb_check_update",
-            keywords = "更新 升级 新版本 检查更新 update upgrade release gx jcgx"
+            keywords = "更新 升级 新版本 检查更新 一键检查 全部更新 词库更新 模型更新 update upgrade release gx jcgx yjjc"
         ),
         SearchableSettingItem(
             id = "about_auto_update",
@@ -1232,6 +1453,15 @@ object SettingsSearchCatalog {
             subtitle = "打开主界面时自动在后台检查新版本",
             targetKey = "ifb_auto_check_update",
             keywords = "自动更新 检查更新 auto update zdgx"
+        ),
+        SearchableSettingItem(
+            id = "about_setup_guide",
+            category = SettingsCategory.About,
+            sectionTitle = "帮助与文档",
+            title = "新手引导",
+            subtitle = "重新选择打字习惯、其他语言和离线语音",
+            targetKey = "ifb_about_setup_guide",
+            keywords = "新手 引导 教程 初始设置 setup guide xsyd"
         ),
         SearchableSettingItem(
             id = "about_faq",
@@ -1271,6 +1501,35 @@ object SettingsSearchCatalog {
         )
     )
 
+    private val clipboardKeys = setOf(
+        "clipboard_limit", "clipboard_suggestion", "clipboard_item_timeout", "clipboard_return_after_paste",
+        "clipboard_mask_sensitive", "ifb_sync_clear_clipboard"
+    )
+
+    /** 和「同步与传输」页一致：配对过或配好词库同步之后，那些设置才显示 */
+    private val syncReady: Boolean
+        get() = Features.syncEnabled && (ClipSync.isPaired() || Features.dictSyncAvailable)
+
+    /** 关掉或还没配置的功能，搜索里也不出现它的入口 */
+    private fun isAvailable(key: String): Boolean = when (key) {
+        Features.PREF_SYNC, "clipboard_enable" -> true
+        "ifb_open_transfer" -> Features.transferAvailable
+        in clipboardKeys -> Features.clipboardAvailable
+        ClipboardSyncBarState.PREF_SHOW_PANEL_SYNC -> Features.syncEnabled && Features.clipboardAvailable
+        "ifb_sync_clip_enabled" -> Features.clipSyncAvailable
+        ClipSync.PREF_RELAY_URL -> syncReady && SyncPlan.method() == SyncPlan.Method.Cloudflare
+        "ifb_webdav_user", "ifb_webdav_test" -> syncReady && SyncPlan.method() == SyncPlan.Method.WebDav
+        "ifb_sync_onedrive" -> syncReady && SyncPlan.method() == SyncPlan.Method.OneDrive
+        SyncPlan.PREF_AUTO_INTERVAL, SyncPlan.PREF_AUTO_WIFI -> Features.dictSyncAvailable &&
+            androidx.preference.PreferenceManager.getDefaultSharedPreferences(org.fcitx.fcitx5.android.FcitxApplication.getInstance())
+                .getBoolean(SyncPlan.PREF_AUTO, true)
+        "ifb_webdav_sync_now", "ifb_dict_device_id",
+        "ifb_adv_cloud_backup", "ifb_adv_cloud_restore" -> Features.dictSyncAvailable
+        "ifb_sync_wizard" -> Features.syncEnabled
+        "ifb_clip_pairing", SyncPlan.PREF_METHOD, SyncPlan.PREF_BACKUP, Features.PREF_TRANSFER -> syncReady
+        else -> true
+    }
+
     /** 按关键词搜索（支持空格分隔多词 AND 匹配，并按相关性排序） */
     fun search(rawQuery: String): List<SearchableSettingItem> {
         val trimmed = rawQuery.trim().lowercase(Locale.ROOT)
@@ -1279,6 +1538,7 @@ object SettingsSearchCatalog {
         if (tokens.isEmpty()) return emptyList()
 
         return allItems
+            .filter { (it.category != SettingsCategory.Tablet || DeviceType.isTablet) && isAvailable(it.targetKey) }
             .mapNotNull { item ->
                 if (!tokens.all { token -> item.searchBlob.contains(token) }) return@mapNotNull null
                 val titleLower = item.title.lowercase(Locale.ROOT)

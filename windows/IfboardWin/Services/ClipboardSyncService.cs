@@ -56,8 +56,6 @@ public sealed partial class ClipboardSyncService : IDisposable
 
     private TcpListener? _tcp;
     private UdpClient? _udp;
-    private ClipWindow? _clipWindow;
-    private DispatcherTimer? _debounce;
     private Timer? _pollTimer;
     private Timer? _peerTimer;
     private HttpClient? _http;
@@ -79,7 +77,6 @@ public sealed partial class ClipboardSyncService : IDisposable
             while (_history.Count > HistorySize) _history.RemoveAt(0);
         }
     }
-    private string? _suppressHash;
     private DateTime _lastRemoteChangeUtc = DateTime.UtcNow;
     /// <summary>每台手机最近一次与电脑局域网通信的时间（按设备号）</summary>
     private readonly ConcurrentDictionary<string, DateTime> _lanContactUtc = new();
@@ -122,9 +119,10 @@ public sealed partial class ClipboardSyncService : IDisposable
     // ---------------------------------------------------------------- pairing
 
     /// <summary>读取配对码（DPAPI 解密）；未配对或解不开（例如换了 Windows 账户）返回 null</summary>
-    private static byte[]? LoadSecret()
+    private static byte[]? LoadSecret() => UnprotectSecret(AppSettingsService.Load().ClipPairProtected);
+
+    private static byte[]? UnprotectSecret(string? blob)
     {
-        var blob = AppSettingsService.Load().ClipPairProtected;
         if (string.IsNullOrEmpty(blob)) return null;
         try
         {
@@ -144,7 +142,31 @@ public sealed partial class ClipboardSyncService : IDisposable
         AppSettingsService.Save(settings);
     }
 
-    public static bool IsPaired => LoadSecret() != null;
+    /// <summary>是否已配对。每次复制、状态变化都会问，所以记住上次解密的结果，密文没变就不重复解密</summary>
+    public static bool IsPaired
+    {
+        get
+        {
+            var blob = AppSettingsService.Load().ClipPairProtected;
+            return IsPairedBlob(blob);
+        }
+    }
+
+    private static (string Blob, bool Ok)? _pairedCache;
+
+    private static bool IsPairedBlob(string? blob)
+    {
+        if (string.IsNullOrEmpty(blob)) return false;
+        if (_pairedCache is { } c && c.Blob == blob) return c.Ok;
+        var secret = UnprotectSecret(blob);
+        var ok = secret != null;
+        if (secret != null) CryptographicOperations.ZeroMemory(secret);
+        _pairedCache = (blob, ok);
+        return ok;
+    }
+
+    /// <summary>已经读过设置时用这个，省一次读盘</summary>
+    public static bool IsPairedIn(Models.AppSettings settings) => IsPairedBlob(settings.ClipPairProtected);
 
     /// <summary>当前配对码派生的钥匙；未配对返回 null（Cloudflare 文件存储用）</summary>
     public static ClipSyncKeys? LoadKeys()
@@ -225,12 +247,18 @@ public sealed partial class ClipboardSyncService : IDisposable
 
     // ---------------------------------------------------------------- lifecycle
 
-    /// <summary>按设置启动（已在运行则先停止）。需要 WebDAV 账号密码用于推导密钥。</summary>
+    /// <summary>按设置启动（已在运行则先停止）。受同步总开关和剪贴板总开关约束。</summary>
     public static async Task<string> StartAsync(Dispatcher ui)
     {
         Stop();
         var settings = AppSettingsService.Load();
-        if (!settings.ClipboardSyncEnabled)
+        if (!settings.SyncFeatureEnabled)
+        {
+            SetStatus("同步已关闭");
+            return Status;
+        }
+        var clipEnabled = settings.ClipboardFeatureEnabled && settings.ClipboardSyncEnabled;
+        if (!clipEnabled && !Features.TransferEnabled(settings))
         {
             SetStatus("未开启");
             return Status;
@@ -238,7 +266,7 @@ public sealed partial class ClipboardSyncService : IDisposable
         var secret = LoadSecret();
         if (secret == null)
         {
-            SetStatus("需要先设置配对码（下方「剪贴板同步配对」）");
+            SetStatus("需要先设置配对码（下方「配对信息」）");
             return Status;
         }
         // WebDAV 只用作不在同一网络时的中转（可不填），与加密钥匙无关
@@ -254,8 +282,7 @@ public sealed partial class ClipboardSyncService : IDisposable
         LoadOutbox();
         try
         {
-            await ui.InvokeAsync(svc.StartClipboardListener);
-            svc.StartNetwork();
+            await Task.Run(svc.StartNetwork);
             Current = svc;
             SetStatus($"等待手机连接（钥匙 {keys.Fingerprint}）");
             Log($"started id={svc._deviceId} dav={svc._davReady} fp={keys.Fingerprint}");
@@ -291,16 +318,6 @@ public sealed partial class ClipboardSyncService : IDisposable
         StopCfXfer();
         _http?.Dispose();
         NetworkChange.NetworkAddressChanged -= OnNetworkChanged;
-        _ui.BeginInvoke(() =>
-        {
-            _debounce?.Stop();
-            if (_clipWindow != null)
-            {
-                try { RemoveClipboardFormatListener(_clipWindow.Handle); } catch { }
-                _clipWindow.DestroyHandle();
-                _clipWindow = null;
-            }
-        });
     }
 
     private static readonly object LogLock = new();
@@ -374,26 +391,137 @@ public sealed partial class ClipboardSyncService : IDisposable
         }
     }
 
-    private void StartClipboardListener()
+    // 本机剪贴板监听：只跟「剪贴板」总开关走。同步、传输都关着时，Alt+V 面板照样要记录本机复制的内容
+    private static ClipWindow? _monitor;
+    private static DispatcherTimer? _monitorDebounce;
+
+    /// <summary>按剪贴板总开关启停本机监听；在界面线程调用</summary>
+    public static void SetLocalMonitor(bool on, Dispatcher ui)
     {
-        _debounce = new DispatcherTimer(DispatcherPriority.Background, _ui) { Interval = TimeSpan.FromMilliseconds(200) };
-        _debounce.Tick += (_, _) =>
+        if (!on)
         {
-            _debounce!.Stop();
+            _monitorDebounce?.Stop();
+            _monitorDebounce = null;
+            if (_monitor == null) return;
+            try { RemoveClipboardFormatListener(_monitor.Handle); } catch { }
+            _monitor.DestroyHandle();
+            _monitor = null;
+            return;
+        }
+        if (_monitor != null) return;
+        var debounce = new DispatcherTimer(DispatcherPriority.Background, ui) { Interval = TimeSpan.FromMilliseconds(200) };
+        debounce.Tick += (_, _) =>
+        {
+            debounce.Stop();
             ReadLocalClipboard();
         };
-        _clipWindow = new ClipWindow(() =>
+        var window = new ClipWindow(() =>
         {
-            if (_disposed) return;
-            _debounce?.Stop();
-            _debounce?.Start();
+            debounce.Stop();
+            debounce.Start();
         });
-        if (!AddClipboardFormatListener(_clipWindow.Handle))
-            throw new InvalidOperationException("无法注册剪贴板监听");
+        if (!AddClipboardFormatListener(window.Handle))
+        {
+            Log("clipboard listener failed " + Marshal.GetLastWin32Error());
+            window.DestroyHandle();
+            return;
+        }
+        _monitorDebounce = debounce;
+        _monitor = window;
     }
 
-    private void ReadLocalClipboard()
+    [DllImport("user32.dll")]
+    private static extern uint GetClipboardSequenceNumber();
+
+    /// <summary>
+    /// 自己写进剪贴板的内容不能再当成「本机复制」发出去。主要靠系统的剪贴板序号认：写完记下序号，读的时候还是它就跳过
+    /// （图片读回来会被重新编码，比内容是认不出来的）。别的剪贴板工具紧接着原样重写一遍时序号会变，再用内容哈希兜 10 秒；
+    /// 过了这段时间用户再复制同样的内容，就照常同步。
+    /// </summary>
+    private static uint _ownSequence;
+    private static (string Hash, DateTime Until) _ownHash = ("", DateTime.MinValue);
+
+    private static void MarkOwnWrite(string? hash)
     {
+        _ownSequence = GetClipboardSequenceNumber();
+        _ownHash = hash == null ? ("", DateTime.MinValue) : (hash, DateTime.UtcNow.AddSeconds(10));
+    }
+
+    private static bool IsOwnHash(string hash) => _ownHash is var (h, until) && h == hash && DateTime.UtcNow < until;
+
+    /// <summary>把图片放进剪贴板（界面线程调用）；copy: true 会立刻交给系统保管，所以位图用完就能释放</summary>
+    private static void SetClipboardImage(string mime, byte[] data)
+    {
+        using var ms = new MemoryStream(data);
+        using var src = Drawing.Image.FromStream(ms);
+        using var bmp = new Drawing.Bitmap(src);
+        var dobj = new WinForms.DataObject();
+        dobj.SetData(WinForms.DataFormats.Bitmap, true, bmp);
+        if (mime == "image/png") dobj.SetData("PNG", false, new MemoryStream(data));
+        WinForms.Clipboard.SetDataObject(dobj, true);
+    }
+
+    private static bool IsSensitiveClipboardObject(WinForms.IDataObject dobj)
+    {
+        try
+        {
+            if (dobj.GetDataPresent("ExcludeClipboardContentFromMonitorProcessing")) return true;
+            if (IsZeroDword(dobj, "CanIncludeInClipboardHistory")) return true;
+            if (IsZeroDword(dobj, "CanUploadToCloudClipboard")) return true;
+        }
+        catch
+        {
+            // 部分程序提供的自定义格式在探测时可能抛出 COM 异常，按普通内容处理
+        }
+        return false;
+    }
+
+    private static bool IsZeroDword(WinForms.IDataObject dobj, string format)
+    {
+        if (!dobj.GetDataPresent(format)) return false;
+        if (dobj.GetData(format) is MemoryStream ms && ms.Length >= 4)
+        {
+            var buf = ms.ToArray();
+            return BitConverter.ToInt32(buf, 0) == 0;
+        }
+        return false;
+    }
+
+    /// <summary>
+    /// 复制敏感文本（如配对信息）：写入 Windows 剪贴板排除标记，不进入系统剪贴板历史（Win+V）、
+    /// 不上传微软云剪贴板，也不会被 Ifboard 记录或同步到其他设备。必须在 UI 线程调用。
+    /// </summary>
+    public static bool CopySensitiveText(string text)
+    {
+        if (string.IsNullOrEmpty(text)) return false;
+        for (var attempt = 0; attempt < 4; attempt++)
+        {
+            try
+            {
+                var dobj = new WinForms.DataObject();
+                dobj.SetData(WinForms.DataFormats.UnicodeText, true, text);
+                dobj.SetData("ExcludeClipboardContentFromMonitorProcessing", false, new MemoryStream(Array.Empty<byte>()));
+                dobj.SetData("CanIncludeInClipboardHistory", false, new MemoryStream(BitConverter.GetBytes(0)));
+                dobj.SetData("CanUploadToCloudClipboard", false, new MemoryStream(BitConverter.GetBytes(0)));
+                WinForms.Clipboard.SetDataObject(dobj, true);
+                MarkOwnWrite(HashOf("text/plain", Encoding.UTF8.GetBytes(text)));
+                return true;
+            }
+            catch (ExternalException)
+            {
+                Thread.Sleep(50);
+            }
+            catch
+            {
+                return false;
+            }
+        }
+        return false;
+    }
+
+    private static void ReadLocalClipboard()
+    {
+        if (GetClipboardSequenceNumber() == _ownSequence) return; // 自己刚写进去的
         byte[]? data = null;
         var mime = "";
         Drawing.Bitmap? bitmap = null;
@@ -404,6 +532,7 @@ public sealed partial class ClipboardSyncService : IDisposable
             {
                 var dobj = WinForms.Clipboard.GetDataObject();
                 if (dobj == null) return;
+                if (IsSensitiveClipboardObject(dobj)) return;
                 if (dobj.GetDataPresent(WinForms.DataFormats.UnicodeText))
                 {
                     if (dobj.GetData(WinForms.DataFormats.UnicodeText) is string t && t.Length > 0)
@@ -442,10 +571,9 @@ public sealed partial class ClipboardSyncService : IDisposable
                 return;
             }
         }
-        var suppress = _suppressHash;
         if (files != null)
         {
-            _ = Task.Run(() => PublishFilesAsync(files, suppress));
+            _ = Task.Run(() => TakeLocalFilesAsync(files));
             return;
         }
         _ = Task.Run(() =>
@@ -463,15 +591,18 @@ public sealed partial class ClipboardSyncService : IDisposable
             if (bytes == null || bytes.Length == 0 || bytes.Length > MaxLanItem) return Task.CompletedTask;
 
             var hash = HashOf(mime, bytes);
-            if (hash == suppress) return Task.CompletedTask; // 刚从手机写入的内容，不再发回
-            var latest = _latest;
-            if (latest != null && latest.From == _deviceId && HashOf(latest.Mime, latest.Data) == hash) return Task.CompletedTask;
+            if (IsOwnHash(hash)) return Task.CompletedTask; // 刚从手机写入的内容，不再发回
 
-            var item = new ClipItem(NewId(), mime, bytes, NowMs(), _deviceId);
-            _latest = item;
-            AddHistory(item);
-            ClipHistory.Add(item.Id, mime, bytes, null, _deviceId, DeviceName, item.Ts);
-            return PublishLocalAsync(item);
+            var self = EnsureDeviceId();
+            var item = new ClipItem(NewId(), mime, bytes, NowMs(), self);
+            ClipHistory.Add(item.Id, mime, bytes, null, self, SelfName, item.Ts);
+            if (Current is not { } svc || !Features.ClipSyncActive()) return Task.CompletedTask;
+
+            var latest = svc._latest;
+            if (latest != null && latest.From == self && HashOf(latest.Mime, latest.Data) == hash) return Task.CompletedTask;
+            svc._latest = item;
+            svc.AddHistory(item);
+            return svc.PublishLocalAsync(item);
         });
     }
 
@@ -550,7 +681,23 @@ public sealed partial class ClipboardSyncService : IDisposable
     }
 
     /// <summary>资源管理器里复制的文件：逐个读出发送（跳过文件夹与超过上限的文件）</summary>
-    private async Task PublishFilesAsync(string[] paths, string? suppress)
+    private static async Task TakeLocalFilesAsync(string[] paths)
+    {
+        if (Current is { } svc && Features.ClipSyncActive())
+        {
+            await svc.PublishFilesAsync(paths);
+            return;
+        }
+        // 没开同步：只记进面板历史（记路径，不读内容）
+        var self = EnsureDeviceId();
+        foreach (var path in paths.Take(MaxFilesPerCopy))
+        {
+            var fi = new FileInfo(path);
+            if (fi.Exists) ClipHistory.Add(NewId(), MimeOfFile(fi.Name), [], fi.FullName, self, SelfName, NowMs());
+        }
+    }
+
+    private async Task PublishFilesAsync(string[] paths)
     {
         var skipped = 0;
         var sentAny = false;
@@ -569,7 +716,7 @@ public sealed partial class ClipboardSyncService : IDisposable
                 }
                 var bytes = await File.ReadAllBytesAsync(path);
                 var hash = HashOf("file", bytes);
-                if (hash == suppress) continue; // 刚从手机收到的文件，不再发回
+                if (IsOwnHash(hash)) continue; // 刚从手机收到的文件，不再发回
                 ClipHistory.Add(NewId(), MimeOfFile(fi.Name), [], fi.FullName, _deviceId, DeviceName, NowMs());
                 var latest = _latest;
                 if (latest != null && latest.From == _deviceId && latest.File != null && HashOf("file", latest.Data) == hash) continue;
@@ -665,6 +812,7 @@ public sealed partial class ClipboardSyncService : IDisposable
 
     private void ApplyRemoteClip(ClipMessage m, string peer, bool viaDav = false, bool viaRelay = false)
     {
+        if (!Features.ClipSyncActive()) return;
         var id = m.Str("id");
         var mime = m.Str("mime") ?? "text/plain";
         var body = m.Body;
@@ -710,7 +858,6 @@ public sealed partial class ClipboardSyncService : IDisposable
             {
                 try
                 {
-                    _suppressHash = file != null ? HashOf("file", body) : HashOf(mime, body);
                     if (file != null)
                     {
                         if (savedPath == null) return;
@@ -719,17 +866,13 @@ public sealed partial class ClipboardSyncService : IDisposable
                     }
                     else if (mime.StartsWith("image/", StringComparison.Ordinal))
                     {
-                        using var src = Drawing.Image.FromStream(new MemoryStream(body));
-                        var bmp = new Drawing.Bitmap(src);
-                        var dobj = new WinForms.DataObject();
-                        dobj.SetData(WinForms.DataFormats.Bitmap, true, bmp);
-                        if (mime == "image/png") dobj.SetData("PNG", false, new MemoryStream(body));
-                        WinForms.Clipboard.SetDataObject(dobj, true);
+                        SetClipboardImage(mime, body);
                     }
                     else
                     {
                         WinForms.Clipboard.SetText(Encoding.UTF8.GetString(body), WinForms.TextDataFormat.UnicodeText);
                     }
+                    MarkOwnWrite(HashOf(file != null ? "file" : mime, body));
                     Log($"applied {mime} {body.Length}B from {peer}");
                     SetStatus(file != null
                         ? $"已收到{peer}的文件 {file}（已存到 下载\\Ifboard）"
@@ -753,7 +896,6 @@ public sealed partial class ClipboardSyncService : IDisposable
     /// <summary>把面板里选中的一条放进本机剪贴板（界面线程调用）；不会再当作新复制发给手机</summary>
     public static bool PutOnClipboard(ClipEntry e)
     {
-        var svc = Current;
         for (var attempt = 0; attempt < 4; attempt++)
         {
             try
@@ -761,30 +903,17 @@ public sealed partial class ClipboardSyncService : IDisposable
                 if (e.IsFile)
                 {
                     if (!File.Exists(e.FilePath)) return false;
-                    // 仅对会参与同步的小文件计算去重哈希，避免超过局域网单条上限的大文件阻塞 UI 线程
-                    if (svc != null)
-                    {
-                        var fi = new FileInfo(e.FilePath!);
-                        if (fi.Length > 0 && fi.Length <= MaxLanItem)
-                            svc._suppressHash = HashOf("file", File.ReadAllBytes(e.FilePath!));
-                    }
                     WinForms.Clipboard.SetFileDropList(new System.Collections.Specialized.StringCollection { e.FilePath! });
                 }
                 else if (e.IsImage)
                 {
-                    if (svc != null) svc._suppressHash = HashOf(e.Mime, e.Data);
-                    using var src = Drawing.Image.FromStream(new MemoryStream(e.Data));
-                    var bmp = new Drawing.Bitmap(src);
-                    var dobj = new WinForms.DataObject();
-                    dobj.SetData(WinForms.DataFormats.Bitmap, true, bmp);
-                    if (e.Mime == "image/png") dobj.SetData("PNG", false, new MemoryStream(e.Data));
-                    WinForms.Clipboard.SetDataObject(dobj, true);
+                    SetClipboardImage(e.Mime, e.Data);
                 }
                 else
                 {
-                    if (svc != null) svc._suppressHash = HashOf(e.Mime, e.Data);
                     WinForms.Clipboard.SetText(e.Text, WinForms.TextDataFormat.UnicodeText);
                 }
+                MarkOwnWrite(e.IsFile ? null : HashOf(e.Mime, e.Data));
                 return true;
             }
             catch (ExternalException)
@@ -813,10 +942,17 @@ public sealed partial class ClipboardSyncService : IDisposable
         if (_latest is { } latest && latest.From == _deviceId)
             await SendToSessionsAsync(latest, excludeDevice: null);
         if (_http != null) await PollDavAsync();
+        if (CloudReady) KickCloud();
         var names = online.Select(x => x.PeerName).Distinct().ToList();
+        // 只说真的用上了的通道
+        var via = new List<string>();
+        if (RelayConnected) via.Add("云中转");
+        if (CloudReady) via.Add("OneDrive");
+        if (_http != null) via.Add("WebDAV");
+        var also = string.Join("、", via);
         return names.Count > 0
-            ? $"已与 {string.Join("、", names)} 同步，并检查了网盘中转"
-            : _http != null ? "没有手机在线；已检查网盘中转" : "没有手机在线";
+            ? $"已与 {string.Join("、", names)} 同步" + (also.Length > 0 ? $"，并检查了 {also}" : "")
+            : also.Length > 0 ? $"没有手机在同一网络；已检查 {also}" : "没有手机在线";
     }
 
     // ---------------------------------------------------------------- LAN
@@ -929,8 +1065,8 @@ public sealed partial class ClipboardSyncService : IDisposable
             // 补发这台设备错过的内容：它上次收到的那条之后的所有记录（最多 5 条）；不认识它的记录时只补最新一条
             var last = first.Str("last");
             var peerFrom = first.Str("from");
-            List<ClipItem> pending;
-            lock (_historyLock)
+            List<ClipItem> pending = [];
+            if (Features.ClipSyncActive()) lock (_historyLock)
             {
                 var idx = _history.FindIndex(h => h.Id == last);
                 pending = idx >= 0
@@ -1273,7 +1409,7 @@ public sealed partial class ClipboardSyncService : IDisposable
         if (item.Data.Length > MaxDavItem)
         {
             Log($"dav put skipped: {item.Mime} {item.Data.Length}B over limit");
-            SetStatus("手机不在局域网，内容超过 20 MB，未经网盘同步");
+            SetStatus("手机不在局域网，内容超过 20 MB，未经 WebDAV 同步");
             return;
         }
         _davPutCts?.Cancel();
@@ -1298,7 +1434,7 @@ public sealed partial class ClipboardSyncService : IDisposable
                 await _davLock.WaitAsync(cts.Token);
                 try { await WebDavService.ClipPutWithLockFallbackAsync(_http, _dav, ClipFileName, ClipSyncCrypto.Seal(_keys.Enc, msg.Encode()), cts.Token); }
                 finally { _davLock.Release(); }
-                SetStatus("已通过网盘同步（手机不在局域网）");
+                SetStatus("已通过 WebDAV 同步（手机不在局域网）");
                 Log($"dav put {item.Mime} {item.Data.Length}B");
             }
             catch (Exception e) when (e is not OperationCanceledException)
@@ -1319,6 +1455,8 @@ public sealed partial class ClipboardSyncService : IDisposable
         try
         {
             // 即使有局域网连接也照常检查：手机切网后旧连接可能看似还在，内容已改走网盘
+            // 只开着文件传输时没有剪贴板内容要取，不碰网盘
+            if (Features.ClipSyncActive())
             {
                 var list = await WebDavService.ClipListAsync(_http, _dav, _cts.Token);
                 var wasAway = PhoneAway;
@@ -1350,7 +1488,7 @@ public sealed partial class ClipboardSyncService : IDisposable
                     {
                         // 只补收 30 分钟内的内容，避免把很久以前的复制写进剪贴板
                         if (NowMs() - it.Long("ts") > (long)CatchUpWindow.TotalMilliseconds) continue;
-                        ApplyRemoteClip(it, (it.Str("name") ?? "手机") + "（网盘）", viaDav: true);
+                        ApplyRemoteClip(it, (it.Str("name") ?? "手机") + "（WebDAV）", viaDav: true);
                         await Task.Delay(80, _cts.Token);
                     }
                 }

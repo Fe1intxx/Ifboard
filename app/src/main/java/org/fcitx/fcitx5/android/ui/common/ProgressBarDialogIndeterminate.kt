@@ -12,7 +12,6 @@ import android.provider.Settings
 import androidx.annotation.StringRes
 import androidx.appcompat.app.AlertDialog
 import androidx.lifecycle.LifecycleCoroutineScope
-import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import org.fcitx.fcitx5.android.R
@@ -70,8 +69,12 @@ fun LifecycleCoroutineScope.withLoadingDialog(
         loadingDialog = context.ProgressBarDialogIndeterminate(title).show()
     }
     launch {
-        action()
-        loadingJob.cancelAndJoin()
-        loadingDialog?.dismiss()
+        // 出错或页面关掉时也要收起，这个弹窗用户自己关不掉
+        try {
+            action()
+        } finally {
+            loadingJob.cancel()
+            runCatching { loadingDialog?.dismiss() }
+        }
     }
 }

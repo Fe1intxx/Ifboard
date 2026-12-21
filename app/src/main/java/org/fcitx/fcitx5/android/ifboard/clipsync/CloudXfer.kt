@@ -28,6 +28,7 @@ import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import okhttp3.RequestBody.Companion.toRequestBody
+import org.fcitx.fcitx5.android.ifboard.IfboardSync
 import org.fcitx.fcitx5.android.ifboard.CloudStore
 import org.fcitx.fcitx5.android.ifboard.IfboardHttp
 import java.io.File
@@ -130,10 +131,14 @@ internal class CloudXfer(private val access: ClipSync.CloudAccess) {
                 if (attempt + 1 < times) delay(800L * (attempt + 1))
             }
         }
-        throw last ?: IOException("unknown")
+        throw when (val e = last) {
+            null -> IOException("云中转没有回应")
+            is Retryable -> e
+            else -> IOException(IfboardSync.friendly(e as IOException), e)
+        }
     }
 
-    private class Retryable(code: Int) : IOException("HTTP $code")
+    private class Retryable(code: Int) : IOException("云中转太忙，请稍后再试（$code）")
 
     /**
      * 发送一个文件。open() 每次返回一个新的输入流（第一遍算 SHA-256 和大小，第二遍分块上传）。
@@ -214,7 +219,8 @@ internal class CloudXfer(private val access: ClipSync.CloudAccess) {
                 if (resp.code >= 500 || resp.code == 429) throw Retryable(resp.code)
                 fail(resp.code, "读取待收列表失败")
             }
-            val j = Json.parseToJsonElement(resp.body?.string().orEmpty()) as JsonObject
+            val j = runCatching { Json.parseToJsonElement(resp.body?.string().orEmpty()) as JsonObject }
+                .getOrElse { throw IOException("返回的内容不对，可能要先在浏览器里登录这个 Wi-Fi") }
             (j["xfers"] as? JsonArray)?.mapNotNull { el ->
                 val o = el as? JsonObject ?: return@mapNotNull null
                 fun s(k: String) = (o[k] as? JsonPrimitive)?.contentOrNull

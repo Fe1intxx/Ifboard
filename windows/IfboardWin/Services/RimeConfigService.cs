@@ -15,6 +15,15 @@ public static class RimeConfigService
             var lines = File.ReadAllLines(Paths.DefaultCustomYaml, Encoding.UTF8);
             var schemas = new List<string>();
             bool inSchemaList = false;
+            // 这几项是「有这一行才算打开」，文件在就不能沿用默认的 true
+            var text = string.Join('\n', lines.Where(l => !l.TrimStart().StartsWith('#')));
+            prefs.TabPageFlip = text.Contains("accept: Tab, send: Page_Down", StringComparison.Ordinal);
+            prefs.CommaPeriodPageFlip = text.Contains("accept: period, send: Page_Down", StringComparison.Ordinal);
+            prefs.MinusEqualPageFlip = !text.Contains("accept: equal, send: equal", StringComparison.Ordinal);
+            prefs.BracketPageFlip = text.Contains("accept: bracketright, send: Page_Down", StringComparison.Ordinal);
+            prefs.SemicolonQuoteSelect = text.Contains("accept: semicolon, send: 2", StringComparison.Ordinal);
+            prefs.ForgetKey = ForgetKeyChoices.FirstOrDefault(k =>
+                k.Length > 0 && text.Contains($"accept: {k}, send: Control+Delete", StringComparison.Ordinal)) ?? "";
             foreach (var raw in lines)
             {
                 var line = raw.Trim();
@@ -44,37 +53,33 @@ public static class RimeConfigService
                 {
                     prefs.CtrlSpaceOnlySwitch = true;
                 }
-                else if (line.Contains("accept: Tab, send: Page_Down", StringComparison.Ordinal))
-                {
-                    prefs.TabPageFlip = true;
-                }
             }
 
             if (schemas.Count > 0)
             {
-                prefs.PrimarySchema = schemas[0] == "double_pinyin_flypy" ? "double_pinyin_flypy" : "rime_ice";
-                prefs.KeepBothSchemas = schemas.Contains("rime_ice") && schemas.Contains("double_pinyin_flypy");
+                prefs.PrimarySchema = schemas[0];
+                prefs.KeepBothSchemas = schemas.Contains(SecondarySchema(schemas[0]));
+                prefs.ExtraSchemas = schemas.Skip(1).Distinct()
+                    .Where(s => s != schemas[0] && RimeSchemaCatalog.Find(s) == null).ToList();
             }
         }
 
-        var primaryCustomYaml = prefs.PrimarySchema == "rime_ice"
-            ? Paths.RimeIceCustomYaml
-            : Paths.FlypyCustomYaml;
-        var fallbackCustomYaml = prefs.PrimarySchema == "rime_ice"
-            ? Paths.FlypyCustomYaml
-            : Paths.RimeIceCustomYaml;
-        var activeYaml = File.Exists(primaryCustomYaml)
-            ? primaryCustomYaml
-            : (File.Exists(fallbackCustomYaml) ? fallbackCustomYaml : null);
+        // 墨奇音形和用户自己的方案没有模糊音、语法模型这些项，设置从雾凇 / 小鹤的补丁里读
+        var candidates = new List<string>();
+        if (RimeSchemaCatalog.Find(prefs.PrimarySchema) is { } known && known.Id != RimeSchemaCatalog.Moqi)
+            candidates.Add(RimeSchemaCatalog.CustomFile(known.Id));
+        candidates.Add(Paths.RimeIceCustomYaml);
+        candidates.Add(Paths.FlypyCustomYaml);
+        var activeYaml = candidates.FirstOrDefault(File.Exists);
 
         if (activeYaml != null)
         {
             var txt = File.ReadAllText(activeYaml, Encoding.UTF8);
-            prefs.FuzzyEnEng = txt.Contains("derive/eng$/en/", StringComparison.Ordinal);
-            prefs.FuzzyInIng = txt.Contains("derive/ing$/in/", StringComparison.Ordinal);
-            prefs.FuzzyZhChSh = txt.Contains("derive/^([zcs])h/$1/", StringComparison.Ordinal);
+            ParseFuzzyPinyinIntoPrefs(txt, prefs);
             prefs.GrammarEnabled = txt.Contains("language: wanxiang-lts-zh-hans", StringComparison.Ordinal);
             prefs.AsciiAutoSpace = txt.Contains(AsciiAutoSpaceProcessor, StringComparison.Ordinal);
+            prefs.ArrowsSelectHorizontally = !txt.Contains(LinearArrowsKey + ": false", StringComparison.Ordinal);
+            prefs.KeepHighlightOnBack = txt.Contains(KeepHighlightKey + ": true", StringComparison.Ordinal);
             if (txt.Contains("translator/enable_correction: false", StringComparison.Ordinal))
                 prefs.EnableCorrection = false;
             else if (txt.Contains("translator/enable_correction: true", StringComparison.Ordinal))
@@ -108,6 +113,8 @@ public static class RimeConfigService
         WriteLearnLua();
         WriteRimeIceCustomYaml(prefs);
         WriteFlypyCustomYaml(prefs);
+        foreach (var id in RimeSchemaCatalog.OtherDoublePinyin.Where(RimeSchemaCatalog.Installed))
+            File.WriteAllText(RimeSchemaCatalog.CustomFile(id), BuildDoublePinyinCustomYaml(prefs), new UTF8Encoding(false));
     }
 
     /// <summary>启用或关闭万象语法模型配置（下载完成后自动启用、卸载后自动关闭，避免缺文件时引用悬挂）</summary>
@@ -117,6 +124,12 @@ public static class RimeConfigService
         prefs.GrammarEnabled = enabled && GrammarModelService.IsLocalModelValid();
         ApplyPreferences(prefs);
     }
+
+    private const string LinearArrowsKey = "ifboard/linear_arrows";
+    private const string KeepHighlightKey = "ifboard/keep_highlight_on_back";
+
+    /// <summary>忘记候选词可选的附加快捷键（Ctrl+Delete 始终可用）</summary>
+    internal static readonly string[] ForgetKeyChoices = ["", "Control+d", "Control+k"];
 
     private const string AsciiAutoSpaceProcessor = "lua_processor@*ifb_ascii_autospace";
 
@@ -166,26 +179,32 @@ public static class RimeConfigService
         File.WriteAllText(Path.Combine(dir, SelectAllLua.FilterFileName), SelectAllLua.FilterSource, new UTF8Encoding(false));
     }
 
-    private static void AppendSelectAllPatch(StringBuilder sb)
+    private static void AppendSelectAllPatch(StringBuilder sb, RimePreferences prefs)
     {
         sb.AppendLine("  # 打拼音时 Ctrl+A 全选拼音，退格一次删光");
         sb.AppendLine(SelectAllLua.PatchLine);
-        sb.AppendLine("  # 自学习新词（英文模式下打的词也学）+ 个人补全词条 ifb_completions.txt");
+        sb.AppendLine("  # 自学习新词（英文模式下打的词也学、含数字词条补全不被选字打断）+ 个人补全词条");
         sb.AppendLine(LearnLua.ProcessorPatchLine);
+        sb.AppendLine(LearnLua.SegmentorPatchLine);
         sb.AppendLine(CombinedFilterPatchLine);
+        sb.AppendLine("  # 候选栏：方向键左右选词；退格改选时高亮是否停在原来的词上");
+        sb.AppendLine($"  {LinearArrowsKey}: {(prefs.ArrowsSelectHorizontally ? "true" : "false")}");
+        sb.AppendLine($"  {KeepHighlightKey}: {(prefs.KeepHighlightOnBack ? "true" : "false")}");
     }
 
     /// <summary>engine/filters/+ 只能有一行：自学习过滤器排在前面，全选拼音的显示过滤器也能作用到补全候选上</summary>
     private const string CombinedFilterPatchLine =
         "  engine/filters/+: [ " + LearnLua.Filter + ", " + SelectAllLua.Filter + " ]";
 
-    /// <summary>写出自学习的 Lua（过滤器 + 英文模式处理器）和个人补全词条占位文件</summary>
+    /// <summary>写出自学习的 Lua（过滤器 + 英文模式/数字前缀处理器 + 数字前缀分段器）和个人补全词条占位文件</summary>
     private static void WriteLearnLua()
     {
         var dir = Path.Combine(Paths.RimeUserDir, "lua");
         Directory.CreateDirectory(dir);
         File.WriteAllText(Path.Combine(dir, LearnLua.FileName), LearnLua.Source, new UTF8Encoding(false));
         File.WriteAllText(Path.Combine(dir, LearnLua.ProcessorFileName), LearnLua.ProcessorSource, new UTF8Encoding(false));
+        File.WriteAllText(Path.Combine(dir, LearnLua.RankFileName), LearnLua.RankSource, new UTF8Encoding(false));
+        File.WriteAllText(Path.Combine(dir, LearnLua.SegmentorFileName), LearnLua.SegmentorSource.Replace("\r\n", "\n"), new UTF8Encoding(false));
         LearnLua.EnsureCompletionsPlaceholder();
     }
 
@@ -207,7 +226,9 @@ public static class RimeConfigService
 
         var luaDir = Path.Combine(Paths.RimeUserDir, "lua");
         if (FileDiffers(Path.Combine(luaDir, LearnLua.FileName), LearnLua.Source) ||
-            FileDiffers(Path.Combine(luaDir, LearnLua.ProcessorFileName), LearnLua.ProcessorSource))
+            FileDiffers(Path.Combine(luaDir, LearnLua.ProcessorFileName), LearnLua.ProcessorSource) ||
+            FileDiffers(Path.Combine(luaDir, LearnLua.RankFileName), LearnLua.RankSource) ||
+            FileDiffers(Path.Combine(luaDir, LearnLua.SegmentorFileName), LearnLua.SegmentorSource.Replace("\r\n", "\n")))
         {
             WriteLearnLua();
             luaChanged = true;
@@ -222,13 +243,16 @@ public static class RimeConfigService
         }
 
         var patched = false;
-        foreach (var yaml in new[] { Paths.RimeIceCustomYaml, Paths.FlypyCustomYaml })
+        foreach (var yaml in new[] { Paths.RimeIceCustomYaml, Paths.FlypyCustomYaml }
+                     .Concat(RimeSchemaCatalog.OtherDoublePinyin.Select(RimeSchemaCatalog.CustomFile)))
         {
             if (!File.Exists(yaml)) continue;
             var txt = File.ReadAllText(yaml, Encoding.UTF8);
             if (txt.Contains(SelectAllLua.Processor, StringComparison.Ordinal) &&
                 txt.Contains(SelectAllLua.Filter, StringComparison.Ordinal) &&
                 txt.Contains(LearnLua.Processor, StringComparison.Ordinal) &&
+                txt.Contains(LearnLua.Segmentor, StringComparison.Ordinal) &&
+                txt.Contains(LinearArrowsKey, StringComparison.Ordinal) &&
                 txt.Contains(LearnLua.Filter, StringComparison.Ordinal)) continue;
             var m = System.Text.RegularExpressions.Regex.Match(txt, @"^patch:[ \t]*\r?\n", System.Text.RegularExpressions.RegexOptions.Multiline);
             if (!m.Success) continue;
@@ -237,7 +261,12 @@ public static class RimeConfigService
             if (!txt.Contains(SelectAllLua.Processor, StringComparison.Ordinal))
                 add += "  # 打拼音时 Ctrl+A 全选拼音，退格一次删光" + nl + SelectAllLua.PatchLine + nl;
             if (!txt.Contains(LearnLua.Processor, StringComparison.Ordinal))
-                add += "  # 自学习新词（英文模式下打的词也学）+ 个人补全词条 ifb_completions.txt" + nl + LearnLua.ProcessorPatchLine + nl;
+                add += "  # 自学习新词（英文模式下打的词也学、含数字词条补全不被选字打断）+ 个人补全词条" + nl + LearnLua.ProcessorPatchLine + nl;
+            if (!txt.Contains(LearnLua.Segmentor, StringComparison.Ordinal))
+                add += LearnLua.SegmentorPatchLine + nl;
+            // 1.6 之前的配置没有这一行：升级后用新的默认方式（左右选词）
+            if (!txt.Contains(LinearArrowsKey, StringComparison.Ordinal))
+                add += "  " + LinearArrowsKey + ": true" + nl;
             // engine/filters/+ 只能出现一次：已有这一行就把缺的过滤器插进列表，没有就补一整行
             var filtersLine = System.Text.RegularExpressions.Regex.Match(txt, @"^([ \t]*engine/filters/\+:[ \t]*\[)[ \t]*",
                 System.Text.RegularExpressions.RegexOptions.Multiline);
@@ -298,16 +327,30 @@ public static class RimeConfigService
             WriteAsciiAutoSpaceLua();
     }
 
-    private static void WriteDefaultCustomYaml(RimePreferences prefs)
+    /// <summary>「再留一套」留的是哪个方案</summary>
+    internal static string SecondarySchema(string primary) =>
+        primary == RimeSchemaCatalog.RimeIce ? RimeSchemaCatalog.Flypy : RimeSchemaCatalog.RimeIce;
+
+    /// <summary>写进 schema_list 的方案，第一个是默认方案</summary>
+    internal static List<string> SchemaList(RimePreferences prefs)
     {
-        var secondary = prefs.PrimarySchema == "rime_ice" ? "double_pinyin_flypy" : "rime_ice";
+        var ids = new List<string> { prefs.PrimarySchema };
+        if (prefs.KeepBothSchemas) ids.Add(SecondarySchema(prefs.PrimarySchema));
+        ids.AddRange(prefs.ExtraSchemas);
+        return ids.Distinct().ToList();
+    }
+
+    private static void WriteDefaultCustomYaml(RimePreferences prefs) =>
+        File.WriteAllText(Paths.DefaultCustomYaml, BuildDefaultCustomYaml(prefs), new UTF8Encoding(false));
+
+    internal static string BuildDefaultCustomYaml(RimePreferences prefs)
+    {
         var sb = new StringBuilder();
         sb.AppendLine("# Generated by Ifboard Desktop");
         sb.AppendLine("patch:");
         sb.AppendLine("  schema_list:");
-        sb.AppendLine($"    - schema: {prefs.PrimarySchema}");
-        if (prefs.KeepBothSchemas)
-            sb.AppendLine($"    - schema: {secondary}");
+        foreach (var id in SchemaList(prefs))
+            sb.AppendLine($"    - schema: {id}");
         sb.AppendLine();
         sb.AppendLine($"  menu/page_size: {Math.Clamp(prefs.PageSize, 5, 9)}");
         sb.AppendLine();
@@ -337,10 +380,36 @@ public static class RimeConfigService
             sb.AppendLine("    - { when: has_menu, accept: Tab, send: Page_Down }");
             sb.AppendLine("    - { when: has_menu, accept: Shift+Tab, send: Page_Up }");
         }
-        sb.AppendLine("    - { when: paging, accept: comma, send: Page_Up }");
-        sb.AppendLine("    - { when: has_menu, accept: period, send: Page_Down }");
-
-        File.WriteAllText(Paths.DefaultCustomYaml, sb.ToString(), new UTF8Encoding(false));
+        if (prefs.CommaPeriodPageFlip)
+        {
+            sb.AppendLine("    - { when: paging, accept: comma, send: Page_Up }");
+            sb.AppendLine("    - { when: has_menu, accept: period, send: Page_Down }");
+        }
+        if (!prefs.MinusEqualPageFlip)
+        {
+            // 雾凇的 default.yaml 里 - = 固定翻页：后写的规则优先，原样送回就等于取消
+            sb.AppendLine("    - { when: has_menu, accept: minus, send: minus }");
+            sb.AppendLine("    - { when: has_menu, accept: equal, send: equal }");
+        }
+        if (prefs.BracketPageFlip)
+        {
+            sb.AppendLine("    - { when: has_menu, accept: bracketleft, send: Page_Up }");
+            sb.AppendLine("    - { when: has_menu, accept: bracketright, send: Page_Down }");
+        }
+        if (prefs.SemicolonQuoteSelect)
+        {
+            sb.AppendLine("    - { when: has_menu, accept: semicolon, send: 2 }");
+            sb.AppendLine("    - { when: has_menu, accept: apostrophe, send: 3 }");
+        }
+        if (prefs.ForgetKey.Length > 0 && ForgetKeyChoices.Contains(prefs.ForgetKey))
+            sb.AppendLine($"    - {{ when: has_menu, accept: {prefs.ForgetKey}, send: Control+Delete }}");
+        if (prefs.BracketPageFlip)
+        {
+            sb.AppendLine("  # [ ] 用来翻页，就不再取词的首字、末字");
+            sb.AppendLine("  key_binder/select_first_character: \"none\"");
+            sb.AppendLine("  key_binder/select_last_character: \"none\"");
+        }
+        return sb.ToString();
     }
 
     /// <summary>
@@ -367,7 +436,154 @@ public static class RimeConfigService
         }
     }
 
+    // ---------------------------------------------------------------- 模糊音（11 组，与安卓 RimeFuzzy.kt 双向互通）
+
+    private const string RuleZcsToFlat = "derive/^([zcs])h/$1/";
+    // 只有 g k h zh ch sh 才既有 uan 又有 uang；不限定的话小鹤里 juan 会占用 jiang 的编码
+    private const string RuleUangToUan = "derive/^([gkhzcs]h?)uang$/$1uan/";
+    private const string RuleUanToUang = "derive/^([gkhzcs]h?)uan$/$1uang/";
+    private const string RuleZcsToRetro = "derive/^([zcs])([^h])/$1h$2/";
+
+    /// <summary>
+    /// 按选中的模糊音组生成 Rime derive 规则（与安卓 RimeFuzzy.kt 完全一致）：
+    /// z/zh、c/ch、s/sh 全开时输出合并形式以兼容旧版；an/ang 使用 (^|[^iu]) 避免串扰 ian/iang、uan/uang。
+    /// </summary>
+    internal static List<string> BuildFuzzyRules(RimePreferences prefs)
+    {
+        var rules = new List<string>();
+        if (prefs.FuzzyZZh && prefs.FuzzyCCh && prefs.FuzzySSh)
+        {
+            rules.Add(RuleZcsToFlat);
+            rules.Add(RuleZcsToRetro);
+        }
+        else
+        {
+            if (prefs.FuzzyZZh) { rules.Add("derive/^zh/z/"); rules.Add("derive/^z([^h])/zh$1/"); }
+            if (prefs.FuzzyCCh) { rules.Add("derive/^ch/c/"); rules.Add("derive/^c([^h])/ch$1/"); }
+            if (prefs.FuzzySSh) { rules.Add("derive/^sh/s/"); rules.Add("derive/^s([^h])/sh$1/"); }
+        }
+        if (prefs.FuzzyNL) { rules.Add("derive/^l/n/"); rules.Add("derive/^n/l/"); }
+        if (prefs.FuzzyFH) { rules.Add("derive/^f/h/"); rules.Add("derive/^h/f/"); }
+        if (prefs.FuzzyRL) { rules.Add("derive/^l/r/"); rules.Add("derive/^r/l/"); }
+        if (prefs.FuzzyAnAng) { rules.Add("derive/(^|[^iu])ang$/$1an/"); rules.Add("derive/(^|[^iu])an$/$1ang/"); }
+        if (prefs.FuzzyEnEng) { rules.Add("derive/eng$/en/"); rules.Add("derive/en$/eng/"); }
+        if (prefs.FuzzyInIng) { rules.Add("derive/ing$/in/"); rules.Add("derive/in$/ing/"); }
+        if (prefs.FuzzyIanIang) { rules.Add("derive/iang$/ian/"); rules.Add("derive/ian$/iang/"); }
+        if (prefs.FuzzyUanUang) { rules.Add(RuleUangToUan); rules.Add(RuleUanToUang); }
+        return rules;
+    }
+
+    /// <summary>
+    /// 从 *.custom.yaml 解析 11 组模糊音（忽略注释行，兼容旧版三合一平翘舌规则与经典 an/ang 规则）。
+    /// </summary>
+    internal static void ParseFuzzyPinyinIntoPrefs(string yamlText, RimePreferences prefs)
+    {
+        prefs.FuzzyZZh = false;
+        prefs.FuzzyCCh = false;
+        prefs.FuzzySSh = false;
+        prefs.FuzzyNL = false;
+        prefs.FuzzyFH = false;
+        prefs.FuzzyRL = false;
+        prefs.FuzzyAnAng = false;
+        prefs.FuzzyEnEng = false;
+        prefs.FuzzyInIng = false;
+        prefs.FuzzyIanIang = false;
+        prefs.FuzzyUanUang = false;
+
+        if (string.IsNullOrWhiteSpace(yamlText)) return;
+
+        var found = new HashSet<string>(StringComparer.Ordinal);
+        var beforeRe = new System.Text.RegularExpressions.Regex(@"^\s*[""']?speller/algebra/@before\s+\d+[""']?:\s*(.+?)\s*$");
+        var headRe = new System.Text.RegularExpressions.Regex(@"^(\s*)[""']?speller/algebra(?:/\+)?[""']?:\s*(#.*)?$");
+        var itemRe = new System.Text.RegularExpressions.Regex(@"^\s*-\s+(.+?)\s*$");
+
+        var lines = yamlText.TrimStart('\uFEFF').Replace("\r\n", "\n").Split('\n');
+        for (var i = 0; i < lines.Length; i++)
+        {
+            var line = lines[i];
+            var trimmed = line.TrimStart();
+            if (trimmed.Length == 0 || trimmed[0] == '#') continue;
+
+            var bm = beforeRe.Match(line);
+            if (bm.Success)
+            {
+                found.Add(NormalizeFuzzyRule(bm.Groups[1].Value));
+                continue;
+            }
+
+            var hm = headRe.Match(line);
+            if (hm.Success)
+            {
+                var baseIndent = hm.Groups[1].Value.Length;
+                for (var j = i + 1; j < lines.Length; j++)
+                {
+                    var cur = lines[j];
+                    var t = cur.Trim();
+                    if (t.Length == 0 || t[0] == '#') continue;
+                    var ind = cur.Length - cur.TrimStart().Length;
+                    if (ind > baseIndent || (ind == baseIndent && t[0] == '-'))
+                    {
+                        var im = itemRe.Match(cur);
+                        if (im.Success) found.Add(NormalizeFuzzyRule(im.Groups[1].Value));
+                        i = j;
+                    }
+                    else
+                    {
+                        break;
+                    }
+                }
+            }
+        }
+
+        if (found.Contains(RuleZcsToFlat) || found.Contains(RuleZcsToRetro))
+        {
+            prefs.FuzzyZZh = true;
+            prefs.FuzzyCCh = true;
+            prefs.FuzzySSh = true;
+        }
+        if (found.Contains("derive/^zh/z/") || found.Contains("derive/^z([^h])/zh$1/")) prefs.FuzzyZZh = true;
+        if (found.Contains("derive/^ch/c/") || found.Contains("derive/^c([^h])/ch$1/")) prefs.FuzzyCCh = true;
+        if (found.Contains("derive/^sh/s/") || found.Contains("derive/^s([^h])/sh$1/")) prefs.FuzzySSh = true;
+        if (found.Contains("derive/^l/n/") || found.Contains("derive/^n/l/")) prefs.FuzzyNL = true;
+        if (found.Contains("derive/^f/h/") || found.Contains("derive/^h/f/")) prefs.FuzzyFH = true;
+        if (found.Contains("derive/^l/r/") || found.Contains("derive/^r/l/")) prefs.FuzzyRL = true;
+        if (found.Contains("derive/(^|[^iu])ang$/$1an/") || found.Contains("derive/(^|[^iu])an$/$1ang/") ||
+            found.Contains("derive/ang$/an/") || found.Contains("derive/an$/ang/"))
+            prefs.FuzzyAnAng = true;
+        if (found.Contains("derive/eng$/en/") || found.Contains("derive/en$/eng/")) prefs.FuzzyEnEng = true;
+        if (found.Contains("derive/ing$/in/") || found.Contains("derive/in$/ing/")) prefs.FuzzyInIng = true;
+        if (found.Contains("derive/iang$/ian/") || found.Contains("derive/ian$/iang/")) prefs.FuzzyIanIang = true;
+        if (found.Contains(RuleUangToUan) || found.Contains(RuleUanToUang) ||
+            found.Contains("derive/uang$/uan/") || found.Contains("derive/uan$/uang/")) prefs.FuzzyUanUang = true;
+    }
+
+    private static string NormalizeFuzzyRule(string raw)
+    {
+        var s = raw.Trim();
+        var inSingle = false;
+        var inDouble = false;
+        for (var i = 0; i < s.Length; i++)
+        {
+            var ch = s[i];
+            if (ch == '\'' && !inDouble) inSingle = !inSingle;
+            else if (ch == '"' && !inSingle) inDouble = !inDouble;
+            else if (ch == '#' && !inSingle && !inDouble && (i == 0 || char.IsWhiteSpace(s[i - 1])))
+            {
+                s = s[..i].Trim();
+                break;
+            }
+        }
+        if (s.Length >= 2 && ((s[0] == '"' && s[^1] == '"') || (s[0] == '\'' && s[^1] == '\'')))
+            s = s[1..^1].Trim();
+        return s;
+    }
+
     private static void WriteRimeIceCustomYaml(RimePreferences prefs)
+    {
+        File.WriteAllText(Paths.RimeIceCustomYaml, BuildRimeIceCustomYaml(prefs), new UTF8Encoding(false));
+    }
+
+    internal static string BuildRimeIceCustomYaml(RimePreferences prefs)
     {
         var sb = new StringBuilder();
         sb.AppendLine("# Generated by Ifboard Desktop");
@@ -378,34 +594,27 @@ public static class RimeConfigService
             AppendGrammarPatch(sb);
         sb.AppendLine($"  translator/enable_correction: {(prefs.EnableCorrection ? "true" : "false")}");
         AppendAsciiAutoSpacePatch(sb, prefs);
-        AppendSelectAllPatch(sb);
+        AppendSelectAllPatch(sb, prefs);
         AppendSwitches(sb, prefs);
 
-        if (prefs.FuzzyEnEng || prefs.FuzzyInIng || prefs.FuzzyZhChSh)
+        var fuzzyRules = BuildFuzzyRules(prefs);
+        if (fuzzyRules.Count > 0)
         {
             sb.AppendLine("  speller/algebra/+:");
-            if (prefs.FuzzyZhChSh)
-            {
-                sb.AppendLine("    - derive/^([zcs])h/$1/");
-                sb.AppendLine("    - derive/^([zcs])([^h])/$1h$2/");
-            }
-            if (prefs.FuzzyEnEng)
-            {
-                sb.AppendLine("    - derive/eng$/en/");
-                sb.AppendLine("    - derive/en$/eng/");
-            }
-            if (prefs.FuzzyInIng)
-            {
-                sb.AppendLine("    - derive/ing$/in/");
-                sb.AppendLine("    - derive/in$/ing/");
-            }
+            foreach (var r in fuzzyRules)
+                sb.AppendLine($"    - {r}");
         }
 
-        File.WriteAllText(Paths.RimeIceCustomYaml, sb.ToString(), new UTF8Encoding(false));
+        return sb.ToString();
     }
 
     private static void WriteFlypyCustomYaml(RimePreferences prefs)
     {
+        File.WriteAllText(Paths.FlypyCustomYaml, BuildFlypyCustomYaml(prefs), new UTF8Encoding(false));
+    }
+
+    internal static string BuildFlypyCustomYaml(RimePreferences prefs)
+    {
         var sb = new StringBuilder();
         sb.AppendLine("# Generated by Ifboard Desktop");
         sb.AppendLine("patch:");
@@ -415,7 +624,7 @@ public static class RimeConfigService
             AppendGrammarPatch(sb);
         sb.AppendLine($"  translator/enable_correction: {(prefs.EnableCorrection ? "true" : "false")}");
         AppendAsciiAutoSpacePatch(sb, prefs);
-        AppendSelectAllPatch(sb);
+        AppendSelectAllPatch(sb, prefs);
 
         AppendSwitches(sb, prefs);
 
@@ -429,21 +638,8 @@ public static class RimeConfigService
 
         sb.AppendLine("  speller/algebra:");
         sb.AppendLine("    - erase/^xx$/");
-        if (prefs.FuzzyZhChSh)
-        {
-            sb.AppendLine("    - derive/^([zcs])h/$1/");
-            sb.AppendLine("    - derive/^([zcs])([^h])/$1h$2/");
-        }
-        if (prefs.FuzzyEnEng)
-        {
-            sb.AppendLine("    - derive/eng$/en/");
-            sb.AppendLine("    - derive/en$/eng/");
-        }
-        if (prefs.FuzzyInIng)
-        {
-            sb.AppendLine("    - derive/ing$/in/");
-            sb.AppendLine("    - derive/in$/ing/");
-        }
+        foreach (var r in BuildFuzzyRules(prefs))
+            sb.AppendLine($"    - {r}");
         sb.AppendLine("    - derive/^([jqxy])u$/$1v/");
         sb.AppendLine("    - derive/^([aoe])([ioun])$/$1$1$2/");
         sb.AppendLine("    - xform/^([aoe])(ng)?$/$1$1$2/");
@@ -474,7 +670,36 @@ public static class RimeConfigService
         sb.AppendLine("    - xform/in$/Ⓑ/");
         sb.AppendLine("    - xlit/ⓆⓌⓇⓉⓎⓊⒾⓄⓅⓈⒹⒻⒼⒽⒿⓀⓁⓏⓍⒸⓋⒷⓃⓂ/qwrtyuiopsdfghjklzxcvbnm/");
 
-        File.WriteAllText(Paths.FlypyCustomYaml, sb.ToString(), new UTF8Encoding(false));
+        return sb.ToString();
+    }
+
+    /// <summary>
+    /// 小鹤之外的双拼补丁。模糊音要排在拼写规则最前面（先派生拼音、再换算成双拼键位），
+    /// 所以逐条插到列表开头，不用像小鹤那样把整张键位表抄一遍。
+    /// </summary>
+    internal static string BuildDoublePinyinCustomYaml(RimePreferences prefs)
+    {
+        var sb = new StringBuilder();
+        sb.AppendLine("# Generated by Ifboard Desktop");
+        sb.AppendLine("patch:");
+        AppendIconPatchIfPresent(sb);
+        if (prefs.GrammarEnabled && GrammarModelService.IsLocalModelValid())
+            AppendGrammarPatch(sb);
+        sb.AppendLine($"  translator/enable_correction: {(prefs.EnableCorrection ? "true" : "false")}");
+        AppendAsciiAutoSpacePatch(sb, prefs);
+        AppendSelectAllPatch(sb, prefs);
+        AppendSwitches(sb, prefs);
+        if (prefs.KeepRawFlypyPreedit)
+        {
+            sb.AppendLine("  # 输入栏显示按下的双拼字母，不展开成全拼");
+            sb.AppendLine("  translator/preedit_format:");
+            sb.AppendLine("    - xform/(?<=[A-Z])\\s(?=[A-Z])//");
+            sb.AppendLine();
+        }
+        var rules = BuildFuzzyRules(prefs);
+        for (var i = 0; i < rules.Count; i++)
+            sb.AppendLine($"  speller/algebra/@before {i.ToString(rules.Count > 10 ? "00" : "0")}: {rules[i]}");
+        return sb.ToString();
     }
 
     private static void AppendIconPatchIfPresent(StringBuilder sb)

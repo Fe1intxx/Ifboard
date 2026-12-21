@@ -68,4 +68,16 @@ class KeyboardHeightTest {
         val taller = KeyboardHeightPercentBase.computeGboardHeightPx(2.0f, 320f, 54, landscape = false)
         assertEquals(base * 2, taller)
     }
+
+    @Test
+    fun `tablet keys are tall enough for wide keys`() {
+        // 11 寸平板 1280x800dp（密度 2）：横屏每行约 72dp，手机算法只有 45dp 左右
+        val land = KeyboardHeightPercentBase.computeTabletHeightPx(1600, 49, landscape = true)
+        assertEquals(576, land)
+        val phone = KeyboardHeightPercentBase.computeGboardHeightPx(2.0f, 320f, 49, landscape = true)
+        assert(land > phone)
+        // 竖屏不超过屏幕的四分之一
+        val port = KeyboardHeightPercentBase.computeTabletHeightPx(2560, 27, landscape = false)
+        assertEquals(589, port)
+    }
 }

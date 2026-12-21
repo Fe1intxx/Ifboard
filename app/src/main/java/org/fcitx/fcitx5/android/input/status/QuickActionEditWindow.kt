@@ -99,7 +99,7 @@ class QuickActionEditWindow : InputWindow.ExtendedInputWindow<QuickActionEditWin
                 else -> hidden.add(r.entry.orderKey)
             }
         }
-        QuickActionLayout.save(QuickActionLayout.Layout(toolbar, tiles, hidden))
+        QuickActionLayout.save(QuickActionLayout.Layout(toolbar, tiles, hidden), entries.keys)
     }
 
     private fun headerIndex(section: Int) = rows.indexOfFirst { it is Row.Header && it.section == section }

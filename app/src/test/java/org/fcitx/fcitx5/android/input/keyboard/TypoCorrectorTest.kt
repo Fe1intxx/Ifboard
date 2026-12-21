@@ -5,7 +5,6 @@
 package org.fcitx.fcitx5.android.input.keyboard
 
 import org.fcitx.fcitx5.android.core.CandidateWord
-import org.fcitx.fcitx5.android.ifboard.Bootstrap
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
@@ -13,7 +12,6 @@ import org.junit.Assume.assumeTrue
 import org.junit.Before
 import org.junit.Test
 import java.io.File
-import java.nio.file.Files
 
 class TypoCorrectorTest {
 
@@ -159,29 +157,5 @@ class TypoCorrectorTest {
         assertEquals(-1, TypoCorrector.pinyinSyllableCount("nihso"))
         assertEquals(0, TypoCorrector.pinyinSyllableCount("zhongg", allowPartialLast = true))
         assertEquals(-1, TypoCorrector.pinyinSyllableCount("nihso", allowPartialLast = true))
-    }
-
-    @Test
-    fun rime_correction_patch_is_added_once_and_keeps_user_files() {
-        val dir = Files.createTempDirectory("rime").toFile()
-        try {
-            val flypy = File(dir, "double_pinyin_flypy.custom.yaml")
-            flypy.writeText("patch:\n  speller/algebra:\n    - erase/^xx$/") // no trailing newline
-            val other = File(dir, "rime_ice.custom.yaml")
-            Bootstrap.ensureRimeCorrection(dir)
-            assertEquals(
-                "patch:\n  speller/algebra:\n    - erase/^xx$/\n  translator/enable_correction: true\n",
-                flypy.readText()
-            )
-            assertEquals("patch:\n  translator/enable_correction: true\n", other.readText())
-            // a user who removed it again is respected
-            flypy.writeText("patch:\n  translator/enable_correction: false\n")
-            other.delete()
-            Bootstrap.ensureRimeCorrection(dir)
-            assertEquals("patch:\n  translator/enable_correction: false\n", flypy.readText())
-            assertFalse(other.exists())
-        } finally {
-            dir.deleteRecursively()
-        }
     }
 }

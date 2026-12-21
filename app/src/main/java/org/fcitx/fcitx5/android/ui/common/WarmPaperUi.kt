@@ -12,7 +12,6 @@ import android.content.res.Configuration
 import android.graphics.Color
 import android.graphics.Typeface
 import android.graphics.drawable.GradientDrawable
-import android.graphics.drawable.LayerDrawable
 import android.graphics.drawable.RippleDrawable
 import android.os.Build
 import android.util.TypedValue
@@ -75,6 +74,9 @@ object WarmPaperUi {
         amber = 0xFFD97706.toInt()
     )
 
+    /** 上面放白字的红底；深色模式的文字红更亮，不能当底色 */
+    val ERROR_FILL = 0xFFB53333.toInt()
+
     val DARK = Palette(
         canvas = 0xFF141413.toInt(),
         surface = 0xFF232321.toInt(),
@@ -90,7 +92,7 @@ object WarmPaperUi {
         brand = 0xFFD97757.toInt(),
         brandInk = 0xFFD97757.toInt(), // 深色下统一用 --brand 保证对比度
         brandSoft = 0x33D97757.toInt(),
-        error = 0xFFB53333.toInt(),
+        error = 0xFFEC706B.toInt(),
         sage = 0xFF7D8B6A.toInt(),
         amber = 0xFFD97706.toInt()
     )
@@ -101,25 +103,11 @@ object WarmPaperUi {
 
     fun palette(context: Context): Palette = if (isDark(context)) DARK else LIGHT
 
-    private var cachedSerif500: Typeface? = null
-
-    fun serifWeight500(): Typeface {
-        cachedSerif500?.let { return it }
-        val tf = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
-            Typeface.create(Typeface.SERIF, 500, false)
-        } else {
-            Typeface.SERIF
-        }
-        cachedSerif500 = tf
-        return tf
-    }
-
-    fun applySerifTitle(tv: TextView, sizeSp: Float? = null, useBrandInk: Boolean = false) {
-        val p = palette(tv.context)
-        tv.typeface = serifWeight500()
-        tv.letterSpacing = 0.01f
-        if (sizeSp != null) tv.setTextSize(TypedValue.COMPLEX_UNIT_SP, sizeSp)
-        tv.setTextColor(if (useBrandInk) p.brandInk else p.text)
+    /** 标题文字：和首页大标题同一种字体 */
+    fun applyTitle(tv: TextView, sizeSp: Float) {
+        tv.typeface = Typeface.DEFAULT
+        tv.setTextSize(TypedValue.COMPLEX_UNIT_SP, sizeSp)
+        tv.setTextColor(palette(tv.context).text)
     }
 
     fun dp(context: Context, value: Float): Int =
@@ -160,19 +148,10 @@ object WarmPaperUi {
         }
     }
 
-    /** 顶栏采用液态玻璃半透明填充 + 底部细高光边框 + 衬线标题 */
+    /** 顶栏与页面同色、没有分割线，看起来和内容是一整块 */
     fun styleGlassToolbar(toolbar: Toolbar) {
-        val ctx = toolbar.context
-        val p = palette(ctx)
-        val bg = GradientDrawable().apply { setColor(p.glassBg) }
-        val divider = GradientDrawable().apply { setColor(p.borderStrong) }
-        val layer = LayerDrawable(arrayOf(bg, divider)).apply {
-            setLayerInset(1, 0, 0, 0, 0)
-            // 仅保留底部 1dp 细描边
-            setLayerGravity(1, android.view.Gravity.BOTTOM or android.view.Gravity.FILL_HORIZONTAL)
-            setLayerHeight(1, maxOf(1, dp(ctx, 0.8f)))
-        }
-        toolbar.background = layer
+        val p = palette(toolbar.context)
+        toolbar.setBackgroundColor(p.canvas)
         toolbar.elevation = 0f
         toolbar.setTitleTextColor(p.text)
         styleToolbarChildren(toolbar, p)
@@ -185,8 +164,9 @@ object WarmPaperUi {
         toolbar.children.forEach { child ->
             when (child) {
                 is TextView -> {
-                    child.typeface = serifWeight500()
-                    child.letterSpacing = 0.01f
+                    // 和首页大标题用同一种字体
+                    child.typeface = Typeface.DEFAULT
+                    child.setTextSize(android.util.TypedValue.COMPLEX_UNIT_SP, 20f)
                     child.setTextColor(p.text)
                 }
                 is ImageButton -> child.imageTintList = ColorStateList.valueOf(p.text)
@@ -354,7 +334,7 @@ object WarmPaperUi {
             context.resources.getIdentifier("alertTitle", "id", "android").takeIf { it != 0 }
         )
         titleIds.firstNotNullOfOrNull { findView(it) as? TextView }?.let { tv ->
-            applySerifTitle(tv, sizeSp = 19f, useBrandInk = false)
+            applyTitle(tv, 19f)
         }
         (findView(android.R.id.message) as? TextView)?.apply {
             setTextColor(p.textSecondary)
@@ -362,7 +342,7 @@ object WarmPaperUi {
             setLineSpacing(dpf(context, 2f), 1.05f)
         }
         getButton(AlertDialog.BUTTON_POSITIVE)?.apply {
-            val fill = if (destructive) p.error else p.brand
+            val fill = if (destructive) ERROR_FILL else p.brand
             androidx.core.view.ViewCompat.setBackgroundTintList(this, null)
             backgroundTintList = null
             background = pillRipple(context, fill)

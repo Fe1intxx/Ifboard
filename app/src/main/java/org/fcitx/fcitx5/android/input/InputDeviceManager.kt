@@ -5,6 +5,7 @@
 
 package org.fcitx.fcitx5.android.input
 
+import android.content.res.Configuration
 import android.view.KeyEvent
 import android.view.MotionEvent
 import android.view.View
@@ -73,12 +74,20 @@ class InputDeviceManager(private val onChange: (Boolean) -> Unit) {
     /**
      * @return should use virtual keyboard
      */
-    fun evaluateOnStartInputView(info: EditorInfo, service: FcitxInputMethodService): Boolean {
+    fun evaluateOnStartInputView(
+        info: EditorInfo,
+        service: FcitxInputMethodService,
+        restarting: Boolean
+    ): Boolean {
         startedInputView = true
+        // Ifboard: 实体键盘已经拔掉（或只是收到过一次模拟按键）时，换个输入框就要回到屏幕键盘，
+        // 否则会一直停在实体键盘模式，点哪里都弹不出键盘
+        val noHardwareKeyboard =
+            service.resources.configuration.keyboard == Configuration.KEYBOARD_NOKEYS
         isNullInputType = info.isTypeNull()
         isVirtualKeyboard = when (candidatesViewMode) {
             FloatingCandidatesMode.SystemDefault -> service.superEvaluateInputViewShown()
-            FloatingCandidatesMode.InputDevice -> isVirtualKeyboard
+            FloatingCandidatesMode.InputDevice -> isVirtualKeyboard || (!restarting && noHardwareKeyboard)
             FloatingCandidatesMode.Disabled -> true
         }
         return isVirtualKeyboard

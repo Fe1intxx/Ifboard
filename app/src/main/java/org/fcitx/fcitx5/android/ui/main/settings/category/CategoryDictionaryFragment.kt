@@ -1,13 +1,10 @@
 /*
  * SPDX-License-Identifier: LGPL-2.1-or-later
- * Ifboard: 「词库」分类页 —— 万象语法模型、词库同步与部署、短语及词典管理。
+ * Ifboard: 「词库与联想」分类页 —— 拼音词库、语法模型、补全词条、学到的词与短语。
  */
 package org.fcitx.fcitx5.android.ui.main.settings.category
 
-import android.content.ClipData
-import android.content.ClipboardManager as SystemClipboardManager
-import android.content.Context
-import android.os.Build
+import android.content.Intent
 import android.os.Bundle
 import android.view.View
 import android.widget.Toast
@@ -16,7 +13,6 @@ import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.lifecycleScope
 import androidx.lifecycle.repeatOnLifecycle
 import androidx.preference.Preference
-import androidx.preference.PreferenceManager
 import androidx.preference.PreferenceScreen
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
@@ -24,31 +20,54 @@ import kotlinx.coroutines.withContext
 import org.fcitx.fcitx5.android.R
 import org.fcitx.fcitx5.android.ifboard.GrammarModel
 import org.fcitx.fcitx5.android.ifboard.IfboardSync
+import org.fcitx.fcitx5.android.ifboard.RimeIceDict
+import org.fcitx.fcitx5.android.ifboard.UpdateCenterActivity
+import org.fcitx.fcitx5.android.ifboard.UpdateUi
+import org.fcitx.fcitx5.android.ifboard.WanxiangDict
 import org.fcitx.fcitx5.android.ui.common.showWarm
 import org.fcitx.fcitx5.android.ui.main.settings.SettingsRoute
-import org.fcitx.fcitx5.android.utils.buildDocumentsProviderIntent
-import org.fcitx.fcitx5.android.utils.buildPrimaryStorageIntent
 import org.fcitx.fcitx5.android.utils.lazyRoute
 import org.fcitx.fcitx5.android.utils.navigateWithAnim
-import org.fcitx.fcitx5.android.utils.toast
-import java.text.SimpleDateFormat
-import java.util.Date
-import java.util.Locale
 
 class CategoryDictionaryFragment : CategoryPreferenceFragment() {
 
     private val args by lazyRoute<SettingsRoute.CategoryDictionary>()
 
+    private var chineseDictPref: Preference? = null
+    private var rimeIcePref: Preference? = null
+    private var wanxiangUpdatePref: Preference? = null
     private var gramStatusPref: Preference? = null
     private var gramDeletePref: Preference? = null
-    private var syncNowPref: Preference? = null
-    private var syncing = false
+    private var checkingRimeIce = false
+    private var checkingWanxiang = false
 
     override fun highlightTargetKey(): String? = args.highlightKey
 
     override fun buildPreferenceScreen(screen: PreferenceScreen) {
         val ctx = screen.context
-        val sp = PreferenceManager.getDefaultSharedPreferences(ctx)
+
+        screen.addSection("中文词库") {
+            addKeyedPreference(
+                key = "ifb_update_center",
+                title = "一键检查更新",
+                summary = "软件、词库和模型一起查，查完顺便同步一次"
+            ) { startActivity(Intent(requireContext(), UpdateCenterActivity::class.java)) }
+
+            chineseDictPref = addKeyedPreference(
+                key = "ifb_dict_chinese",
+                title = "当前拼音词库"
+            ) { onChineseDictClick() }
+
+            rimeIcePref = addKeyedPreference(
+                key = "ifb_dict_rime_ice_update",
+                title = "雾凇词库 · 检查更新"
+            ) { onRimeIceClick() }
+
+            wanxiangUpdatePref = addKeyedPreference(
+                key = "ifb_dict_wanxiang_update",
+                title = "万象词库 · 检查更新"
+            ) { onWanxiangUpdateClick() }
+        }
 
         screen.addSection("万象语法模型") {
             gramStatusPref = addKeyedPreference(
@@ -59,7 +78,7 @@ class CategoryDictionaryFragment : CategoryPreferenceFragment() {
             addKeyedPreference(
                 key = "ifb_gram_update",
                 title = "检查语法模型更新",
-                summary = "从万象官方检查更新，支持后台保活与自动断点续传（GitHub 连不上时改用国内镜像）"
+                summary = "下载可以在后台继续，中断了会接着下。GitHub 连不上时自动改用国内镜像"
             ) { checkGramUpdate() }
 
             gramDeletePref = addKeyedPreference(
@@ -72,7 +91,7 @@ class CategoryDictionaryFragment : CategoryPreferenceFragment() {
                     .setMessage("删除后需要重新下载才能使用。")
                     .setPositiveButton("删除") { _, _ ->
                         GrammarModel.delete(ctx)
-                        renderGram(GrammarModel.state.value)
+                        refreshDisk()
                     }
                     .setNegativeButton("取消", null)
                     .create()
@@ -80,67 +99,7 @@ class CategoryDictionaryFragment : CategoryPreferenceFragment() {
             }
         }
 
-        screen.addSection("词库同步与部署") {
-            syncNowPref = addKeyedPreference(
-                key = "ifb_dict_sync_now",
-                title = "立即同步词库与设置",
-                summary = lastSyncText(ctx)
-            ) { pref ->
-                if (syncing) return@addKeyedPreference
-                syncing = true
-                pref.summary = "正在同步词库、个人设置、自定义短语与补全词条…"
-                lifecycleScope.launch {
-                    try {
-                        runCatching { IfboardSync.syncNow(ctx) }
-                            .onSuccess { r ->
-                                sp.edit().putLong("ifb_webdav_last", System.currentTimeMillis()).apply()
-                                val via = if (IfboardSync.usesCloud()) "经云中转" else "经 WebDAV"
-                                this@CategoryDictionaryFragment.context?.let {
-                                    Toast.makeText(
-                                        it,
-                                        "已同步（$via）：词库上传 ${r.uploaded} 个，合并 ${r.downloaded} 个（${r.devices.size} 台其他设备）",
-                                        Toast.LENGTH_LONG
-                                    ).show()
-                                }
-                            }.onFailure {
-                                this@CategoryDictionaryFragment.context?.let { c -> Toast.makeText(c, it.message ?: "同步失败", Toast.LENGTH_LONG).show() }
-                            }
-                    } finally {
-                        syncing = false
-                        this@CategoryDictionaryFragment.context?.let { pref.summary = lastSyncText(it) }
-                    }
-                }
-            }
-
-            addKeyedPreference(
-                key = "ifb_dict_rime_deploy",
-                title = "重新部署 Rime 词库",
-                summary = "改完自定义短语、词典或方案配置后点此重新编译加载"
-            ) { pref ->
-                pref.summary = "正在重新部署…"
-                lifecycleScope.launch {
-                    withContext(Dispatchers.IO) { IfboardSync.rimeDeploy() }
-                    pref.summary = "改完自定义短语、词典或方案配置后点此重新编译加载"
-                    this@CategoryDictionaryFragment.context?.let { Toast.makeText(it, "Rime 已重新部署", Toast.LENGTH_SHORT).show() }
-                }
-            }
-
-            val deviceId = IfboardSync.installationId(ctx) ?: "未生成（首次启用 Rime 后自动生成）"
-            addKeyedPreference(
-                key = "ifb_dict_device_id",
-                title = "本机 Rime 设备号",
-                summary = "$deviceId · 同步通道：${if (IfboardSync.usesCloud()) "云中转" else "WebDAV"}（点此复制）"
-            ) {
-                val id = IfboardSync.installationId(ctx)
-                if (id != null) {
-                    val cm = ctx.getSystemService(Context.CLIPBOARD_SERVICE) as? SystemClipboardManager
-                    cm?.setPrimaryClip(ClipData.newPlainText("Rime Device ID", id))
-                    Toast.makeText(ctx, "已复制设备号：$id", Toast.LENGTH_SHORT).show()
-                }
-            }
-        }
-
-        screen.addSection("短语与词典") {
+        screen.addSection("联想与短语") {
             addKeyedPreference(
                 key = "ifb_dict_completions",
                 title = "个人补全词条",
@@ -151,21 +110,24 @@ class CategoryDictionaryFragment : CategoryPreferenceFragment() {
             addKeyedPreference(
                 key = "ifb_dict_learned_words",
                 title = "学到的词",
-                summary = "查看或删除自动学到的新词；删除后会加入共享屏蔽表，跨设备同步也不会再恢复"
+                summary = "查看或删除打字时学到的中文和英文词，删除会同步到其他设备"
             ) {
                 ctx.startActivity(android.content.Intent(ctx, org.fcitx.fcitx5.android.ifboard.LearnedWordsActivity::class.java))
             }
             addKeyedPreference(
                 key = "ifb_dict_quick_phrase",
                 titleRes = R.string.quickphrase_editor,
-                summary = "管理快捷短语缩写展开条目"
+                summary = "设置缩写：打出缩写，就上屏整段话"
             ) {
                 navigateWithAnim(SettingsRoute.QuickPhraseList)
             }
+        }
+
+        screen.addSection("Fcitx 自带拼音（用上面的输入方案时不需要）") {
             addKeyedPreference(
                 key = "ifb_dict_custom_phrase",
                 title = "拼音自定义短语",
-                summary = "添加或编辑置顶候选短语（Fcitx 拼音引擎）"
+                summary = "添加或编辑置顶候选短语"
             ) {
                 navigateWithAnim(SettingsRoute.PinyinCustomPhrase)
             }
@@ -176,54 +138,333 @@ class CategoryDictionaryFragment : CategoryPreferenceFragment() {
             ) {
                 navigateWithAnim(SettingsRoute.PinyinDict(""))
             }
-            addKeyedPreference(
-                key = "ifb_dict_table_im",
-                titleRes = R.string.table_im,
-                summary = "导入或管理五笔、仓颉等码表词库"
-            ) {
-                navigateWithAnim(SettingsRoute.TableInputMethods)
-            }
-            addKeyedLongClickPreference(
-                key = "ifb_dict_browse_dir",
-                titleRes = R.string.browse_user_data_dir,
-                summary = "在系统文件管理器中打开 Rime 词典、custom_phrase.txt 与配置目录",
-                onClick = {
-                    try {
-                        ctx.startActivity(buildDocumentsProviderIntent())
-                    } catch (e: Exception) {
-                        ctx.toast(e)
-                    }
-                },
-                onLongClick = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) ({
-                    try {
-                        ctx.startActivity(buildPrimaryStorageIntent())
-                    } catch (e: Exception) {
-                        ctx.toast(e)
-                    }
-                }) else null
-            )
         }
 
+        screen.addSection("出问题时") {
+            addKeyedPreference(
+                key = "ifb_dict_rime_deploy",
+                title = "重新部署词库",
+                summary = "改完自定义短语、词典或方案配置后点此重新编译加载"
+            ) { pref ->
+                pref.summary = "正在重新部署…"
+                viewLifecycleOwner.lifecycleScope.launch {
+                    withContext(Dispatchers.IO) { IfboardSync.rimeDeploy() }
+                    pref.summary = "改完自定义短语、词典或方案配置后点此重新编译加载"
+                    this@CategoryDictionaryFragment.context?.let { Toast.makeText(it, "已重新部署", Toast.LENGTH_SHORT).show() }
+                }
+            }
+
+        }
+
+        renderAll()
+    }
+
+    /** 页面要显示的磁盘信息：在后台读好缓存起来，下载进度刷新时不再每次都去扫词典文件 */
+    private class Disk(
+        val wxActive: Boolean,
+        val wxVersion: String?,
+        val wxDate: String?,
+        val ice: RimeIceDict.LocalInfo,
+        val gramInstalled: Boolean,
+        val gramVersion: String?,
+        val gramSize: Long
+    )
+
+    private var disk: Disk? = null
+    private var diskJob: kotlinx.coroutines.Job? = null
+
+    private fun refreshDisk() {
+        val app = context?.applicationContext ?: return
+        diskJob?.cancel()
+        diskJob = lifecycleScope.launch {
+            disk = withContext(Dispatchers.IO) {
+                val gram = GrammarModel.installed(app)
+                Disk(
+                    wxActive = WanxiangDict.active(app),
+                    wxVersion = WanxiangDict.installedVersion(app),
+                    wxDate = WanxiangDict.installedDate(app),
+                    ice = RimeIceDict.localInfo(app),
+                    gramInstalled = gram,
+                    gramVersion = if (gram) GrammarModel.installedVersion(app) else null,
+                    gramSize = if (gram) GrammarModel.file(app).length() else 0L
+                )
+            }
+            renderAll()
+        }
+    }
+
+    private fun renderAll() {
         renderGram(GrammarModel.state.value)
+        renderChineseDict(WanxiangDict.state.value)
+        renderRimeIce(RimeIceDict.state.value)
+        renderWanxiangUpdate(WanxiangDict.state.value)
+    }
+
+    private fun renderChineseDict(s: WanxiangDict.State) {
+        val d = disk
+        chineseDictPref?.summary = when {
+            s is WanxiangDict.State.Downloading -> {
+                val pct = (s.done * 100 / s.total.coerceAtLeast(1L)).coerceIn(0, 100)
+                "正在下载万象词库 $pct%（${UpdateUi.formatSize(s.done)} / ${UpdateUi.formatSize(s.total)}），点按可取消"
+            }
+            s is WanxiangDict.State.Converting -> "正在转换并应用万象词库，编译完会自动生效…"
+            s is WanxiangDict.State.Failed -> "万象词库操作失败：${s.message}。点按重试"
+            d == null -> "正在读取…"
+            d.wxActive -> {
+                val ver = d.wxVersion ?: WanxiangDict.VERSION
+                val date = d.wxDate?.let { "（$it）" }.orEmpty()
+                "当前使用：万象词库 v$ver$date。点按可换回雾凇"
+            }
+            else -> {
+                val info = d.ice
+                val origin = if (info.fromDownloaded) "已更新版" else "内置版"
+                "当前使用：雾凇词库（${info.date}，$origin）。点按可换成万象词库"
+            }
+        }
+    }
+
+    private fun renderRimeIce(s: RimeIceDict.State) {
+        rimeIcePref?.summary = when (s) {
+            is RimeIceDict.State.Checking -> "正在检查雾凇词库新版本…"
+            is RimeIceDict.State.Downloading -> {
+                val pct = (s.done * 100 / s.total.coerceAtLeast(1L)).coerceIn(0, 100)
+                "正在下载 ${s.currentFile}（$pct%，${UpdateUi.formatSize(s.done)} / ${UpdateUi.formatSize(s.total)}），点按可取消"
+            }
+            is RimeIceDict.State.Applying -> "正在校验并替换词典，随后重新部署…"
+            is RimeIceDict.State.Failed -> "雾凇词库更新失败：${s.message}。点按重试"
+            is RimeIceDict.State.Idle -> disk?.let { d ->
+                val info = d.ice
+                val sourceTag = if (info.fromDownloaded) "在线更新版" else "随包内置"
+                val verText = if (info.version == info.date) info.date else "${info.version} · ${info.date}"
+                val activeMark = if (!d.wxActive) "使用中 · " else "待命 · "
+                "${activeMark}版本：$verText（$sourceTag）。点按检查更新"
+            } ?: "正在读取…"
+        }
+    }
+
+    private fun renderWanxiangUpdate(s: WanxiangDict.State) {
+        wanxiangUpdatePref?.summary = when (s) {
+            is WanxiangDict.State.Downloading -> {
+                val pct = (s.done * 100 / s.total.coerceAtLeast(1L)).coerceIn(0, 100)
+                "正在下载万象词库 $pct%（${UpdateUi.formatSize(s.done)} / ${UpdateUi.formatSize(s.total)}），点按可取消"
+            }
+            is WanxiangDict.State.Converting -> "正在校验并转换万象词库…"
+            is WanxiangDict.State.Failed -> "上次失败：${s.message}。点按重新检查"
+            is WanxiangDict.State.Idle -> disk?.let { d ->
+                val ver = d.wxVersion
+                if (ver == null) {
+                    "未下载（约 ${UpdateUi.formatSize(WanxiangDict.SIZE)}）。点按检查最新版或从上方切换"
+                } else {
+                    val date = d.wxDate?.let { " · $it" }.orEmpty()
+                    val activeMark = if (d.wxActive) "使用中 · " else "已下载 · "
+                    "${activeMark}版本：v$ver$date。点按检查更新"
+                }
+            } ?: "正在读取…"
+        }
+    }
+
+    private fun onRimeIceClick() {
+        val ctx = requireContext()
+        if (RimeIceDict.busy) {
+            AlertDialog.Builder(ctx)
+                .setTitle("取消雾凇词库更新？")
+                .setMessage("当前下载将中止，原有词库不受影响。")
+                .setPositiveButton("取消更新") { _, _ -> RimeIceDict.cancel() }
+                .setNegativeButton("继续下载", null)
+                .create()
+                .showWarm(destructive = true)
+            return
+        }
+        if (checkingRimeIce) return
+        checkingRimeIce = true
+        Toast.makeText(ctx, "正在检查雾凇词库更新…", Toast.LENGTH_SHORT).show()
+        viewLifecycleOwner.lifecycleScope.launch {
+            try {
+                val remote = RimeIceDict.checkForUpdate(ctx)
+                val local = withContext(Dispatchers.IO) { RimeIceDict.localInfo(ctx) }
+                if (remote == null) {
+                    renderRimeIce(RimeIceDict.state.value)
+                    Toast.makeText(ctx, "雾凇词库已是最新（${local.date}）", Toast.LENGTH_SHORT).show()
+                    return@launch
+                }
+                val sizeText = UpdateUi.formatSize(remote.totalSize)
+                AlertDialog.Builder(ctx)
+                    .setTitle("发现新版雾凇词库")
+                    .setMessage(
+                        "当前版本：${local.date}（${if (local.fromDownloaded) "在线更新版" else "随包内置"}）\n" +
+                            "最新版本：${remote.date}（来自 ${remote.source}）\n" +
+                            "要下载：$sizeText\n\n" +
+                            "只换官方词典，你的设置和学过的词都不动。"
+                    )
+                    .setPositiveButton("立即更新") { _, _ ->
+                        UpdateUi.confirmDownload(
+                            ctx = ctx,
+                            title = "下载雾凇词库",
+                            sizeBytes = remote.totalSize,
+                            detail = "将下载雾凇词库 ${remote.date} 版。",
+                            alreadyConfirmedSize = true
+                        ) {
+                            RimeIceDict.startUpdate(ctx, remote)
+                        }
+                    }
+                    .setNegativeButton("以后再说", null)
+                    .create()
+                    .showWarm()
+            } catch (e: Exception) {
+                if (e is kotlinx.coroutines.CancellationException) throw e
+                Toast.makeText(ctx, e.message ?: "检查雾凇词库失败", Toast.LENGTH_LONG).show()
+            } finally {
+                checkingRimeIce = false
+            }
+        }
+    }
+
+    private fun onWanxiangUpdateClick() {
+        val ctx = requireContext()
+        if (WanxiangDict.busy) {
+            if (WanxiangDict.state.value is WanxiangDict.State.Downloading) WanxiangDict.cancel()
+            return
+        }
+        if (checkingWanxiang) return
+        checkingWanxiang = true
+        Toast.makeText(ctx, "正在检查万象词库更新…", Toast.LENGTH_SHORT).show()
+        viewLifecycleOwner.lifecycleScope.launch {
+            try {
+                val remote = WanxiangDict.fetchRemote()
+                val (installed, newer) = withContext(Dispatchers.IO) {
+                    WanxiangDict.installedVersion(ctx) to WanxiangDict.isNewer(ctx, remote)
+                }
+                if (installed != null && !newer) {
+                    renderWanxiangUpdate(WanxiangDict.state.value)
+                    Toast.makeText(ctx, "万象词库已是最新（v$installed）", Toast.LENGTH_SHORT).show()
+                    return@launch
+                }
+                if (!remote.hasTrustedDigest) {
+                    AlertDialog.Builder(ctx)
+                        .setTitle("暂不能自动更新万象词库")
+                        .setMessage(
+                            "检测到万象词库 v${remote.version}（${remote.date.ifEmpty { "日期未知" }}），" +
+                                "但作者没有附上校验信息，没法确认下载的文件是否完好。\n\n为了安全先不更新，等作者补上后再来检查。"
+                        )
+                        .setPositiveButton("知道了", null)
+                        .create()
+                        .showWarm()
+                    return@launch
+                }
+                val sizeText = UpdateUi.formatSize(remote.size)
+                val title = if (installed != null) "发现新版万象词库 v${remote.version}" else "万象词库最新版 v${remote.version}"
+                val curLine = if (installed != null) "当前版本：v$installed\n" else "当前状态：尚未下载\n"
+                AlertDialog.Builder(ctx)
+                    .setTitle(title)
+                    .setMessage(
+                        "${curLine}最新版本：v${remote.version}（${remote.date.ifEmpty { "最新" }}，来源：${remote.source}）\n" +
+                            "预计下载大小：$sizeText\n\n" +
+                            "下载后会核对文件是否完好，学过的词不受影响。"
+                    )
+                    .setPositiveButton(if (installed != null) "立即更新" else "下载并切换") { _, _ ->
+                        UpdateUi.confirmDownload(
+                            ctx = ctx,
+                            title = "下载万象词库",
+                            sizeBytes = remote.size,
+                            detail = "将下载万象词库 v${remote.version}。",
+                            alreadyConfirmedSize = true
+                        ) {
+                            if (installed != null) {
+                                WanxiangDict.startUpdate(ctx, remote)
+                            } else {
+                                WanxiangDict.enable(ctx)
+                            }
+                        }
+                    }
+                    .setNegativeButton("以后再说", null)
+                    .create()
+                    .showWarm()
+            } catch (e: Exception) {
+                if (e is kotlinx.coroutines.CancellationException) throw e
+                Toast.makeText(ctx, e.message ?: "检查万象词库失败", Toast.LENGTH_LONG).show()
+            } finally {
+                checkingWanxiang = false
+            }
+        }
+    }
+
+    private fun onChineseDictClick() {
+        val ctx = requireContext()
+        if (WanxiangDict.busy) {
+            if (WanxiangDict.state.value is WanxiangDict.State.Downloading) WanxiangDict.cancel()
+            return
+        }
+        val builder = AlertDialog.Builder(ctx).setTitle("拼音词库").setNeutralButton("取消", null)
+        if (disk?.wxActive ?: WanxiangDict.active(ctx)) {
+            builder.setMessage("现在用的是万象词库。换回雾凇后，学过的词照样保留。")
+                .setPositiveButton("换回雾凇") { _, _ -> WanxiangDict.disable(ctx, delete = false) }
+                .setNegativeButton("换回并删除") { _, _ -> WanxiangDict.disable(ctx, delete = true) }
+        } else {
+            val alreadyDownloaded = WanxiangDict.downloaded(ctx)
+            val size = if (alreadyDownloaded) "已经下载好了" else "需要下载约 ${UpdateUi.formatSize(WanxiangDict.SIZE)}，占用约 130 MB 空间"
+            builder.setMessage(
+                "全拼和各种双拼都能用，学过的词照样保留，随时可以换回来。$size。\n\n" +
+                    "万象词库由 amzxyz 制作，以 CC BY 4.0 许可发布，Ifboard 去掉了其中的声调。"
+            ).setPositiveButton("换成万象") { _, _ ->
+                if (alreadyDownloaded) {
+                    WanxiangDict.enable(ctx)
+                } else {
+                    UpdateUi.confirmDownload(
+                        ctx = ctx,
+                        title = "下载万象词库",
+                        sizeBytes = WanxiangDict.SIZE,
+                        detail = "将下载万象词库压缩包并自动转换为拼音词典。",
+                        alreadyConfirmedSize = true
+                    ) {
+                        WanxiangDict.enable(ctx)
+                    }
+                }
+            }
+            if (alreadyDownloaded) builder.setNegativeButton("删除万象词库") { _, _ ->
+                WanxiangDict.disable(ctx, delete = true)
+            }
+        }
+        builder.create().showWarm()
     }
 
     override fun onViewCreated(view: View, savedInstanceState: Bundle?) {
         super.onViewCreated(view, savedInstanceState)
         viewLifecycleOwner.lifecycleScope.launch {
             viewLifecycleOwner.repeatOnLifecycle(Lifecycle.State.STARTED) {
-                GrammarModel.state.collect { renderGram(it) }
+                launch {
+                    WanxiangDict.state.collect {
+                        // 下载、转换完或失败时，磁盘上的东西可能变了
+                        if (it is WanxiangDict.State.Idle || it is WanxiangDict.State.Failed) refreshDisk()
+                        renderChineseDict(it)
+                        renderWanxiangUpdate(it)
+                        renderRimeIce(RimeIceDict.state.value)
+                    }
+                }
+                launch {
+                    RimeIceDict.state.collect {
+                        if (it is RimeIceDict.State.Idle || it is RimeIceDict.State.Failed) refreshDisk()
+                        renderRimeIce(it)
+                        renderChineseDict(WanxiangDict.state.value)
+                    }
+                }
+                GrammarModel.state.collect {
+                    if (it !is GrammarModel.State.Checking && it !is GrammarModel.State.Downloading &&
+                        it !is GrammarModel.State.Verifying
+                    ) refreshDisk()
+                    renderGram(it)
+                }
             }
         }
     }
 
     override fun onResume() {
         super.onResume()
-        renderGram(GrammarModel.state.value)
-        context?.let { if (!syncing) syncNowPref?.summary = lastSyncText(it) }
+        renderAll()
+        refreshDisk()
     }
 
     private fun renderGram(s: GrammarModel.State) {
-        val ctx = context ?: return
+        val d = disk
         when (s) {
             is GrammarModel.State.Checking -> {
                 gramStatusPref?.summary = "正在连接官方发布页…"
@@ -240,13 +481,15 @@ class CategoryDictionaryFragment : CategoryPreferenceFragment() {
             }
             is GrammarModel.State.Failed -> {
                 gramStatusPref?.summary = "下载失败：${s.message}。点按重试（会接着上次的进度）"
-                gramDeletePref?.isEnabled = GrammarModel.installed(ctx) && !GrammarModel.busy
+                gramDeletePref?.isEnabled = d?.gramInstalled == true && !GrammarModel.busy
             }
             else -> {
-                val installed = GrammarModel.installed(ctx)
-                gramStatusPref?.summary = if (installed) {
-                    val v = GrammarModel.installedVersion(ctx)?.take(10)
-                    "已安装（${GrammarModel.mb(GrammarModel.file(ctx).length())}${if (v != null) "，官方 $v 版" else ""}）"
+                val installed = d?.gramInstalled == true
+                gramStatusPref?.summary = if (d == null) {
+                    "正在读取…"
+                } else if (installed) {
+                    val v = d.gramVersion?.take(10)
+                    "已安装（${GrammarModel.mb(d.gramSize)}${if (v != null) "，官方 $v 版" else ""}）"
                 } else {
                     "未下载。点按下载（约 400 MB，建议连接 Wi-Fi）"
                 }
@@ -265,7 +508,14 @@ class CategoryDictionaryFragment : CategoryPreferenceFragment() {
                 .setNegativeButton("继续下载", null)
                 .create()
                 .showWarm(destructive = true)
-            !GrammarModel.installed(ctx) -> GrammarModel.start(ctx)
+            !GrammarModel.installed(ctx) -> UpdateUi.confirmDownload(
+                ctx = ctx,
+                title = "下载万象语法模型",
+                sizeBytes = 402L * 1024 * 1024,
+                detail = "语法模型可大幅提升整句长句联想准确度。下载支持后台保活与断点续传。"
+            ) {
+                GrammarModel.start(ctx)
+            }
             else -> checkGramUpdate()
         }
     }
@@ -274,7 +524,7 @@ class CategoryDictionaryFragment : CategoryPreferenceFragment() {
         val ctx = requireContext()
         if (GrammarModel.busy) return
         Toast.makeText(ctx, "正在检查…", Toast.LENGTH_SHORT).show()
-        lifecycleScope.launch {
+        viewLifecycleOwner.lifecycleScope.launch {
             runCatching { GrammarModel.fetchRemote() }
                 .onSuccess { r ->
                     if (!GrammarModel.isNewer(ctx, r)) {
@@ -290,19 +540,22 @@ class CategoryDictionaryFragment : CategoryPreferenceFragment() {
                                 (if (installed) "\n\n下载完成前继续使用旧模型，完成后自动替换。" else "") +
                                 "\n\n建议连接 Wi-Fi 后下载。"
                         )
-                        .setPositiveButton(if (installed) "更新" else "下载") { _, _ -> GrammarModel.start(ctx) }
+                        .setPositiveButton(if (installed) "更新" else "下载") { _, _ ->
+                            UpdateUi.confirmDownload(
+                                ctx = ctx,
+                                title = if (installed) "更新万象语法模型" else "下载万象语法模型",
+                                sizeBytes = r.size,
+                                detail = "官方 ${r.updated.take(10)} 版（来源：${r.source}）。",
+                                alreadyConfirmedSize = true
+                            ) {
+                                GrammarModel.start(ctx)
+                            }
+                        }
                         .setNegativeButton("以后再说", null)
                         .create()
                         .showWarm()
                 }
-                .onFailure { Toast.makeText(ctx, it.message ?: "检查失败", Toast.LENGTH_SHORT).show() }
+                .onFailure { if (it !is kotlinx.coroutines.CancellationException) Toast.makeText(ctx, it.message ?: "检查失败", Toast.LENGTH_SHORT).show() }
         }
-    }
-
-    private fun lastSyncText(ctx: Context): String {
-        val t = PreferenceManager.getDefaultSharedPreferences(ctx).getLong("ifb_webdav_last", 0)
-        return if (t == 0L) "尚未同步过 · 请先在「同步」页配置网盘或云中转"
-        else "上次同步：" + SimpleDateFormat("M月d日 HH:mm", Locale.CHINA).format(Date(t)) +
-            if (IfboardSync.usesCloud()) " · 云中转" else " · WebDAV"
     }
 }

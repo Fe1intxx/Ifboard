@@ -9,7 +9,7 @@
     <color name="ifb_border_strong">#3D3D3A</color>
     <color name="ifb_brand">#D97757</color>
     <color name="ifb_brand_ink">#D97757</color>
-    <color name="ifb_error">#B53333</color>
+    <color name="ifb_error">#EC706B</color>
     <color name="ifb_sage">#7D8B6A</color>
     <color name="ifb_amber">#D97706</color>
 </resources>

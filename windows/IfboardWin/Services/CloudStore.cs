@@ -49,20 +49,20 @@ public sealed class CloudStore : SettingsSyncEngine.IRemoteStore, IDisposable
 
     public void Dispose() => _http.Dispose();
 
-    /// <summary>填了中转地址并且已配对时返回可用的存储；否则 null</summary>
+    /// <summary>同步总开关开启、主同步方式为 Cloudflare、填了中转地址并且已配对时返回可用的存储；否则 null</summary>
     public static CloudStore? TryCreate()
     {
+        var settings = AppSettingsService.Load();
+        if (!SyncPolicy.IsCloudflareRelayActive(settings)) return null;
         var keys = ClipboardSyncService.LoadKeys();
         if (keys == null) return null;
-        var settings = AppSettingsService.Load();
         var wss = ClipboardSyncService.NormalizeRelayUrl(settings.RelayUrl);
         if (wss == null) return null;
         var https = wss.StartsWith("wss://", StringComparison.OrdinalIgnoreCase) ? "https://" + wss[6..] : "http://" + wss[5..];
         return new CloudStore(https, keys.Room, keys.Store, keys.Token, ClipboardSyncService.EnsureDeviceId());
     }
 
-    public static bool Available => ClipboardSyncService.IsPaired &&
-        ClipboardSyncService.NormalizeRelayUrl(AppSettingsService.Load().RelayUrl) != null;
+    public static bool Available => SyncPolicy.IsCloudflareRelayActive();
 
     // ---------------------------------------------------------------- 格式
 
@@ -252,5 +252,15 @@ public sealed class CloudStore : SettingsSyncEngine.IRemoteStore, IDisposable
         }
         catch { }
         if (_listing != null) _listing[path] = new Entry(id, path, ver, ts, sha, _dev);
+    }
+
+    public async Task DeleteAsync(string relPath, CancellationToken ct)
+    {
+        var path = Full(relPath);
+        var id = FileId(_store, path);
+        using var resp = await _http.DeleteAsync($"{_root}/{id}", ct);
+        if (resp.StatusCode != HttpStatusCode.NotFound && !resp.IsSuccessStatusCode)
+            throw Fail(resp.StatusCode, "删除失败");
+        _listing?.Remove(path);
     }
 }

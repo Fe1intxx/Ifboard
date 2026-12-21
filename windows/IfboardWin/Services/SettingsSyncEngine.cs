@@ -42,7 +42,8 @@ public static class SettingsSyncEngine
 
     public static readonly ScopeSpec[] Scopes =
     [
-        new("windows", ["default.custom.yaml", "double_pinyin_flypy.custom.yaml", "rime_ice.custom.yaml"]),
+        new("windows", ["default.custom.yaml", "double_pinyin_flypy.custom.yaml", "rime_ice.custom.yaml",
+            .. RimeSchemaCatalog.OtherDoublePinyin.Select(id => id + ".custom.yaml")]),
         new("shared", ["custom_phrase.txt", "custom_phrase_double.txt", LearnLua.CompletionsFile, LearnLua.BlockFile])
     ];
 
@@ -62,6 +63,15 @@ public static class SettingsSyncEngine
         DownloadWithBackup
     }
 
+    public enum ConflictStrategy
+    {
+        Default,
+        /// <summary>以云端为准（导入本地/云端备份后推荐）：云端非空且内容不同时下载覆盖本地</summary>
+        PreferRemote,
+        /// <summary>以备份为准：本地非空且非公开默认时上传覆盖云端</summary>
+        PreferLocal
+    }
+
     public sealed record SyncOutcome(int Uploaded, int Downloaded, int BackedUp, int Skipped)
     {
         /// <summary>这次上传或下载过的文件名</summary>
@@ -76,6 +86,8 @@ public static class SettingsSyncEngine
         Task<IReadOnlyList<string>> ListNamesAsync(string relPath, CancellationToken ct);
         /// <summary>直接子文件夹的名字（词库同步用来找其他设备）</summary>
         Task<IReadOnlyList<string>> ListDirsAsync(string relPath, CancellationToken ct);
+        /// <summary>删除单个远端文件（不存在时静默成功；用于清理旧云端备份）</summary>
+        Task DeleteAsync(string relPath, CancellationToken ct);
     }
 
     public static string Sha256Hex(byte[] bytes)
@@ -112,6 +124,10 @@ public static class SettingsSyncEngine
         return false;
     }
 
+    /// <summary>用户故意清空的词表（写着「已清空」），和刚装好时只有说明文字的空表不同</summary>
+    public static bool IsCleared(string fileName, byte[] bytes) =>
+        WebDavService.LightFiles.Contains(fileName) && CompletionsService.IsCleared(StripBomUtf8(bytes));
+
     public static bool IsPublicDefault(string fileName, byte[] bytes)
     {
         if (IsEffectivelyEmpty(fileName, bytes)) return true;
@@ -142,11 +158,24 @@ public static class SettingsSyncEngine
         long localMtimeMs,
         byte[]? remoteBytes,
         long remoteEffectiveMtimeMs,
-        LocalSyncRecord? lastSync)
+        LocalSyncRecord? lastSync,
+        ConflictStrategy strategy = ConflictStrategy.Default)
     {
         var localEmpty = localBytes == null || IsEffectivelyEmpty(fileName, localBytes);
         var remoteEmpty = remoteBytes == null || IsEffectivelyEmpty(fileName, remoteBytes);
         var localIsDefault = localBytes != null && IsPublicDefault(fileName, localBytes);
+
+        // 词表被用户清空过：同步过的设备之间要把「清空」传过去，不能当成「这边还没有」又把旧词拉回来
+        if (lastSync != null && localEmpty != remoteEmpty && localBytes != null && remoteBytes != null &&
+            IsCleared(fileName, localEmpty ? localBytes : remoteBytes))
+        {
+            if (strategy == ConflictStrategy.PreferLocal) return SyncDecision.UploadConflict;
+            if (strategy == ConflictStrategy.PreferRemote) return SyncDecision.DownloadWithBackup;
+            var mineSame = Sha256Hex(localBytes) == lastSync.Sha256;
+            var theirsSame = Sha256Hex(remoteBytes) == lastSync.Sha256;
+            if (localEmpty && theirsSame) return SyncDecision.UploadConflict;
+            if (remoteEmpty && mineSame) return SyncDecision.DownloadWithBackup;
+        }
 
         if (remoteEmpty)
             return (localEmpty || localIsDefault) ? SyncDecision.Skip : SyncDecision.Upload;
@@ -163,6 +192,11 @@ public static class SettingsSyncEngine
         if (localIsDefault)
             return SyncDecision.DownloadWithBackup;
 
+        if (strategy == ConflictStrategy.PreferRemote)
+            return SyncDecision.DownloadWithBackup;
+        if (strategy == ConflictStrategy.PreferLocal)
+            return SyncDecision.UploadConflict;
+
         var localChanged = lastSync == null || !string.Equals(localSha, lastSync.Sha256, StringComparison.Ordinal);
         var remoteChanged = lastSync == null || !string.Equals(remoteSha, lastSync.Sha256, StringComparison.Ordinal);
 
@@ -174,6 +208,24 @@ public static class SettingsSyncEngine
         return localMtimeMs > remoteEffectiveMtimeMs
             ? SyncDecision.UploadConflict
             : SyncDecision.DownloadWithBackup;
+    }
+
+    /// <summary>上次同步完的内容；合并时靠它分清「别处新增」和「这里删掉」</summary>
+    private static string BaseFile(string stateFile, string fileName) =>
+        Path.Combine(Path.GetDirectoryName(Path.GetFullPath(stateFile))!,
+            $"{Path.GetFileNameWithoutExtension(stateFile)}_base_{fileName}");
+
+    /// <summary>一行一条的词表（补全词条、屏蔽表）两台设备都改过时按行合并，不整份取舍</summary>
+    internal static bool ShouldMerge(string fileName, byte[]? local, byte[]? remote, LocalSyncRecord? lastSync)
+    {
+        if (!WebDavService.LightFiles.Contains(fileName) || local == null || remote == null) return false;
+        // 一边是用户清空的：只去掉清空时已经有的词，另一边后来新加的留下。新装、还没有词的不算清空
+        bool Counts(byte[] b) => !IsEffectivelyEmpty(fileName, b) || (lastSync != null && IsCleared(fileName, b));
+        if (!Counts(local) || !Counts(remote)) return false;
+        if (IsEffectivelyEmpty(fileName, local) && IsEffectivelyEmpty(fileName, remote)) return false;
+        var l = Sha256Hex(local);
+        var r = Sha256Hex(remote);
+        return l != r && (lastSync == null || (l != lastSync.Sha256 && r != lastSync.Sha256));
     }
 
     public static Dictionary<string, MetaEntry> ParseMeta(string? jsonText)
@@ -357,7 +409,8 @@ public static class SettingsSyncEngine
         IRemoteStore store,
         string deviceId,
         CancellationToken ct = default,
-        IReadOnlySet<string>? only = null)
+        IReadOnlySet<string>? only = null,
+        ConflictStrategy strategy = ConflictStrategy.Default)
     {
         Directory.CreateDirectory(rimeDir);
         var state = LoadState(stateFile);
@@ -369,153 +422,208 @@ public static class SettingsSyncEngine
         var skipped = 0;
         var nowMs = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
 
-        await store.EnsureDirAsync(SettingsRootDir, ct);
-
-        foreach (var scope in Scopes)
+        try
         {
-            // only：只同步这几个文件（改完个人补全词条 / 屏蔽表后马上推送的轻量同步）
-            if (only != null && !scope.Files.Any(only.Contains)) continue;
-            var remoteDir = $"{SettingsRootDir}/{scope.Subdir}";
-            await store.EnsureDirAsync(remoteDir, ct);
+            await store.EnsureDirAsync(SettingsRootDir, ct);
 
-            var metaPath = $"{remoteDir}/{MetaFile}";
-            var metaBlob = await store.GetWithMetaAsync(metaPath, ct);
-            var metaMap = ParseMeta(metaBlob != null ? Encoding.UTF8.GetString(metaBlob.Bytes) : null);
-            var metaDirty = false;
-
-            foreach (var fileName in scope.Files)
+            foreach (var scope in Scopes)
             {
-                if (only != null && !only.Contains(fileName)) continue;
-                ct.ThrowIfCancellationRequested();
-                var stateKey = $"{scope.Subdir}/{fileName}";
-                var localPath = Path.Combine(rimeDir, fileName);
-                byte[]? localBytes = null;
-                long localMtime = 0L;
-                if (File.Exists(localPath))
+                // only：只同步这几个文件（改完个人补全词条 / 屏蔽表后马上推送的轻量同步）
+                if (only != null && !scope.Files.Any(only.Contains)) continue;
+                var remoteDir = $"{SettingsRootDir}/{scope.Subdir}";
+                await store.EnsureDirAsync(remoteDir, ct);
+
+                var metaPath = $"{remoteDir}/{MetaFile}";
+                var metaBlob = await store.GetWithMetaAsync(metaPath, ct);
+                var metaMap = ParseMeta(metaBlob != null ? Encoding.UTF8.GetString(metaBlob.Bytes) : null);
+                var metaDirty = false;
+
+                foreach (var fileName in scope.Files)
                 {
-                    localBytes = await File.ReadAllBytesAsync(localPath, ct);
-                    localMtime = new DateTimeOffset(File.GetLastWriteTimeUtc(localPath)).ToUnixTimeMilliseconds();
-                }
-
-                var remoteFilePath = $"{remoteDir}/{fileName}";
-                var remoteBlob = await store.GetWithMetaAsync(remoteFilePath, ct);
-                var remoteBytes = remoteBlob?.Bytes;
-                var remoteSha = remoteBytes != null ? Sha256Hex(remoteBytes) : null;
-                var remoteEffectiveMtime = (remoteBlob != null && remoteSha != null)
-                    ? ResolveRemoteEffectiveMtimeMs(remoteSha, remoteBlob.LastModifiedMs, metaMap.GetValueOrDefault(fileName))
-                    : 0L;
-
-                var decision = Decide(
-                    fileName,
-                    localBytes,
-                    localMtime,
-                    remoteBytes,
-                    remoteEffectiveMtime,
-                    state.GetValueOrDefault(stateKey));
-
-                switch (decision)
-                {
-                    case SyncDecision.Skip:
-                        skipped++;
-                        break;
-
-                    case SyncDecision.InSync:
+                    if (only != null && !only.Contains(fileName)) continue;
+                    ct.ThrowIfCancellationRequested();
+                    var stateKey = $"{scope.Subdir}/{fileName}";
+                    var localPath = Path.Combine(rimeDir, fileName);
+                    byte[]? localBytes = null;
+                    long localMtime = 0L;
+                    if (File.Exists(localPath))
                     {
-                        var sha = Sha256Hex(localBytes!);
-                        var rec = new LocalSyncRecord(sha, localMtime, remoteEffectiveMtime);
-                        if (!Equals(state.GetValueOrDefault(stateKey), rec))
+                        localBytes = await File.ReadAllBytesAsync(localPath, ct);
+                        localMtime = new DateTimeOffset(File.GetLastWriteTimeUtc(localPath)).ToUnixTimeMilliseconds();
+                    }
+
+                    var remoteFilePath = $"{remoteDir}/{fileName}";
+                    var remoteBlob = await store.GetWithMetaAsync(remoteFilePath, ct);
+                    var remoteBytes = remoteBlob?.Bytes;
+                    var remoteSha = remoteBytes != null ? Sha256Hex(remoteBytes) : null;
+                    var remoteEffectiveMtime = (remoteBlob != null && remoteSha != null)
+                        ? ResolveRemoteEffectiveMtimeMs(remoteSha, remoteBlob.LastModifiedMs, metaMap.GetValueOrDefault(fileName))
+                        : 0L;
+
+                    if (strategy == ConflictStrategy.Default &&
+                        ShouldMerge(fileName, localBytes, remoteBytes, state.GetValueOrDefault(stateKey)))
+                    {
+                        var basePath = BaseFile(stateFile, fileName);
+                        string? baseText = null;
+                        if (File.Exists(basePath))
                         {
-                            state[stateKey] = rec;
-                            stateDirty = true;
+                            var b = await File.ReadAllBytesAsync(basePath, ct);
+                            if (Sha256Hex(b) == state.GetValueOrDefault(stateKey)?.Sha256) baseText = StripBomUtf8(b);
                         }
-                        if (!metaMap.TryGetValue(fileName, out var existingMeta) ||
-                            !string.Equals(existingMeta.Sha256, sha, StringComparison.Ordinal))
+                        var merged = new UTF8Encoding(false).GetBytes(
+                            CompletionsService.Merge(baseText, StripBomUtf8(localBytes!), StripBomUtf8(remoteBytes!)));
+                        var mergedSha = Sha256Hex(merged);
+                        BackupBytes(rimeDir, fileName, localBytes!, "local", nowMs);
+                        backedUp++;
+                        if (mergedSha != Sha256Hex(localBytes!))
                         {
-                            var ts = remoteEffectiveMtime > 0L ? remoteEffectiveMtime : (localMtime > 0L ? localMtime : nowMs);
-                            metaMap[fileName] = new MetaEntry(sha, ts, localBytes!.Length, deviceId);
+                            WriteAtomically(localPath, merged, 0L);
+                            downloaded++;
+                        }
+                        var mergedMtime = new DateTimeOffset(File.GetLastWriteTimeUtc(localPath)).ToUnixTimeMilliseconds();
+                        if (mergedSha != remoteSha)
+                        {
+                            await store.PutAsync(remoteFilePath, merged, ContentTypeFor(fileName), ct);
+                            metaMap[fileName] = new MetaEntry(mergedSha, mergedMtime, merged.Length, deviceId);
                             metaDirty = true;
+                            uploaded++;
                         }
-                        break;
-                    }
-
-                    case SyncDecision.Upload:
-                    {
-                        var bytes = localBytes!;
-                        var sha = Sha256Hex(bytes);
-                        var ts = localMtime > 0L ? localMtime : nowMs;
-                        await store.PutAsync(remoteFilePath, bytes, ContentTypeFor(fileName), ct);
-                        metaMap[fileName] = new MetaEntry(sha, ts, bytes.Length, deviceId);
-                        metaDirty = true;
-                        state[stateKey] = new LocalSyncRecord(sha, localMtime, ts);
+                        state[stateKey] = new LocalSyncRecord(mergedSha, mergedMtime, mergedMtime);
                         stateDirty = true;
-                        uploaded++;
                         changed.Add(fileName);
-                        break;
+                        try { WriteAtomically(basePath, merged, 0L); } catch { }
+                        continue;
                     }
 
-                    case SyncDecision.UploadConflict:
+                    var decision = Decide(
+                        fileName,
+                        localBytes,
+                        localMtime,
+                        remoteBytes,
+                        remoteEffectiveMtime,
+                        state.GetValueOrDefault(stateKey),
+                        strategy);
+
+                    switch (decision)
                     {
-                        if (remoteBytes != null && !IsEffectivelyEmpty(fileName, remoteBytes))
+                        case SyncDecision.Skip:
+                            skipped++;
+                            break;
+
+                        case SyncDecision.InSync:
                         {
-                            BackupBytes(rimeDir, fileName, remoteBytes, "remote", nowMs);
-                            backedUp++;
+                            var sha = Sha256Hex(localBytes!);
+                            var rec = new LocalSyncRecord(sha, localMtime, remoteEffectiveMtime);
+                            if (!Equals(state.GetValueOrDefault(stateKey), rec))
+                            {
+                                state[stateKey] = rec;
+                                stateDirty = true;
+                            }
+                            if (!metaMap.TryGetValue(fileName, out var existingMeta) ||
+                                !string.Equals(existingMeta.Sha256, sha, StringComparison.Ordinal))
+                            {
+                                var ts = remoteEffectiveMtime > 0L ? remoteEffectiveMtime : (localMtime > 0L ? localMtime : nowMs);
+                                metaMap[fileName] = new MetaEntry(sha, ts, localBytes!.Length, deviceId);
+                                metaDirty = true;
+                            }
+                            break;
                         }
-                        var bytes = localBytes!;
-                        var sha = Sha256Hex(bytes);
-                        var ts = localMtime > 0L ? localMtime : nowMs;
-                        await store.PutAsync(remoteFilePath, bytes, ContentTypeFor(fileName), ct);
-                        metaMap[fileName] = new MetaEntry(sha, ts, bytes.Length, deviceId);
-                        metaDirty = true;
-                        state[stateKey] = new LocalSyncRecord(sha, localMtime, ts);
-                        stateDirty = true;
-                        uploaded++;
-                        changed.Add(fileName);
-                        break;
-                    }
 
-                    case SyncDecision.Download:
-                    {
-                        var bytes = remoteBytes!;
-                        var sha = remoteSha!;
-                        // 保留当前写入时间而不回拨旧的远端 mtime，确保小狼毫 /deploy 识别源文件变更并重编译 build/*
-                        WriteAtomically(localPath, bytes, 0L);
-                        var newLocalMtime = new DateTimeOffset(File.GetLastWriteTimeUtc(localPath)).ToUnixTimeMilliseconds();
-                        state[stateKey] = new LocalSyncRecord(sha, newLocalMtime, remoteEffectiveMtime);
-                        stateDirty = true;
-                        downloaded++;
-                        changed.Add(fileName);
-                        break;
-                    }
-
-                    case SyncDecision.DownloadWithBackup:
-                    {
-                        if (localBytes != null && !IsEffectivelyEmpty(fileName, localBytes))
+                        case SyncDecision.Upload:
                         {
-                            BackupBytes(rimeDir, fileName, localBytes, "local", nowMs);
-                            backedUp++;
+                            var bytes = localBytes!;
+                            var sha = Sha256Hex(bytes);
+                            var ts = localMtime > 0L ? localMtime : nowMs;
+                            await store.PutAsync(remoteFilePath, bytes, ContentTypeFor(fileName), ct);
+                            metaMap[fileName] = new MetaEntry(sha, ts, bytes.Length, deviceId);
+                            metaDirty = true;
+                            state[stateKey] = new LocalSyncRecord(sha, localMtime, ts);
+                            stateDirty = true;
+                            uploaded++;
+                            changed.Add(fileName);
+                            break;
                         }
-                        var bytes = remoteBytes!;
-                        var sha = remoteSha!;
-                        WriteAtomically(localPath, bytes, 0L);
-                        var newLocalMtime = new DateTimeOffset(File.GetLastWriteTimeUtc(localPath)).ToUnixTimeMilliseconds();
-                        state[stateKey] = new LocalSyncRecord(sha, newLocalMtime, remoteEffectiveMtime);
-                        stateDirty = true;
-                        downloaded++;
-                        changed.Add(fileName);
-                        break;
+
+                        case SyncDecision.UploadConflict:
+                        {
+                            if (remoteBytes != null && !IsEffectivelyEmpty(fileName, remoteBytes))
+                            {
+                                BackupBytes(rimeDir, fileName, remoteBytes, "remote", nowMs);
+                                backedUp++;
+                            }
+                            var bytes = localBytes!;
+                            var sha = Sha256Hex(bytes);
+                            var ts = localMtime > 0L ? localMtime : nowMs;
+                            await store.PutAsync(remoteFilePath, bytes, ContentTypeFor(fileName), ct);
+                            metaMap[fileName] = new MetaEntry(sha, ts, bytes.Length, deviceId);
+                            metaDirty = true;
+                            state[stateKey] = new LocalSyncRecord(sha, localMtime, ts);
+                            stateDirty = true;
+                            uploaded++;
+                            changed.Add(fileName);
+                            break;
+                        }
+
+                        case SyncDecision.Download:
+                        {
+                            var bytes = remoteBytes!;
+                            var sha = remoteSha!;
+                            // 保留当前写入时间而不回拨旧的远端 mtime，确保小狼毫 /deploy 识别源文件变更并重编译 build/*
+                            WriteAtomically(localPath, bytes, 0L);
+                            var newLocalMtime = new DateTimeOffset(File.GetLastWriteTimeUtc(localPath)).ToUnixTimeMilliseconds();
+                            state[stateKey] = new LocalSyncRecord(sha, newLocalMtime, remoteEffectiveMtime);
+                            stateDirty = true;
+                            downloaded++;
+                            changed.Add(fileName);
+                            break;
+                        }
+
+                        case SyncDecision.DownloadWithBackup:
+                        {
+                            if (localBytes != null && !IsEffectivelyEmpty(fileName, localBytes))
+                            {
+                                BackupBytes(rimeDir, fileName, localBytes, "local", nowMs);
+                                backedUp++;
+                            }
+                            var bytes = remoteBytes!;
+                            var sha = remoteSha!;
+                            WriteAtomically(localPath, bytes, 0L);
+                            var newLocalMtime = new DateTimeOffset(File.GetLastWriteTimeUtc(localPath)).ToUnixTimeMilliseconds();
+                            state[stateKey] = new LocalSyncRecord(sha, newLocalMtime, remoteEffectiveMtime);
+                            stateDirty = true;
+                            downloaded++;
+                            changed.Add(fileName);
+                            break;
+                        }
+                    }
+
+                    if (WebDavService.LightFiles.Contains(fileName) && File.Exists(localPath))
+                    {
+                        try
+                        {
+                            var now = await File.ReadAllBytesAsync(localPath, ct);
+                            var basePath = BaseFile(stateFile, fileName);
+                            if (Sha256Hex(now) == state.GetValueOrDefault(stateKey)?.Sha256 &&
+                                !(File.Exists(basePath) && File.ReadAllBytes(basePath).AsSpan().SequenceEqual(now)))
+                                WriteAtomically(basePath, now, 0L);
+                        }
+                        catch (IOException) { }
                     }
                 }
-            }
 
-            if (metaDirty)
-            {
-                var metaBytes = Encoding.UTF8.GetBytes(SerializeMeta(metaMap));
-                await store.PutAsync(metaPath, metaBytes, "application/json", ct);
+                if (metaDirty)
+                {
+                    var metaBytes = Encoding.UTF8.GetBytes(SerializeMeta(metaMap));
+                    await store.PutAsync(metaPath, metaBytes, "application/json", ct);
+                }
             }
         }
-
-        if (stateDirty)
-            SaveState(stateFile, state);
+        finally
+        {
+            // 中途断网也要记下已经同步好的几份：不然下次会把它们当成两边都改过，按时间取舍
+            if (stateDirty)
+                SaveState(stateFile, state);
+        }
 
         return new SyncOutcome(uploaded, downloaded, backedUp, skipped) { ChangedFiles = changed };
     }

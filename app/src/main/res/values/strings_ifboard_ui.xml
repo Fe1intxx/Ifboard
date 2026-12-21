@@ -1,29 +1,47 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <string name="ifb_ui_control_center">Ifboard 控制中心</string>
-    <string name="ifb_ui_search_hint">搜索设置，例如 模糊音 / mhy / 皮肤</string>
-    <string name="ifb_ui_search_results">搜索结果（%1$d）</string>
-    <string name="ifb_ui_search_empty">没有找到「%1$s」相关设置</string>
-    <string name="ifb_ui_search_suggest_tip">试试中文关键词、英文或拼音首字母，例如：</string>
-    <string name="ifb_ui_categories_header">设置分类</string>
+    <string name="ifb_ui_control_center">Ifboard Control Center</string>
+    <string name="ifb_ui_search_hint">Search settings</string>
+    <string name="ifb_ui_search_results">Results (%1$d)</string>
+    <string name="ifb_ui_search_empty">No settings found for “%1$s”</string>
+    <string name="ifb_ui_search_suggest_tip">Try Chinese or English keywords, or Pinyin initials, for example:</string>
 
-    <string name="ifb_cat_common">常用</string>
-    <string name="ifb_cat_keys">按键</string>
-    <string name="ifb_cat_candidates">候选</string>
-    <string name="ifb_cat_appearance">外观</string>
-    <string name="ifb_cat_sync">同步</string>
-    <string name="ifb_cat_dictionary">词库</string>
-    <string name="ifb_cat_advanced">高级</string>
-    <string name="ifb_cat_about">关于</string>
+    <string name="ifb_cat_common">Setup &amp; permissions</string>
+    <string name="ifb_cat_languages">Input schemas &amp; languages</string>
+    <string name="ifb_cat_dictionary">Dictionary &amp; suggestions</string>
+    <string name="ifb_cat_candidates">Candidates &amp; emoji</string>
+    <string name="ifb_cat_keys">Keys &amp; gestures</string>
+    <string name="ifb_cat_voice">Voice input</string>
+    <string name="ifb_cat_appearance">Appearance</string>
+    <string name="ifb_cat_feedback">Sound &amp; vibration</string>
+    <string name="ifb_cat_clipboard">Clipboard</string>
+    <string name="ifb_cat_sync">Sync &amp; transfer</string>
+    <string name="ifb_cat_advanced">Backup &amp; advanced</string>
+    <string name="ifb_cat_about">About &amp; help</string>
 
-    <string name="ifb_setup_banner_enable_title">启用 Ifboard 键盘</string>
-    <string name="ifb_setup_banner_enable_desc">先在系统输入法列表里开启 Ifboard，再将其设为当前输入法即可开始打字。</string>
-    <string name="ifb_setup_banner_enable_btn">前往系统设置启用</string>
-    <string name="ifb_setup_banner_select_title">切换为 Ifboard 键盘</string>
-    <string name="ifb_setup_banner_select_desc">Ifboard 已在系统中启用，点一下选为默认输入法就能立即使用。</string>
-    <string name="ifb_setup_banner_select_btn">选择为默认输入法</string>
-    <string name="ifb_setup_banner_guide_btn">详细引导</string>
+    <string name="ifb_setup_banner_enable_title">Enable the Ifboard keyboard</string>
+    <string name="ifb_setup_banner_enable_desc">Turn on Ifboard in the system keyboard list, then make it your current keyboard to start typing.</string>
+    <string name="ifb_setup_banner_enable_btn">Open system settings</string>
+    <string name="ifb_setup_banner_select_title">Switch to Ifboard</string>
+    <string name="ifb_setup_banner_select_desc">Ifboard is enabled. Tap once to make it your default keyboard.</string>
+    <string name="ifb_setup_banner_select_btn">Set as default keyboard</string>
+    <string name="ifb_setup_banner_guide_btn">Step-by-step guide</string>
 
-    <string name="ifb_try_input_hint">普通输入测试（试试中英文打字 / hi.there / 3.14）</string>
-    <string name="ifb_try_password_hint">密码框测试（验证工具栏自动数字行）</string>
+    <string name="ifb_try_input_hint">Typing test (try Chinese, English, hi.there, 3.14)</string>
+    <string name="ifb_try_password_hint">Password field test (checks the automatic number row)</string>
+
+    <string name="ifb_label_transfer">Transfer files</string>
+    <string name="ifb_label_share_transfer">Ifboard transfer</string>
+    <string name="ifb_route_swipe_actions">Swipe-down actions</string>
+    <string name="ifb_route_schemas">Input schemas</string>
+    <string name="ifb_route_fuzzy">Fuzzy Pinyin</string>
+    <string name="ifb_route_add_language">Add languages &amp; keyboards</string>
+
+    <string name="ifb_clipboard_keep">Keep clipboard history for</string>
+    <string name="ifb_keep_1h">1 hour</string>
+    <string name="ifb_keep_1d">1 day</string>
+    <string name="ifb_keep_3d">3 days</string>
+    <string name="ifb_keep_7d">7 days</string>
+    <string name="ifb_keep_30d">30 days</string>
+    <string name="ifb_keep_forever">Forever</string>
 </resources>

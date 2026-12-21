@@ -26,6 +26,40 @@ function Test-GrammarFileValid([string]$Path, [long]$ExpectedSize) {
     }
 }
 
+# 结束小狼毫并等它真正退出（Stop-Process 不等）
+function Stop-Weasel {
+    $procs = @(Get-Process -Name "WeaselServer", "WeaselDeployer", "WeaselSetup" -ErrorAction SilentlyContinue)
+    if ($procs.Count -eq 0) { return }
+    $procs | Stop-Process -Force -ErrorAction SilentlyContinue
+    $procs | Wait-Process -Timeout 10 -ErrorAction SilentlyContinue
+}
+
+# 复制单个文件。小狼毫被结束后，只要有窗口聚焦输入框，系统就会把它重新拉起，
+# 它一启动就重新编译词典、长时间读着 *.dict.yaml；所以被占用时再结束一次、等它退出再试，最后仍失败就明确报出来
+function Copy-WithRetry([string]$Path, [string]$Destination) {
+    for ($i = 1; $i -le 10; $i++) {
+        try {
+            Copy-Item -Path $Path -Destination $Destination -Force -ErrorAction Stop
+            return $true
+        }
+        catch [System.IO.IOException] {
+            Stop-Weasel
+            Start-Sleep -Milliseconds 300
+        }
+    }
+    Write-Warning "[Ifboard Setup] $Destination 一直被占用，没能更新（重启电脑后再装一次即可）"
+    return $false
+}
+
+# 词典开头的 version（日期），没有就返回空
+function Get-DictVersion([string]$Path) {
+    foreach ($line in [System.IO.File]::ReadLines($Path)) {
+        if ($line -match '^version:\s*["'']?([^"''#\s]+)') { return $Matches[1] }
+        if ($line -eq '...') { break }
+    }
+    return ""
+}
+
 $rimeUserDir = Join-Path $env:APPDATA "Rime"
 $stageSrc = Join-Path $AppDir "defaults\rime-data"
 $preserveIfExists = @(
@@ -45,8 +79,7 @@ if (-not (Test-Path $rimeUserDir)) {
 
 if (Test-Path $stageSrc) {
     # 停掉可能占用词库或 .gram 句柄的小狼毫进程，确保纯静默部署无冲突
-    Get-Process -Name "WeaselServer", "WeaselDeployer", "WeaselSetup" -ErrorAction SilentlyContinue |
-        Stop-Process -Force -ErrorAction SilentlyContinue
+    Stop-Weasel
     Start-Sleep -Milliseconds 400
 
     # 仅增量复制安装包内置的纯净词库，绝不删除或覆盖用户目录中已存在的个人配置与 wanxiang-lts-zh-hans.gram
@@ -54,7 +87,30 @@ if (Test-Path $stageSrc) {
         $dest = Join-Path $rimeUserDir $_.Name
         if ($_.PSIsContainer) {
             New-Item -ItemType Directory -Path $dest -Force | Out-Null
-            Copy-Item -Path (Join-Path $_.FullName "*") -Destination $dest -Recurse -Force
+            if ($_.Name -in @("cn_dicts", "en_dicts")) {
+                # 用户在控制中心更新过词库时，比安装包里的新：不换回旧的
+                Get-ChildItem -Path $_.FullName -File | ForEach-Object {
+                    $target = Join-Path $dest $_.Name
+                    if ((Test-Path $target) -and ((Get-Item $target).Length -gt 0)) {
+                        $have = Get-DictVersion $target
+                        $new = Get-DictVersion $_.FullName
+                        if ($have -and $new -and ([string]::CompareOrdinal($have, $new) -gt 0)) {
+                            Write-Host "保留较新的词库 $($_.Name) ($have)"
+                            return
+                        }
+                    }
+                    [void](Copy-WithRetry $_.FullName $target)
+                }
+            }
+            else {
+                Copy-Item -Path (Join-Path $_.FullName "*") -Destination $dest -Recurse -Force
+            }
+        }
+        elseif ($_.Name -eq "rime_ice.dict.yaml" -and (Test-Path $dest) -and
+                (Select-String -Path $dest -Pattern "^# Ifboard: wanxiang dictionary" -Quiet)) {
+            # 用户选了万象词库：升级只更新备份的雾凇原文件，不把词库换回去
+            Copy-Item -Path $_.FullName -Destination "$dest.ifb_orig" -Force
+            Write-Host "保留万象词库"
         }
         elseif (($preserveIfExists -contains $_.Name) -and (Test-Path $dest) -and ((Get-Item $dest).Length -gt 0)) {
             Write-Host "保留现有 $($_.Name)"
@@ -123,11 +179,8 @@ if ($deployer) {
 }
 
 if ($server) {
-    $srvPsi = New-Object System.Diagnostics.ProcessStartInfo
-    $srvPsi.FileName = $server
-    $srvPsi.WorkingDirectory = (Split-Path $server -Parent)
-    $srvPsi.UseShellExecute = $true
-    [void][System.Diagnostics.Process]::Start($srvPsi)
+    # 交给桌面去启动：安装包带管理员权限运行时，输入法服务也仍是普通权限
+    Start-Process -FilePath (Join-Path $env:WINDIR "explorer.exe") -ArgumentList "`"$server`""
     Start-Sleep -Milliseconds 600
 }
 
@@ -146,11 +199,16 @@ if ($RemoveMsPinyin) {
     $msTip = "0804:{81D4E9C9-1D3B-41BC-9E6C-4B40BF79E35E}{FA550B04-5AD7-411F-A5AC-CA038EC515D7}"
     try {
         $langs = Get-WinUserLanguageList
-        $zh = $langs | Where-Object { $_.LanguageTag -like "zh*" }
-        if ($zh -and ($zh.InputMethodTips -contains $msTip)) {
-            [void]$zh.InputMethodTips.Remove($msTip)
-            Set-WinUserLanguageList $langs -Force
+        $changed = $false
+        foreach ($l in $langs) {
+            if ($l.LanguageTag -notlike "zh*") { continue }
+            $tip = @($l.InputMethodTips) | Where-Object { $_ -eq $msTip } | Select-Object -First 1
+            # 这个语言下只剩它一个输入法时不删，免得打不了字
+            if (-not $tip -or $l.InputMethodTips.Count -le 1) { continue }
+            [void]$l.InputMethodTips.Remove($tip)
+            $changed = $true
         }
+        if ($changed) { Set-WinUserLanguageList $langs -Force }
     }
     catch {
         Write-Warning "移除微软拼音时出现警告（不影响安装）: $_"

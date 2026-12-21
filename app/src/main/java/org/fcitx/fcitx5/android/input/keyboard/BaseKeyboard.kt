@@ -43,6 +43,7 @@ import splitties.views.dsl.constraintlayout.rightOfParent
 import splitties.views.dsl.constraintlayout.rightToLeftOf
 import splitties.views.dsl.constraintlayout.topOfParent
 import splitties.views.dsl.core.add
+import splitties.views.existingOrNewId
 import timber.log.Timber
 import kotlin.math.absoluteValue
 import kotlin.math.hypot
@@ -80,13 +81,21 @@ abstract class BaseKeyboard(
     /** 删除键上滑清空：松手时至少向上滑过这么远 */
     private val clearSwipeDistance = dp(28f)
     private val clearSwipeStep = dp(16f)
-    private val inputSwipeThreshold = dp(36f)
+    /** 触控板模式下上下移动一行要滑的距离 */
+    private val cursorLineStep = dp(22f)
+    private val spaceLongPressBehavior by prefs.keyboard.spaceKeyLongPressBehavior
+    private val inputSwipeThreshold get() = dp(prefs.keyboard.swipeDistance.getValue().dp)
 
     // a rather large threshold effectively disables swipe of the direction
     private val disabledSwipeThreshold = dp(800f)
 
     private val bounds = Rect()
     private val keyRows: List<ConstraintLayout>
+
+    /** 占多行的键：不属于任何一行，直接盖在这几行留出的空位上 */
+    private class SpanKey(val view: KeyView, val row: Int, val atStart: Boolean)
+
+    private val spanKeys = ArrayList<SpanKey>()
 
     /**
      * HashMap of [PointerId (Int)][MotionEvent.getPointerId] to [KeyView]
@@ -100,6 +109,31 @@ abstract class BaseKeyboard(
     // glide typing: letter keys, filled while the key views are created in init (must be declared before it)
     private val letterKeys = LinkedHashMap<KeyView, Char>()
 
+    /** 能下滑出符号的键；滑动距离在设置里改过后要重新套用 */
+    private val symbolSwipeKeys = ArrayList<KeyView>()
+
+    /** 盲打纠正把落点挪到隔壁键时，手指真正按着的键。猜键只管字母，下滑动作要听手指的 */
+    private val touchedKeys = HashMap<KeyView, KeyView>()
+    private val swipeActions = HashMap<KeyView, KeyAction>()
+    private val swipeHints = HashMap<KeyView, String>()
+
+    protected fun refreshSwipeDistance() {
+        val d = inputSwipeThreshold
+        symbolSwipeKeys.forEach { it.swipeThresholdY = d }
+    }
+
+    private fun customSwipe(v: View?): KeySwipeBinding? =
+        letterKeys[v as? KeyView ?: return null]?.let { KeySwipeActions[it] }
+
+    /** 这个键的滑动方向：设了自定义动作的键，即使关掉了「滑动输入符号」也能下滑触发 */
+    private fun swipeDirectionOf(v: View?): SwipeSymbolDirection = when {
+        customSwipe(v) != null ->
+            if (swipeSymbolDirection == SwipeSymbolDirection.Disabled) SwipeSymbolDirection.Down else swipeSymbolDirection
+        // 没有下滑符号的键，整个滑动都归滑行输入
+        ((v as? KeyView)?.def as? KeyDef.Appearance.AltText)?.altText?.isEmpty() == true -> SwipeSymbolDirection.Disabled
+        else -> swipeSymbolDirection
+    }
+
     fun findKeyAt(rawX: Float, rawY: Float): Pair<KeyView, KeyAction>? {
         for ((v, a) in pressActions) {
             if (!v.isShown) continue
@@ -108,6 +142,32 @@ abstract class BaseKeyboard(
                 return v to a
         }
         return null
+    }
+
+    // ---------------------------------------------------------------- 触控板：长按空格，或平板上双指滑动
+
+    /** 进入 / 离开触控板模式：键面变淡，提示现在滑动是在移动光标 */
+    /** 双指手势可能要开始：已经按着的键先别弹气泡、别连删 */
+    fun cancelPendingLongPress() {
+        keyRows.forEach { row ->
+            for (i in 0 until row.childCount) (row.getChildAt(i) as? CustomGestureView)?.cancelPendingLongPress()
+        }
+        spanKeys.forEach { it.view.cancelPendingLongPress() }
+    }
+
+    fun setCursorPad(on: Boolean) {
+        (keyRows + spanKeys.map { it.view }).forEach {
+            it.animate().alpha(if (on) 0.35f else 1f).setDuration(120L).start()
+        }
+    }
+
+    fun moveCursor(dx: Int, dy: Int) {
+        fun send(sym: Int, times: Int) = repeat(times) {
+            onAction(KeyAction.SymAction(KeySym(sym), KeyStates.Virtual))
+            if (hapticOnRepeat) InputFeedbacks.hapticFeedback(this)
+        }
+        if (dx != 0) send(if (dx > 0) FcitxKeyMapping.FcitxKey_Right else FcitxKeyMapping.FcitxKey_Left, dx.absoluteValue)
+        if (dy != 0) send(if (dy > 0) FcitxKeyMapping.FcitxKey_Down else FcitxKeyMapping.FcitxKey_Up, dy.absoluteValue)
     }
 
     fun showSlidePreview(v: KeyView) {
@@ -124,8 +184,13 @@ abstract class BaseKeyboard(
 
     init {
         isMotionEventSplittingEnabled = true
-        keyRows = keyLayout.map { row ->
-            val keyViews = row.map(::createKeyView)
+        keyRows = keyLayout.mapIndexed { r, row ->
+            val keyViews = row.mapIndexed { i, def ->
+                if (def is GapKey) return@mapIndexed createKeyView(def).apply { visibility = View.INVISIBLE }
+                if ((def.appearance.frame?.rowSpan ?: 1) <= 1) return@mapIndexed createKeyView(def)
+                spanKeys.add(SpanKey(createKeyView(def), r, atStart = i == 0))
+                createKeyView(GapKey(def.appearance.percentWidth)).apply { visibility = View.INVISIBLE }
+            }
             constraintLayout Row@{
                 var totalWidth = 0f
                 keyViews.forEachIndexed { index, view ->
@@ -178,7 +243,66 @@ abstract class BaseKeyboard(
                 centerHorizontally()
             })
         }
+        spanKeys.forEach { s ->
+            val last = minOf(s.row + (s.view.def.frame?.rowSpan ?: 1), keyRows.size) - 1
+            add(s.view, lParams {
+                topToTop = keyRows[s.row].existingOrNewId
+                bottomToBottom = keyRows[last].existingOrNewId
+                if (s.atStart) leftOfParent() else rightOfParent()
+                matchConstraintPercentWidth = s.view.def.percentWidth
+            })
+        }
         spaceSwipeMoveCursor.registerOnChangeListener(spaceSwipeChangeListener)
+    }
+
+    // ---------------------------------------------------------------- 平板：左右分体
+
+    /** 这种键盘能不能分成左右两半（字母和符号键盘可以，数字键盘不分） */
+    protected open val splittable: Boolean get() = false
+
+    /** 每个键原本占的宽度；第一次分体时记下，合回去时还原 */
+    private var plainWidths: List<FloatArray>? = null
+
+    /** 现在中间空了多宽（占整个键盘的比例），0 是没有分开 */
+    private var splitGap = 0f
+
+    private var splitWidthPx = 0
+
+    val isSplit: Boolean get() = splitGap > 0f
+
+    /** 悬浮、单手或竖屏小平板时键盘本来就窄，再分开就按不准了 */
+    private fun wideEnough(widthPx: Int) = splittable && widthPx >= dp(560)
+
+    /** 现在双指拉开能不能分成两半；不能时手势不起作用，也不改开关 */
+    val canSplit: Boolean get() = wideEnough(width)
+
+    private fun wantedSplitGap(widthPx: Int): Float {
+        val kb = prefs.keyboard
+        if (!kb.tabletSplit.getValue() || !DeviceType.isTablet || !wideEnough(widthPx)) return 0f
+        return kb.tabletSplitGap.getValue() / 100f
+    }
+
+    private fun applySplit(gap: Float, widthPx: Int) {
+        val plain = plainWidths ?: keyRows.map { row ->
+            FloatArray(row.childCount) { (row.getChildAt(it).layoutParams as LayoutParams).matchConstraintPercentWidth }
+        }.also { plainWidths = it }
+        keyRows.forEachIndexed { r, row ->
+            val widths = plain[r]
+            val splitAt = if (gap > 0f) SplitLayout.splitIndex(widths) else -1
+            for (i in widths.indices) {
+                row.getChildAt(i).updateLayoutParams<LayoutParams> {
+                    matchConstraintPercentWidth = widths[i] * (1f - gap)
+                    leftMargin = if (i == splitAt) Math.round(gap * widthPx) else 0
+                }
+            }
+        }
+        spanKeys.forEach { s ->
+            s.view.updateLayoutParams<LayoutParams> {
+                matchConstraintPercentWidth = s.view.def.percentWidth * (1f - gap)
+            }
+        }
+        splitGap = gap
+        glideGeometry = null
     }
 
     /** 上一次逐键应用过的布局参数；键盘重新挂上时清空，保证每次弹出至少刷新一遍 */
@@ -223,6 +347,11 @@ abstract class BaseKeyboard(
             resources.configuration.orientation.toLong(),
             hMarginPx.toLong(), vMarginPx.toLong(), radiusPx.toRawBits().toLong()
         )
+        val gap = wantedSplitGap(containerWidthPx)
+        if (gap != splitGap || (gap > 0f && containerWidthPx != splitWidthPx)) {
+            splitWidthPx = containerWidthPx
+            applySplit(gap, containerWidthPx)
+        }
         if (lastMetricsKey?.contentEquals(metricsKey) == true) {
             super.onMeasure(widthMeasureSpec, heightMeasureSpec)
             return
@@ -233,6 +362,7 @@ abstract class BaseKeyboard(
                 (row.getChildAt(i) as? KeyView)?.applyLayoutMetrics(hMarginPx, vMarginPx, radiusPx)
             }
         }
+        spanKeys.forEach { it.view.applyLayoutMetrics(hMarginPx, vMarginPx, radiusPx) }
         super.onMeasure(widthMeasureSpec, heightMeasureSpec)
     }
 
@@ -261,18 +391,23 @@ abstract class BaseKeyboard(
                 swipeThresholdY = disabledSwipeThreshold
                 onGestureListener = OnGestureListener { view, event ->
                     when (event.type) {
-                        GestureType.Move -> when (val count = event.countX) {
-                            0 -> false
-                            else -> {
-                                val sym =
-                                    if (count > 0) FcitxKeyMapping.FcitxKey_Right else FcitxKeyMapping.FcitxKey_Left
-                                val action = KeyAction.SymAction(KeySym(sym), KeyStates.Virtual)
-                                repeat(count.absoluteValue) {
-                                    onAction(action)
-                                    if (hapticOnRepeat) InputFeedbacks.hapticFeedback(view)
+                        GestureType.Move -> {
+                            // 没长按时只左右移动；长按进入触控板后上下也能动
+                            val dy = if ((view as CustomGestureView).dragAfterLongPress) event.countY else 0
+                            moveCursor(event.countX, dy)
+                            event.countX != 0 || dy != 0
+                        }
+                        GestureType.Up -> {
+                            view as CustomGestureView
+                            if (view.dragAfterLongPress) {
+                                // resetState() 还要用这个标记清计数，等这次触摸处理完再关
+                                view.post {
+                                    view.dragAfterLongPress = false
+                                    view.swipeThresholdY = disabledSwipeThreshold
                                 }
-                                true
+                                setCursorPad(false)
                             }
+                            false
                         }
                         else -> false
                     }
@@ -327,8 +462,14 @@ abstract class BaseKeyboard(
                         }
                     }
                     is KeyDef.Behavior.LongPress -> {
-                        setOnLongClickListener { _ ->
-                            onAction(it.action)
+                        setOnLongClickListener { v ->
+                            if (def is SpaceKey && spaceLongPressBehavior == SpaceLongPressBehavior.MoveCursor) {
+                                (v as CustomGestureView).swipeThresholdY = cursorLineStep
+                                v.dragAfterLongPress = true
+                                setCursorPad(true)
+                            } else {
+                                onAction(it.action)
+                            }
                             true
                         }
                     }
@@ -343,6 +484,8 @@ abstract class BaseKeyboard(
                         swipeEnabled = true
                         swipeThresholdX = disabledSwipeThreshold
                         swipeThresholdY = inputSwipeThreshold
+                        symbolSwipeKeys.add(this)
+                        swipeActions[this] = it.action
                         val oldOnGestureListener = onGestureListener ?: OnGestureListener.Empty
                         onGestureListener = OnGestureListener { view, event ->
                             when (event.type) {
@@ -350,9 +493,15 @@ abstract class BaseKeyboard(
                                     // 被取消的触摸（如滑行输入接管了这次手势）不能再出下滑符号，
                                     // 否则从首行键往下滑行会先上屏一个数字（o→9、p→0）
                                     if (!event.consumed && !(view as CustomGestureView).lastGestureCancelled &&
-                                        swipeSymbolDirection.checkY(event.totalY)
+                                        swipeDirectionOf(touchedKeys[view] ?: view).checkY(event.totalY)
                                     ) {
-                                        onAction(it.action)
+                                        val owner = touchedKeys[view] ?: view
+                                        when (val custom = customSwipe(owner)) {
+                                            null -> onAction(swipeActions[owner] ?: it.action)
+                                            is KeySwipeBinding.Command ->
+                                                onAction(KeyAction.KeySwipeCommandAction(custom.command))
+                                            is KeySwipeBinding.Text -> onAction(KeyAction.CommitAction(custom.text))
+                                        }
                                         true
                                     } else {
                                         false
@@ -376,7 +525,10 @@ abstract class BaseKeyboard(
                     is KeyDef.Popup.Menu -> {
                         setOnLongClickListener { view ->
                             view as KeyView
-                            onPopupAction(PopupAction.ShowMenuAction(view.id, it, view.bounds))
+                            // 关掉的功能不出现在长按菜单里
+                            val menu = if (org.fcitx.fcitx5.android.ifboard.Features.clipboardAvailable) it
+                            else KeyDef.Popup.Menu(it.items.filter { m -> m.action !is KeyAction.ClipboardAction }.toTypedArray())
+                            onPopupAction(PopupAction.ShowMenuAction(view.id, menu, view.bounds))
                             // do not consume this LongClick gesture
                             false
                         }
@@ -418,6 +570,7 @@ abstract class BaseKeyboard(
                         }
                     }
                     is KeyDef.Popup.AltPreview -> {
+                        swipeHints[this] = it.alternative
                         val oldOnGestureListener = onGestureListener ?: OnGestureListener.Empty
                         onGestureListener = OnGestureListener { view, event ->
                             view as KeyView
@@ -427,8 +580,10 @@ abstract class BaseKeyboard(
                                         PopupAction.PreviewAction(view.id, it.content, view.bounds)
                                     )
                                     GestureType.Move -> {
-                                        val triggered = swipeSymbolDirection.checkY(event.totalY)
-                                        val text = if (triggered) it.alternative else it.content
+                                        val owner = touchedKeys[view] ?: view
+                                        val triggered = swipeDirectionOf(owner).checkY(event.totalY)
+                                        val text = if (triggered) customSwipe(owner)?.short ?: swipeHints[owner] ?: it.alternative
+                                        else it.content
                                         onPopupAction(
                                             PopupAction.PreviewUpdateAction(view.id, text)
                                         )
@@ -495,6 +650,76 @@ abstract class BaseKeyboard(
 
     private val glideTyping = prefs.keyboard.glideTyping
     private val glideTrail by prefs.keyboard.glideTypingTrail
+    private val glideSensitivity by prefs.keyboard.glideSensitivity
+
+    // ---------------------------------------------------------------- 盲打纠正
+
+    private val smartTargetLevel by prefs.keyboard.smartTarget
+
+    /** 前面已经打了哪些字母，用来估计下一个字母；null 表示现在不该猜（密码框、英文大写锁定等） */
+    protected open fun smartTargetContext(): String? = null
+
+    /** 每根手指的落点被挪了多少（像素）：整次触摸都按挪过的位置处理，按键看到的始终是一次正常的点按 */
+    private val shiftX = FloatArray(MAX_POINTERS)
+    private val shiftY = FloatArray(MAX_POINTERS)
+    /** 每根手指按下时实际落在哪个字母键上；没开盲打纠正或没按在字母上时为空 */
+    private val pointerHit = CharArray(MAX_POINTERS)
+    internal val guessMemory = SmartTarget.GuessMemory()
+    /** 按着还没松手的字母，按先后排；两个拇指交替快打时，上一个字母常常还没上屏 */
+    private val heldLetters = LinkedHashMap<Int, Char>()
+
+    /** 手指刚按下：猜一猜想按的是哪个键，需要换键时记下该挪多少 */
+    private fun retarget(id: Int, x: Float, y: Float) {
+        shiftX[id] = 0f
+        shiftY[id] = 0f
+        pointerHit[id] = SmartTarget.NO_HIT
+        heldLetters.remove(id)
+        val tuning = SmartTarget.tuning(smartTargetLevel) ?: return
+        val mode = glideMode ?: return
+        val hit = letterKeyAt(x, y)?.let { letterKeys[it] } ?: return
+        heldLetters[id] = hit
+        pointerHit[id] = hit
+        if (guessMemory.trusts(hit)) return
+        val before = smartTargetContext() ?: return
+        val g = glideGeometry() ?: return
+        val model = SmartTarget.model(mode) ?: return
+        val typed = StringBuilder(before)
+        heldLetters.forEach { (p, c) -> if (p != id) typed.append(c) }
+        val want = SmartTarget.resolve(hit, x, y, g, typed, model, tuning)
+        if (want == hit) return
+        heldLetters[id] = want
+        val target = letterKeys.entries.firstOrNull { it.value == want && it.key.isShown }?.key ?: return
+        letterKeyAt(x, y)?.let { touchedKeys[target] = it }
+        keyRectOf(target, glideRect)
+        // 挪到目标键里面一点点，离边缘留出抖动的余地
+        val inX = minOf(glideRect.width() * 0.2f, dp(6f).toFloat())
+        val inY = minOf(glideRect.height() * 0.2f, dp(8f).toFloat())
+        shiftX[id] = x.coerceIn(glideRect.left + inX, glideRect.right - inX) - x
+        shiftY[id] = y.coerceIn(glideRect.top + inY, glideRect.bottom - inY) - y
+    }
+
+    private val shiftProps = Array(MAX_POINTERS) { MotionEvent.PointerProperties() }
+    private val shiftCoords = Array(MAX_POINTERS) { MotionEvent.PointerCoords() }
+
+    /** 有手指的落点要挪时返回改过坐标的事件；都不用挪返回 null */
+    private fun shifted(ev: MotionEvent): MotionEvent? {
+        val n = ev.pointerCount
+        if ((0 until n).none { i -> ev.getPointerId(i).let { it < MAX_POINTERS && (shiftX[it] != 0f || shiftY[it] != 0f) } }) return null
+        if (n > MAX_POINTERS) return null
+        for (i in 0 until n) {
+            ev.getPointerProperties(i, shiftProps[i])
+            ev.getPointerCoords(i, shiftCoords[i])
+            val id = shiftProps[i].id
+            if (id < MAX_POINTERS) {
+                shiftCoords[i].x += shiftX[id]
+                shiftCoords[i].y += shiftY[id]
+            }
+        }
+        return MotionEvent.obtain(
+            ev.downTime, ev.eventTime, ev.action, n, shiftProps, shiftCoords, ev.metaState, ev.buttonState,
+            ev.xPrecision, ev.yPrecision, ev.deviceId, ev.edgeFlags, ev.source, ev.flags
+        )
+    }
     private var glideState = GlideState.Idle
     private var glidePointerId = -1
     private var glideDownTime = 0L
@@ -510,12 +735,16 @@ abstract class BaseKeyboard(
     private val glideRect = Rect()
     private val glideSlop = ViewConfiguration.get(context).scaledTouchSlop
 
+    /** 触发这次按键的手指实际按到的字母；和上屏的字母不同说明猜过 */
+    protected var lastTapHit = SmartTarget.NO_HIT
+        private set
     protected var lastTapX = Float.NaN
         private set
     protected var lastTapY = Float.NaN
         private set
     private val pointerDownX = FloatArray(MAX_POINTERS) { Float.NaN }
     private val pointerDownY = FloatArray(MAX_POINTERS) { Float.NaN }
+    private val pointerDownTime = LongArray(MAX_POINTERS)
 
     protected fun currentGlideGeometry(): GlideTyping.Geometry? = glideGeometry()
     private var trailVisible = false
@@ -602,7 +831,8 @@ abstract class BaseKeyboard(
                 return
             }
             keyRectOf(start, glideRect)
-            glideRect.inset(-glideSlop, -glideSlop)
+            val slop = if (glideSensitivity == GlideSensitivity.High) glideSlop / 2 else glideSlop
+            glideRect.inset(-slop, -slop)
             if (glideRect.contains(x.toInt(), y.toInt())) return
             glideLeftStart = true
         }
@@ -610,16 +840,23 @@ abstract class BaseKeyboard(
         val dx = (x - glideXY[0]).absoluteValue
         val dy = y - glideXY[1]
         val over = letterKeyAt(x, y)
-        // 仅保留与设置方向一致的短距离纯纵向滑动给单键“滑出符号”；
-        // 其余跨键/斜向/较长轨迹立即进入滑行输入（覆盖 d->e, u->h, e->d 等 2~3 键高频词）
-        val isPureSymbolFlick = when (swipeSymbolDirection) {
-            SwipeSymbolDirection.Down -> dy > 0f
-            SwipeSymbolDirection.Up -> dy < 0f
+        val along = when (swipeDirectionOf(start)) {
+            SwipeSymbolDirection.Down -> dy
+            SwipeSymbolDirection.Up -> -dy
+            SwipeSymbolDirection.Disabled -> 0f
+        }
+        val row = letterKeys[start]?.let { g.cy[it - 'a'] } ?: glideXY[1]
+        val lastRow = when (swipeDirectionOf(start)) {
+            SwipeSymbolDirection.Down -> (0 until 26).none { g.present[it] && g.cy[it] > row + 0.5f * g.keyH }
+            SwipeSymbolDirection.Up -> (0 until 26).none { g.present[it] && g.cy[it] < row - 0.5f * g.keyH }
             SwipeSymbolDirection.Disabled -> false
-        } && dx <= 0.35f * g.keyW && glidePathLen <= 1.45f * g.keyH
-        if ((over != null && over !== start && !isPureSymbolFlick) ||
-            dx > 0.42f * g.keyW ||
-            glidePathLen > 1.55f * g.keyW
+        }
+        // 朝着下滑动作方向的短划留给按键自己；其余跨键、斜向、较长的轨迹进入滑行输入
+        // （覆盖 d->e, u->h, e->d 等 2~3 键高频词）
+        if (GlideGate.starts(
+                dx, along, glidePathLen, ev.eventTime - glideDownTime, over != null && over !== start,
+                g.keyW, g.keyH, customSwipe(start) != null, glideSensitivity, lastRow, typingBusy
+            )
         ) {
             beginGlide(ev)
         }
@@ -650,17 +887,102 @@ abstract class BaseKeyboard(
         invalidate()
     }
 
+    /** 上一次点完字母的时间；快打时手指容易带着滑一下，这时滑行要走得更远才算 */
+    private var lastTapUp = 0L
+    private var typingBusy = 0f
+
+    private fun beforeDown(ev: MotionEvent) {
+        val i = ev.actionIndex
+        letterKeyAt(ev.getX(i), ev.getY(i))?.let { touchedKeys.remove(it) }
+        typingBusy = (1f - (ev.eventTime - lastTapUp) / 350f).coerceIn(0f, 1f)
+        val slack = GlideGate.tapSlack(glideSensitivity, typingBusy) * (glideGeometry()?.keyW ?: return)
+        letterKeys.keys.forEach { it.tapSlack = slack }
+    }
+
     override fun dispatchTouchEvent(ev: MotionEvent): Boolean {
+        when (ev.actionMasked) {
+            MotionEvent.ACTION_DOWN, MotionEvent.ACTION_POINTER_DOWN -> beforeDown(ev)
+            MotionEvent.ACTION_UP, MotionEvent.ACTION_POINTER_UP -> {
+                val id = ev.getPointerId(ev.actionIndex)
+                // 滑行收尾、按空格都不算快打
+                if (glideState != GlideState.Gliding && id < MAX_POINTERS &&
+                    letterKeyAt(pointerDownX[id], pointerDownY[id]) != null
+                ) lastTapUp = ev.eventTime
+            }
+        }
+        val handled = dispatchTouch(ev)
+        when (ev.actionMasked) {
+            // 按键处理完（字母已经记进编码）才算松手
+            MotionEvent.ACTION_POINTER_UP -> heldLetters.remove(ev.getPointerId(ev.actionIndex))
+            MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> heldLetters.clear()
+        }
+        return handled
+    }
+
+    /** 按着字母键的手指，按先后排 */
+    private val pressedLetters = LinkedHashMap<Int, KeyView>()
+
+    /** 两个拇指快打时常常后按的先松手；这时先让之前按下的字母上屏，免得 ni 打成 in */
+    private fun keepOrder(ev: MotionEvent) {
+        val i = ev.actionIndex
+        val id = ev.getPointerId(i)
+        when (ev.actionMasked) {
+            MotionEvent.ACTION_DOWN, MotionEvent.ACTION_POINTER_DOWN -> {
+                if (ev.actionMasked == MotionEvent.ACTION_DOWN) pressedLetters.clear()
+                pressedLetters.remove(id)
+                if (id !in 0 until MAX_POINTERS) return
+                val key = letterKeyAt(ev.getX(i) + shiftX[id], ev.getY(i) + shiftY[id]) ?: return
+                if (key !in pressedLetters.values) pressedLetters[id] = key
+            }
+            MotionEvent.ACTION_POINTER_UP -> {
+                if (pressedLetters.keys.firstOrNull() != id) {
+                    val mine = id in pressedLetters
+                    // 松手的不是字母（比如空格）时，按下的先后要看时间；字母键总是先于它按下才会留在这里
+                    for ((p, key) in pressedLetters.entries.toList()) {
+                        if (p == id) break
+                        if (!mine && pointerDownTime[p] > pointerDownTime[id.coerceIn(0, MAX_POINTERS - 1)]) continue
+                        lastTapX = pointerDownX[p]
+                        lastTapY = pointerDownY[p]
+                        lastTapHit = pointerHit[p]
+                        if (key.releaseEarly()) {
+                            pressedLetters.remove(p)
+                            heldLetters.remove(p)
+                        }
+                    }
+                    if (id in 0 until MAX_POINTERS) {
+                        lastTapX = pointerDownX[id]
+                        lastTapY = pointerDownY[id]
+                        lastTapHit = pointerHit[id]
+                    }
+                }
+                pressedLetters.remove(id)
+            }
+            MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> pressedLetters.clear()
+        }
+    }
+
+    /** 交给按键处理；落点被纠正过的手指用挪过的坐标 */
+    private fun toKeys(ev: MotionEvent): Boolean {
+        keepOrder(ev)
+        val moved = shifted(ev) ?: return super.dispatchTouchEvent(ev)
+        return super.dispatchTouchEvent(moved).also { moved.recycle() }
+    }
+
+    private fun dispatchTouch(ev: MotionEvent): Boolean {
         // 记录每根手指的按下落点；按键在抬起时才触发，双拇指交替快打时
         // 抬起的往往不是最后按下的那根手指，所以要按 pointerId 取回它自己的落点
         when (ev.actionMasked) {
             MotionEvent.ACTION_DOWN, MotionEvent.ACTION_POINTER_DOWN -> {
                 val i = ev.actionIndex
                 val id = ev.getPointerId(i)
+                if (ev.actionMasked == MotionEvent.ACTION_DOWN) heldLetters.clear()
                 if (id in 0 until MAX_POINTERS) {
                     pointerDownX[id] = ev.getX(i)
                     pointerDownY[id] = ev.getY(i)
+                    pointerDownTime[id] = ev.eventTime
+                    retarget(id, ev.getX(i), ev.getY(i))
                 }
+                lastTapHit = if (id in 0 until MAX_POINTERS) pointerHit[id] else SmartTarget.NO_HIT
                 lastTapX = ev.getX(i)
                 lastTapY = ev.getY(i)
             }
@@ -669,12 +991,13 @@ abstract class BaseKeyboard(
                 if (id in 0 until MAX_POINTERS) {
                     lastTapX = pointerDownX[id]
                     lastTapY = pointerDownY[id]
+                    lastTapHit = pointerHit[id]
                 }
             }
         }
         val mode = glideMode
-        if (mode == null || (glideState != GlideState.Gliding && !glideTyping.getValue())) {
-            return super.dispatchTouchEvent(ev)
+        if (mode == null || (glideState != GlideState.Gliding && (isSplit || !glideTyping.getValue()))) {
+            return toKeys(ev)
         }
         when (ev.actionMasked) {
             MotionEvent.ACTION_DOWN -> {
@@ -738,7 +1061,7 @@ abstract class BaseKeyboard(
                 glideState = GlideState.Idle
             }
         }
-        return super.dispatchTouchEvent(ev)
+        return toKeys(ev)
     }
 
     override fun dispatchDraw(canvas: Canvas) {
@@ -799,8 +1122,9 @@ abstract class BaseKeyboard(
         val row = keyRows.getOrNull(y0 * keyRows.size / bounds.height()) ?: return null
         val x1 = x.roundToInt() + bounds.left
         val y1 = y0 + bounds.top
+        spanKeys.forEach { if (it.view.bounds.contains(x1, y1)) return it.view }
         return row.children.find {
-            if (it !is KeyView) false else it.bounds.contains(x1, y1)
+            if (it !is KeyView || it.visibility != View.VISIBLE) false else it.bounds.contains(x1, y1)
         }
     }
 
@@ -834,6 +1158,9 @@ abstract class BaseKeyboard(
         if (vivoKeypressWorkaround) {
             when (event.actionMasked) {
                 MotionEvent.ACTION_DOWN -> {
+                    // 单手模式换边时键盘只移动、不改大小，onSizeChanged 不会来，这里重新量一次
+                    getLocationInWindow(tmpLoc)
+                    bounds.set(tmpLoc[0], tmpLoc[1], tmpLoc[0] + width, tmpLoc[1] + height)
                     val target = findTargetChild(event.x, event.y) ?: return false
                     touchTarget[event.getPointerId(0)] = target
                     target.dispatchTouchEvent(
@@ -880,13 +1207,13 @@ abstract class BaseKeyboard(
                     return true
                 }
                 MotionEvent.ACTION_CANCEL -> {
-                    val i = event.actionIndex
-                    val pid = event.getPointerId(i)
-                    val target = touchTarget[pid] ?: return false
-                    target.dispatchTouchEvent(
-                        transformMotionEventToChild(target, event, MotionEvent.ACTION_CANCEL, i)
-                    )
-                    touchTarget.remove(pid)
+                    // 整次触摸作废：所有按着的键都要松开，不只是第一根手指的
+                    touchTarget.values.toList().forEach { target ->
+                        target.dispatchTouchEvent(
+                            transformMotionEventToChild(target, event, MotionEvent.ACTION_CANCEL, 0)
+                        )
+                    }
+                    touchTarget.clear()
                     return true
                 }
             }

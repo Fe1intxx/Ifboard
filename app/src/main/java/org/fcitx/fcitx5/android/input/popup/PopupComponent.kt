@@ -242,10 +242,15 @@ class PopupComponent :
         }
         // Gboard style: a rounded bubble floating right above the key, as wide as the key
         val bubbleWidth = maxOf(bounds.width() - 2 * keySideMargin, popupWidth)
-        popup.root.layoutParams = FrameLayout.LayoutParams(bubbleWidth, popupKeyHeight).apply {
-            topMargin = bounds.top + keyBottomMargin - bubbleGap - popupKeyHeight - rootBounds.top
-            leftMargin = (bounds.left + bounds.right - bubbleWidth) / 2 - rootBounds.left
+        // 气泡用完只隐藏不移除，位置用平移：每按一键少两次整个键盘的重新布局
+        val old = popup.root.layoutParams
+        if (old == null || old.width != bubbleWidth || old.height != popupKeyHeight) {
+            popup.root.layoutParams = FrameLayout.LayoutParams(bubbleWidth, popupKeyHeight)
         }
+        popup.root.translationX = ((bounds.left + bounds.right - bubbleWidth) / 2 - rootBounds.left).toFloat()
+        popup.root.translationY =
+            (bounds.top + keyBottomMargin - bubbleGap - popupKeyHeight - rootBounds.top).toFloat()
+        popup.root.visibility = View.VISIBLE
         // make sure that popup.root does not have parent view before adding it under root container
         // it's wired that on some devices it would have a parent view despite it was newly created
         // or just polled from freeEntryUi
@@ -387,7 +392,7 @@ class PopupComponent :
 
     private fun dismissPopupEntry(viewId: Int, popup: PopupEntryUi) {
         showingEntryUi.remove(viewId)
-        root.removeView(popup.root)
+        popup.root.visibility = View.INVISIBLE
         freeEntryUi.add(popup)
     }
 

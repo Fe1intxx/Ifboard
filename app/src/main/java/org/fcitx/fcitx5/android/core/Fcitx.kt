@@ -214,7 +214,7 @@ class Fcitx(private val context: Context) : FcitxAPI, FcitxLifecycleOwner {
         @JvmStatic
         fun showToast(s: String) {
             ContextCompat.getMainExecutor(appContext).execute {
-                appContext.toast(s)
+                if (!org.fcitx.fcitx5.android.ifboard.EngineTips.handle(s)) appContext.toast(s)
             }
         }
 
@@ -427,7 +427,8 @@ class Fcitx(private val context: Context) : FcitxAPI, FcitxLifecycleOwner {
             val dataDir = DataManager.dataDir.absolutePath
             val plugins = DataManager.getLoadedPlugins()
             val nativeLibDir = StringBuilder(context.applicationInfo.nativeLibraryDir)
-            val extDomains = arrayListOf<String>()
+            // Ifboard: 中文与日语引擎直接打在主程序里，不经过插件清单，翻译域要自己登记
+            val extDomains = arrayListOf("fcitx5-rime", "fcitx5-anthy")
             plugins.forEach {
                 if (it.nativeLibraryDir.isNotBlank()) {
                     nativeLibDir.append(':')

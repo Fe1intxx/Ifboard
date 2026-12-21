@@ -99,6 +99,7 @@ class InputView(
     companion object {
         const val FLOATING_CORNER_DP = 18f
         private const val FLOATING_SWITCH_ANIM_MS = 280L
+        private const val ONE_HANDED_ANIM_MS = 260L
         private const val FLOATING_HANDLE_HEIGHT_DP = 28
         private const val DOUBLE_TAP_TIMEOUT_MS = 280L
     }
@@ -168,12 +169,13 @@ class InputView(
     private val voiceBarLazy = lazy {
         org.fcitx.fcitx5.android.input.inline.VoiceBar(themedContext, theme, service) {
             val ime = fcitx.runImmediately { inputMethodEntryCached }
-            if (ime.uniqueName.startsWith("keyboard-")) "en-US" else "zh-CN"
+            org.fcitx.fcitx5.android.input.voice.voiceLanguageOf(ime.uniqueName)
         }.apply {
             // hide the toolbar underneath completely while listening (the bar may be translucent)
             onActiveChanged = { on ->
                 kawaiiBar.view.animate().cancel()
                 kawaiiBar.view.animate().alpha(if (on) 0f else 1f).setDuration(150).start()
+                kawaiiBar.setCoveredByVoice(on)
             }
         }
     }
@@ -270,7 +272,7 @@ class InputView(
     private val floatingKeyboardHeightPx: Int
         get() {
             val portraitHeightPx = keyboardHeightPercentBase.getValue()
-                .computeKeyboardHeightPx(context, keyboardHeightPercent.getValue(), landscape = false)
+                .computeKeyboardHeightPx(context, keyboardHeightPercent.getValue(), landscape = false, fullWidth = false)
             return KeyboardLayoutMetrics.computeFloatingKeyboardHeightPx(portraitHeightPx, dp(150))
         }
 
@@ -375,9 +377,74 @@ class InputView(
 
     @Keep
     private val onOneHandedChangedListener = ManagedPreference.OnChangeListener<String> { _, _ ->
-        val from = captureKeyboardRect()
-        updateKeyboardSize()
-        if (from != null) animateKeyboardFrom(from)
+        animateOneHandedChange { updateKeyboardSize() }
+    }
+
+    private val disableAnimation by advancedPrefs.disableAnimation
+
+    private var oneHandedAnimator: android.animation.ValueAnimator? = null
+
+    /**
+     * 单手模式开 / 关 / 换边。键盘整体的外框不变，变的只是键区和菜单栏的左右边界，
+     * 所以不能走 [animateKeyboardFrom]（它要等外框尺寸变化才把键盘重新显示出来）。
+     * 这里只重排一次：新布局第一次绘制之前，把内容缩放 / 平移回旧位置，再平滑过渡到新位置。
+     */
+    private fun animateOneHandedChange(relayout: () -> Unit) {
+        // 动画播到一半又切换：从当前看到的位置继续
+        val keysFrom = horizontalSpan(windowManager.view, 0, 0)
+        val barFrom = horizontalSpan(kawaiiBar.view, kawaiiBar.view.paddingLeft, kawaiiBar.view.paddingRight)
+        oneHandedAnimator?.cancel()
+        oneHandedAnimator = null
+        relayout()
+        if (disableAnimation || !keyboardView.isShown || keysFrom == null || barFrom == null) return
+        androidx.core.view.OneShotPreDrawListener.add(keyboardView) {
+            val keys = windowManager.view
+            val bar = kawaiiBar.view
+            val keysTo = horizontalSpan(keys, 0, 0) ?: return@add
+            val barTo = horizontalSpan(bar, bar.paddingLeft, bar.paddingRight) ?: return@add
+            val panel = oneHandedPanel
+            fun frame(t: Float) {
+                placeSpan(keys, keysFrom, keysTo, 0, t)
+                placeSpan(bar, barFrom, barTo, bar.paddingLeft, t)
+                panel.alpha = t
+            }
+            frame(0f)
+            oneHandedAnimator = android.animation.ValueAnimator.ofFloat(0f, 1f).apply {
+                duration = ONE_HANDED_ANIM_MS
+                interpolator = android.view.animation.PathInterpolator(0.2f, 0f, 0f, 1f)
+                addUpdateListener { frame(it.animatedValue as Float) }
+                addListener(object : android.animation.AnimatorListenerAdapter() {
+                    override fun onAnimationEnd(animation: android.animation.Animator) {
+                        // 取消时也会走到这里：恢复原位，随后的重排才能量到真实位置
+                        for (v in arrayOf(keys, bar)) {
+                            v.scaleX = 1f
+                            v.translationX = 0f
+                            v.pivotX = v.width / 2f
+                        }
+                        panel.alpha = 1f
+                        // 动画途中按下的键会缓存缩放中的位置
+                        invalidateKeyBounds(keyboardView)
+                    }
+                })
+                start()
+            }
+        }
+    }
+
+    /** 视图内容区（去掉左右内边距）当前看到的左右边界，相对父视图；未布局时为 null */
+    private fun horizontalSpan(v: View, padL: Int, padR: Int): FloatArray? {
+        if (v.width - padL - padR <= 0) return null
+        fun map(x: Float) = v.left + v.translationX + v.pivotX + (x - v.pivotX) * v.scaleX
+        return floatArrayOf(map(padL.toFloat()), map((v.width - padR).toFloat()))
+    }
+
+    /** 把内容区摆到 [from] → [to] 的 [t] 处（[to] 是布局后的真实位置） */
+    private fun placeSpan(v: View, from: FloatArray, to: FloatArray, padL: Int, t: Float) {
+        val l = from[0] + (to[0] - from[0]) * t
+        val r = from[1] + (to[1] - from[1]) * t
+        v.pivotX = padL.toFloat()
+        v.scaleX = (r - l) / (to[1] - to[0])
+        v.translationX = l - to[0]
     }
 
     @Keep
@@ -582,6 +649,7 @@ class InputView(
 
         windowManager.onWindowAttachedListener = { applyBottomInsetMode(it) }
 
+        preedit.ui.roomWidth = { keyboardView.right - preedit.ui.root.left }
         add(preedit.ui.root, lParams(wrapContent, wrapContent) {
             above(keyboardView)
             startToStartOf(keyboardView)
@@ -1078,6 +1146,7 @@ class InputView(
     }
 
     override fun onDetachedFromWindow() {
+        oneHandedAnimator?.cancel()
         floatingKeyboardPref.unregisterOnChangeListener(onFloatingChangedListener)
         oneHandedPref.unregisterOnChangeListener(onOneHandedChangedListener)
         advancedPrefs.unregisterOnChangeListener(onKeyboardSizeChangeListener)

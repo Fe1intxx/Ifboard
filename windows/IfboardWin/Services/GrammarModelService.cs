@@ -48,6 +48,7 @@ public static class GrammarModelService
     public static bool IsLocalModelValid()
     {
         var path = Paths.GrammarFile;
+        SafeFileReplacer.RecoverFile(path);
         if (!File.Exists(path)) return false;
         var info = new FileInfo(path);
         if (info.Length < 1024 * 1024) return false;
@@ -234,10 +235,13 @@ public static class GrammarModelService
     public static async Task DownloadAndInstallAsync(
         GrammarRemoteInfo? remoteInfo = null,
         IProgress<(long Downloaded, long Total, double BytesPerSec, string Stage)>? progress = null,
-        CancellationToken ct = default)
+        CancellationToken ct = default,
+        bool deployAfter = true)
     {
         Directory.CreateDirectory(Paths.RimeUserDir);
         Directory.CreateDirectory(Paths.IfboardDataDir);
+        // 若上次替换中途被杀留下 .ifbold，先自动恢复再开始
+        SafeFileReplacer.RecoverFile(Paths.GrammarFile);
 
         progress?.Report((0, 0, 0, "正在查询万象语法模型版本信息..."));
         var info = remoteInfo ?? await TryFetchOrFallbackAsync(ct);
@@ -279,14 +283,16 @@ public static class GrammarModelService
                 $"SHA-256 校验失败：期望 {info.Sha256[..12]}...，实际 {actualSha[..12]}...");
         }
 
-        progress?.Report((verifyTotal, verifyTotal, 0, "正在替换模型、启用配置并重新部署小狼毫..."));
+        progress?.Report((verifyTotal, verifyTotal, 0, deployAfter ? "正在替换模型、启用配置并重新部署小狼毫..." : "正在替换模型并启用配置..."));
         await RimeProcessService.StopWeaselAsync();
 
         long finalLen;
         try
         {
-            File.Move(partPath, Paths.GrammarFile, overwrite: true);
-            if (File.Exists(partTagPath)) File.Delete(partTagPath);
+            using var swap = new SafeFileReplacer.FileSwapSession();
+            swap.StageMove(partPath, Paths.GrammarFile);
+            swap.Apply();
+
             finalLen = new FileInfo(Paths.GrammarFile).Length;
             SaveMeta(new GrammarMeta
             {
@@ -296,14 +302,23 @@ public static class GrammarModelService
             });
             // 下载完成后自动启用语法模型配置，再随下方部署生效
             RimeConfigService.SetGrammarEnabled(true);
+            swap.Commit();
+            if (File.Exists(partTagPath)) File.Delete(partTagPath);
         }
         finally
         {
             await RimeProcessService.EnsureWeaselServerRunningAsync();
         }
 
-        await RimeProcessService.DeployAsync();
-        progress?.Report((finalLen, finalLen, 0, "万象语法模型已启用并部署完成"));
+        if (deployAfter)
+        {
+            await RimeProcessService.DeployOrThrowAsync();
+            progress?.Report((finalLen, finalLen, 0, "万象语法模型已启用并部署完成"));
+        }
+        else
+        {
+            progress?.Report((finalLen, finalLen, 0, "万象语法模型已替换，等待统一部署..."));
+        }
     }
 
     public static async Task DeleteLocalModelAsync()
@@ -323,7 +338,7 @@ public static class GrammarModelService
         {
             await RimeProcessService.EnsureWeaselServerRunningAsync();
         }
-        await RimeProcessService.DeployAsync();
+        await RimeProcessService.DeployOrThrowAsync();
     }
 
     private static async Task<GrammarRemoteInfo> TransferWithRetryAsync(
@@ -516,6 +531,6 @@ public static class GrammarModelService
     {
         Directory.CreateDirectory(Paths.IfboardDataDir);
         var json = JsonSerializer.Serialize(meta, new JsonSerializerOptions { WriteIndented = true });
-        File.WriteAllText(Paths.GrammarMetaFile, json, new UTF8Encoding(false));
+        SafeFileReplacer.WriteTextAtomically(Paths.GrammarMetaFile, json);
     }
 }

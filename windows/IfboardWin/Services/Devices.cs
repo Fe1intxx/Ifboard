@@ -126,6 +126,9 @@ public sealed partial class ClipboardSyncService
     /// <summary>本机显示名：在任一设备上改过名就用新名字，否则用计算机名</summary>
     public string DeviceName => DeviceRegistry.AliasOf(_deviceId) ?? Environment.MachineName;
 
+    /// <summary>同步服务没启动时也能问本机叫什么</summary>
+    private static string SelfName => DeviceRegistry.AliasOf(EnsureDeviceId()) ?? Environment.MachineName;
+
     /// <summary>
     /// 改名（本机或任一手机）：存进名册，在线连接立即换名，并把新设备表推给所有手机，
     /// 手机据此更新显示名（包括它自己的名字），之后发出的内容也带新名字。

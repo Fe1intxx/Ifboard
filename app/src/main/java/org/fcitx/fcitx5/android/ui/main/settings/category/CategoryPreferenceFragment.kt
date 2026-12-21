@@ -151,6 +151,25 @@ abstract class CategoryPreferenceFragment(
         }
     }
 
+    override fun onResume() {
+        super.onResume()
+        preferenceScreen?.let { syncShown(it) }
+    }
+
+    /** 同一项设置可能在别的页面改过：显示以存着的值为准 */
+    private fun syncShown(group: PreferenceGroup) {
+        val sp = preferenceManager.sharedPreferences ?: return
+        for (i in 0 until group.preferenceCount) {
+            val p = group.getPreference(i)
+            if (p is PreferenceGroup) syncShown(p)
+            else if (p is androidx.preference.TwoStatePreference && p.isPersistent && sp.contains(p.key)) {
+                p.isChecked = sp.getBoolean(p.key, p.isChecked)
+            } else if (p is androidx.preference.ListPreference && p.isPersistent && sp.contains(p.key)) {
+                p.value = sp.getString(p.key, p.value)
+            }
+        }
+    }
+
     protected fun PreferenceScreen.addSection(
         title: String,
         block: PreferenceCategory.() -> Unit

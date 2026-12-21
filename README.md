@@ -1,83 +1,106 @@
-# Ifboard
+<h1 align="center">Ifboard</h1>
 
-基于 [Fcitx5 for Android（小企鹅输入法）](https://github.com/fcitx5-android/fcitx5-android) 0.1.3 的跨平台输入法套件，提供 **Android 手机端**、**[Windows 小狼毫桌面端](windows/README.md)**，以及测试中的 **iOS 键盘**。安装包统一内置 Rime 引擎、[雾凇拼音](https://github.com/iDvel/rime-ice)（全拼 / 小鹤双拼）与干净默认配置，支持 Gboard 风格外观与滑行输入、Warm Paper 暖纸液态玻璃界面、端到端加密剪贴板/文件互通（可选自建 Cloudflare 云中转，跨网络实时同步），以及基于 WebDAV 的词库、个人设置与触摸习惯双向同步。
+<p align="center">手机和电脑通用的中文输入法。开源，没有广告，不上传你打的字。</p>
+
+<p align="center">Android · Windows · iPhone / iPad（测试版）</p>
+
+<p align="center">
+  <a href="https://github.com/Wlaina/Ifboard/releases/latest"><b>下载最新版</b></a>
+  · <a href="#安装">安装</a>
+  · <a href="#多设备同步">多设备同步</a>
+  · <a href="#常见问题">常见问题</a>
+</p>
+
+<p align="center">
+  <img src="docs/images/keyboard.png" width="30%" alt="键盘">
+  <img src="docs/images/settings.png" width="30%" alt="设置">
+  <img src="docs/images/sync.png" width="30%" alt="同步向导">
+</p>
+
+## 它能做什么
+
+Ifboard 想做的是：在哪台设备上打字，手感和词都一样；在一台设备上复制的东西，另一台马上能用。
+
+- **打字**：全拼和 7 种双拼；安卓和电脑还有形码（墨奇音形），安卓另有九键、14 键、18 键，都能开模糊音。手机上中英文都能滑行输入。
+- **点不准也没关系**：手指按偏了，键盘会按前后文猜你想按哪个键，中文、英文都有效。
+- **越用越顺手**：会学你常打的词，学到的词能查看、搜索和删除；不想要的候选长按就能忘掉。
+- **两套词库可选**：默认雾凇拼音，也可以换成词更多的万象词库；可选下载语法模型，让整句更准。
+- **多种语言**：英文有 QWERTY、Colemak、ClearFlow 等布局，另有匈牙利语、德语等近 30 种语言，用哪个就下载哪个（手机）。日语目前只有安卓版有。
+- **多设备互通**：手机复制，电脑直接粘贴。词库、设置和文件也能互传，内容在发出前加密。
+- **隐私**：打字、学词和离线语音都在本机完成。只有你打开的功能才会联网，例如同步、下载词库、翻译和检查更新。
+- **顺手的小功能**：单手和悬浮键盘、剪贴板历史（保留多久自己定）、内嵌翻译、离线语音、短信验证码一键粘贴、按住空格上下左右移动光标、给字母键设下滑快捷动作。
+- **电脑上也一样好用**：Windows 版一个安装包装好输入法和控制中心，`Alt+V` 打开所有设备的剪贴板，候选栏的选词和翻页按键可以按习惯设置。
+- **一键检查更新**：软件、词库和模型一起查，查完顺便同步一次。
 
 ## 安装
 
-- **Android**：从 [Releases](https://github.com/Wlaina/Ifboard/releases) 下载最新的 `Ifboard-<版本>-arm64-v8a.apk` 安装，并在系统输入法设置中启用 Ifboard。
-  1. **按需下载模型**：首次打开应用会询问是否下载**万象语法模型**（约 400 MB，用于提升长句与双拼准确度）；另可在「同步与更新 → 离线语音」按需下载中英混合流式离线语音模型（约 128 MB）。模型保存在应用目录内，升级安装包无需重复下载。
-  2. **系统权限引导**：部分国产 ROM（如 HyperOS / MIUI / OriginOS）默认拦截输入法从后台拉起页面，应用会自动检测并引导开启「后台弹出界面」。
-- **Windows**：从 [Releases](https://github.com/Wlaina/Ifboard/releases) 下载 `Ifboard-Windows-Setup-<版本>.exe` 一键安装。内置小狼毫（Weasel `0.17.4`）、雾凇全拼/小鹤双拼、`wanxiang-lts-zh-hans.gram` 语法模型与 Warm Paper 桌面控制中心（详见 [windows/README.md](windows/README.md)）。
-- **iOS（测试版）**：从 [Releases](https://github.com/Wlaina/Ifboard/releases) 下载 `Ifboard-iOS-<版本>-unsigned.ipa`，用 Sideloadly / SideStore 等工具自签安装，再在「设置 → 通用 → 键盘」添加 Ifboard 并开启「完全访问」（剪贴板同步需要联网）。iOS 代码在 [`ios-port`](https://github.com/Wlaina/Ifboard/tree/ios-port) 分支，由 GitHub Actions 编译。
+| 系统 | 下载哪个文件 | 说明 |
+|---|---|---|
+| Android | `Ifboard-<版本>-arm64-v8a.apk` | 适合近几年的手机和平板 |
+| Windows | `Ifboard-Windows-Setup-<版本>.exe` | 双击安装，详见 [Windows 说明](windows/README.md) |
+| iPhone / iPad（测试版） | `Ifboard-iOS-<版本>-unsigned.ipa` | 要用 Sideloadly 或 SideStore 自己签名 |
 
-双端统一为单一干净安装包，默认使用雾凇拼音·全拼；小鹤双拼、模糊音、按键绑定、自定义短语及个人词频可通过控制中心或 WebDAV 云盘自由切换与跨设备同步。
+都在 [最新版](https://github.com/Wlaina/Ifboard/releases/latest) 的下载区。iPhone 测试版不是每次都跟着更新，请到 [所有版本](https://github.com/Wlaina/Ifboard/releases) 里找带 ipa 附件的那一版。
 
-## 核心功能
+**Android 第一次打开**会有新手引导，带你启用键盘、选打字方式和词库，不确定的地方保持默认就好。
+小米、vivo 等手机如果点键盘上的按钮没反应，请按提示允许「后台弹出界面」。
 
-### 输入与纠错
+**iPhone** 装好后到「设置 → 通用 → 键盘 → 键盘」里添加 Ifboard，并打开「允许完全访问」，同步剪贴板要用到它。
 
-- **Rime 引擎内置**：雾凇拼音词库、Lua 脚本、OpenCC 简繁转换及方案全部打包，装好即用。
-- **万象语法模型按需下载**：从[官方发布页](https://github.com/amzxyz/rime-wanxiang-data/releases/tag/LTS)下载，GitHub 连不上时自动回退 [CNB](https://cnb.cool/amzxyz/rime-wanxiang) 国内镜像；支持前台保活断点续传、SHA-256 校验与一键检查更新。
-- **中英文滑行输入**：支持雾凇全拼、小鹤双拼与英文滑行输入，带渐隐锥形轨迹与工具栏实时拼音预览；中文备选词保留在候选栏，英文支持工具栏原地替换，英文词表按真实词频排序（自研 SHARK2 式解码器）。
-- **统计邻键纠错**：
-  - 全拼与小鹤双拼均采用「触点空间概率模型 + 词频」贝叶斯解码（思路参考 Goodman 2002、Weir et al. CHI 2014、VelociTap CHI 2015），支持单字/多字同时纠错；
-  - 在本机持续学习用户每个按键的习惯偏移（支持 WebDAV 云端合并同步），可在「虚拟键盘 → 触摸习惯」查看或重置；
-  - 配合 `librime` 整句纠错（`translator/enable_correction`）覆盖长句输入。
-- **英文辅助**：支持系统拼写检查自动纠错、句首自动大写、双击空格输入句号及智能「.」「,」后自动空格（自动识别小数、千分位、缩写与网址）。
+## 多设备同步
 
-### 外观与交互
+打开「同步与传输 → 同步设置向导」，跟着做大约 5 分钟。第一台设备设好以后，其他设备只要粘贴一串配对信息。
 
-- **Gboard 对齐设计**：Google Sans 字体、Material Symbols 图标、按物理密度与尺寸对齐 Gboard 的固定键盘高度（竖屏 240dp / 横屏 196dp）、胶囊回车键与首排数字角标（兼容大写锁定）。
-- **悬浮键盘与动画**：支持停靠 / 悬浮自由拖拽切换（横竖屏独立记忆位置），具备长按弹出放大、面板淡入上浮、翻译栏平滑展开与展开候选栏拼音预览无缝融合外观。
-- **液态玻璃效果**：在支持 Android 12+ 跨窗口实时模糊（Cross-Window Blur）的系统上呈现半透明高斯模糊液态玻璃背景；在未开放跨窗口模糊的设备上自动回退为纯净不透明底板，保障按键辨识度（长按弹出栏仍保留磨砂效果），可在「主题」中关闭。
-- **工具栏与内嵌面板**：支持长按拖动排序快捷工具栏、撤销/重做滑动选择、双页符号与按住 `?123` 双指/滑动选符、8 列连续滚动表情面板、内嵌实时翻译与本地离线/系统语音输入。
-- **暖纸设置界面**：「暖纸 · 液态玻璃」风格卡片界面，支持浅色/深色主题自适应，所有设置项均附带中文说明。
+| 方式 | 适合 |
+|---|---|
+| **Cloudflare**（推荐） | 想要最快。用你自己的免费账号，向导会替你部署好 |
+| **OneDrive** | 有微软账号，登录就能用 |
+| **WebDAV**（Koofr、坚果云、自己搭的服务器） | 网络打不开 Cloudflare，或者想把数据放在自己选的地方 |
+| **同一个 Wi-Fi** | 只在家里互传剪贴板和文件，不用注册账号，词库和设置不会同步 |
 
-### 跨设备同步与剪贴板
+还可以再设一个备用方式，主同步连不上时自动改走它。中转服务器只经手加密后的剪贴板和文件，看不到内容。
+想手动部署或了解原理，看 [云中转说明](cloudflare/relay/README.md)。
 
-- **WebDAV 双向同步（词库、设置、短语与触摸习惯）**：
-  - 预置 **Koofr** 并支持 **Koofr / 坚果云 / 自定义**切换，默认开启每 24 小时后台自动同步；
-  - 词频快照按 `<设备号>/*.userdb.txt` 双向合并；
-  - 个人设置按平台隔离存储在 `_settings/android/` 与 `_settings/windows/`（`default.custom.yaml`、`double_pinyin_flypy.custom.yaml`、`rime_ice.custom.yaml`），自定义短语（`custom_phrase.txt`、`custom_phrase_double.txt`）在 `_settings/shared/` 两端共用；
-  - 冲突按最后修改时间较新者为准并在本地保留备份，禁止空文件或未改动默认配置覆盖云端，拉取后自动重新部署生效；
-  - 触摸习惯模型（`_touch_model/touch_model.json`）按样本权重双向合并。
-- **跨设备剪贴板与文件传输**：
-  - 各设备输入同一个配对码即可互通，内容全程端到端加密；
-  - 同一局域网下直连互通文字、图片与文件；
-  - **Cloudflare 云中转（可选）**：自己部署一个免费的 Cloudflare Worker（见 [cloudflare/relay](cloudflare/relay/README.md)），各设备填上同一个地址后，不在同一网络也能实时同步剪贴板（约 1 秒送达）；中转只转发密文，看不到内容；局域网与中转同时发送、按条目去重；
-  - 中转连不上或没有部署时，剪贴板与文件经 **OneDrive**（`应用/Ifboard` 文件夹）或 WebDAV 加密中转；
-  - 支持多设备选设备主动发送文件（手机之间经电脑转发、离线排队续传）、Windows `Alt+V` 全设备剪贴板面板、截图缩略图快捷粘贴与短信验证码自动提取粘贴。
+## 常见问题
 
-## 编译构建
+<details>
+<summary>雾凇词库和万象词库选哪个？</summary>
 
-Android 端需要 JDK 17、Android SDK（platform 36）、NDK `28.0.13004108`、CMake `3.31.6`、[extra-cmake-modules](https://github.com/KDE/extra-cmake-modules) 以及 GNU gettext（`msgfmt`）；Windows 上请在 Git Bash 中运行构建脚本。
+默认的雾凇就够用。万象词更多，人名地名更全，要另外下载约 26 MB。随时能换，学过的词不会丢。
+</details>
 
-```bash
-git clone --recurse-submodules https://github.com/Wlaina/Ifboard.git
-cd Ifboard
+<details>
+<summary>要不要下载语法模型？</summary>
 
-# 准备签名环境变量（或直接在环境中导出 SIGN_KEY_FILE / SIGN_KEY_ALIAS / SIGN_KEY_PWD）
-export SIGN_ENV=/path/to/sign.env
-export ANDROID_HOME=/path/to/android-sdk
-export ECM_DIR=/path/to/ecm/share/ECM/cmake
-export RIME_ICE_DIR=/path/to/rime-ice
+它让整句打字更准，大约 400 MB。空间够、常打长句就下载；不下载也能正常用。
+</details>
 
-bash ifboard/build.sh
-```
+<details>
+<summary>配对信息能发给别人吗？</summary>
 
-- `ifboard/build.sh` 会拉取校验离线语音原生库、编译 `:plugin:rime`，随后调用 `ifboard/stage-data.sh` 整理 Rime 引擎与雾凇拼音数据并生成 `app/src/main/assets`，最终打出签名 APK。
-- 仓库自带全拼方案 `ifboard/data/rime_ice.schema.yaml`，`RIME_ICE_DIR` 缺少该文件时会自动补齐。
-- 万象语法模型与离线语音模型均不打进 APK，由应用在运行时按需下载校验。
-- 输出路径：`app/build/outputs/apk/release/io.github.wlaina.ifboard-<版本>-arm64-v8a-release.apk`。
+不能。拿到它的人能看到你同步的内容，只发给自己的设备。不小心发出去了，就在「同步与传输」里生成新的配对码。
+</details>
 
-Windows 桌面端构建方式见 [windows/README.md](windows/README.md)。
+<details>
+<summary>更新后要重新设置吗？</summary>
+
+不用。直接安装新版本，设置、词库和下载过的模型都会保留。
+</details>
+
+遇到问题请到 [Issues](https://github.com/Wlaina/Ifboard/issues) 反馈，写上手机型号和 Ifboard 版本。
+
+## 自己编译
+
+见 [编译说明](docs/BUILD.md)。
 
 ## 许可与致谢
 
-- 源代码沿用上游 [LGPL-2.1-or-later](LICENSE) 协议。
+Ifboard 的安卓版最初从 [Fcitx5 for Android（小企鹅输入法）](https://github.com/fcitx5-android/fcitx5-android) 0.1.3 分出来，之后加入了大量自己的功能和界面：设置、新手引导、多设备同步、盲打纠错、滑行输入、剪贴板等，现在已经和原版有很大不同。电脑版用 [小狼毫](https://github.com/rime/weasel) 作为输入引擎，iPhone 版直接使用 Rime 引擎。没有这些开源项目就没有 Ifboard，谢谢它们。
+
+- 源代码使用 [LGPL-2.1-or-later](LICENSE) 协议（与原项目相同）。
 - [fcitx5-android](https://github.com/fcitx5-android/fcitx5-android)、[librime-xcframework](https://github.com/ghostflyby/librime-xcframework)（iOS 版使用）、[fcitx5-rime](https://github.com/fcitx/fcitx5-rime)、[librime](https://github.com/rime/librime)、[librime-octagram](https://github.com/lotem/librime-octagram)
 - [雾凇拼音 rime-ice](https://github.com/iDvel/rime-ice)（GPL-3.0，含 `ifboard/data/rime_ice.schema.yaml`）
-- [万象语法模型 rime-wanxiang-data](https://github.com/amzxyz/rime-wanxiang-data)（不随 APK 分发，运行时从官方发布页或镜像下载）
+- [万象词库 rime-wanxiang](https://github.com/amzxyz/rime-wanxiang)、[万象语法模型 rime-wanxiang-data](https://github.com/amzxyz/rime-wanxiang-data)（不随安装包分发，由应用下载）
 - [k2-fsa/sherpa-onnx](https://github.com/k2-fsa/sherpa-onnx)（Apache-2.0，离线语音识别引擎）
 - 英文词频 `ifboard/data/ifb_en_freq.tsv` 取自 [AOSP LatinIME](https://android.googlesource.com/platform/packages/inputmethods/LatinIME/) `en_US_wordlist`（Apache-2.0，见 `ifboard/data/NOTICE.LatinIME`）
 - [Google Sans](https://github.com/googlefonts/googlesans)（SIL OFL 1.1）、[Material Symbols](https://github.com/google/material-design-icons)（Apache-2.0）

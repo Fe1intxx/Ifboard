@@ -65,10 +65,12 @@ public sealed class CloudXfer
         _dev = dev;
     }
 
-    /// <summary>填了中转地址并且已配对时返回可用的传输客户端；否则 null</summary>
+    /// <summary>主同步为 Cloudflare、填了中转地址并且已配对时返回可用的传输客户端；否则 null</summary>
     public static CloudXfer? TryCreate(ClipSyncKeys keys, string dev)
     {
-        var wss = ClipboardSyncService.NormalizeRelayUrl(AppSettingsService.Load().RelayUrl);
+        var settings = AppSettingsService.Load();
+        if (!SyncPolicy.IsCloudflareRelayActive(settings)) return null;
+        var wss = ClipboardSyncService.NormalizeRelayUrl(settings.RelayUrl);
         if (wss == null) return null;
         var https = wss.StartsWith("wss://", StringComparison.OrdinalIgnoreCase) ? "https://" + wss[6..] : "http://" + wss[5..];
         return new CloudXfer(https, keys.Room, keys.Store, keys.Token, dev);

@@ -9,6 +9,7 @@ import android.os.Build
 import android.view.inputmethod.InputMethodSubtype
 import android.view.inputmethod.InputMethodSubtype.InputMethodSubtypeBuilder
 import androidx.annotation.RequiresApi
+import org.fcitx.fcitx5.android.input.keyboard.KeyboardCatalog
 import org.fcitx.fcitx5.android.utils.InputMethodUtil
 import org.fcitx.fcitx5.android.utils.appContext
 import org.fcitx.fcitx5.android.utils.inputMethodManager
@@ -39,9 +40,9 @@ object SubtypeManager {
             val subtype = InputMethodSubtypeBuilder()
                 .setSubtypeId(im.uniqueName.hashCode())
                 .setSubtypeExtraValue(im.uniqueName)
-                .setSubtypeNameOverride(im.displayName)
+                .setSubtypeNameOverride(KeyboardCatalog.displayNameOf(im.uniqueName, im.displayName))
                 .setSubtypeMode(MODE_KEYBOARD)
-                .setIsAsciiCapable(im.uniqueName == IM_KEYBOARD)
+                .setIsAsciiCapable(KeyboardCatalog.isEnglish(im.uniqueName))
                 .build()
             val hashCode = subtype.hashCode()
             subtypes[i] = subtype

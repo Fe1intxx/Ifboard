@@ -38,8 +38,17 @@ import org.fcitx.fcitx5.android.ui.main.settings.category.CategoryAppearanceFrag
 import org.fcitx.fcitx5.android.ui.main.settings.category.CategoryCandidatesFragment
 import org.fcitx.fcitx5.android.ui.main.settings.category.CategoryCommonFragment
 import org.fcitx.fcitx5.android.ui.main.settings.category.CategoryDictionaryFragment
+import org.fcitx.fcitx5.android.ui.main.settings.category.CategoryClipboardFragment
+import org.fcitx.fcitx5.android.ui.main.settings.category.CategoryFeedbackFragment
 import org.fcitx.fcitx5.android.ui.main.settings.category.CategoryKeysFragment
+import org.fcitx.fcitx5.android.ui.main.settings.category.CategoryLanguagesFragment
+import org.fcitx.fcitx5.android.ui.main.settings.category.CategoryVoiceFragment
 import org.fcitx.fcitx5.android.ui.main.settings.category.CategorySyncFragment
+import org.fcitx.fcitx5.android.ui.main.settings.category.CategoryTabletFragment
+import org.fcitx.fcitx5.android.ui.main.settings.category.FuzzyFragment
+import org.fcitx.fcitx5.android.ui.main.settings.category.KeySwipeFragment
+import org.fcitx.fcitx5.android.ui.main.settings.category.KeyboardStoreFragment
+import org.fcitx.fcitx5.android.ui.main.settings.category.SchemaFragment
 import org.fcitx.fcitx5.android.ui.main.settings.global.GlobalConfigFragment
 import org.fcitx.fcitx5.android.ui.main.settings.im.InputMethodConfigFragment
 import org.fcitx.fcitx5.android.ui.main.settings.im.InputMethodListFragment
@@ -56,10 +65,22 @@ sealed class SettingsRoute : Parcelable {
     @Serializable
     data object Index : SettingsRoute()
 
-    /* ========== Ifboard 8 Categories (aligned with Windows / iOS) ========== */
+    /* ========== Ifboard categories ========== */
 
     @Serializable
     data class CategoryCommon(val highlightKey: String? = null) : SettingsRoute()
+
+    @Serializable
+    data class CategoryLanguages(val highlightKey: String? = null) : SettingsRoute()
+
+    @Serializable
+    data class CategoryVoice(val highlightKey: String? = null) : SettingsRoute()
+
+    @Serializable
+    data class CategoryFeedback(val highlightKey: String? = null) : SettingsRoute()
+
+    @Serializable
+    data class CategoryClipboard(val highlightKey: String? = null) : SettingsRoute()
 
     @Serializable
     data class CategoryKeys(val highlightKey: String? = null) : SettingsRoute()
@@ -81,6 +102,21 @@ sealed class SettingsRoute : Parcelable {
 
     @Serializable
     data class CategoryAbout(val highlightKey: String? = null) : SettingsRoute()
+
+    @Serializable
+    data class CategoryTablet(val highlightKey: String? = null) : SettingsRoute()
+
+    @Serializable
+    data object KeySwipe : SettingsRoute()
+
+    @Serializable
+    data object Schemas : SettingsRoute()
+
+    @Serializable
+    data object Fuzzy : SettingsRoute()
+
+    @Serializable
+    data object KeyboardStore : SettingsRoute()
 
     /* ========== Fcitx ========== */
 
@@ -232,10 +268,22 @@ sealed class SettingsRoute : Parcelable {
                 label = ctx.getString(R.string.app_name)
             }
 
-            /* ========== Ifboard 8 Categories ========== */
+            /* ========== Ifboard categories ========== */
 
             fragment<CategoryCommonFragment, CategoryCommon> {
                 label = ctx.getString(R.string.ifb_cat_common)
+            }
+            fragment<CategoryLanguagesFragment, CategoryLanguages> {
+                label = ctx.getString(R.string.ifb_cat_languages)
+            }
+            fragment<CategoryVoiceFragment, CategoryVoice> {
+                label = ctx.getString(R.string.ifb_cat_voice)
+            }
+            fragment<CategoryFeedbackFragment, CategoryFeedback> {
+                label = ctx.getString(R.string.ifb_cat_feedback)
+            }
+            fragment<CategoryClipboardFragment, CategoryClipboard> {
+                label = ctx.getString(R.string.ifb_cat_clipboard)
             }
             fragment<CategoryKeysFragment, CategoryKeys> {
                 label = ctx.getString(R.string.ifb_cat_keys)
@@ -257,6 +305,23 @@ sealed class SettingsRoute : Parcelable {
             }
             fragment<CategoryAboutFragment, CategoryAbout> {
                 label = ctx.getString(R.string.ifb_cat_about)
+            }
+
+            fragment<CategoryTabletFragment, CategoryTablet> {
+                label = ctx.getString(R.string.ifb_cat_tablet)
+            }
+
+            fragment<KeySwipeFragment, KeySwipe> {
+                label = ctx.getString(R.string.ifb_route_swipe_actions)
+            }
+            fragment<SchemaFragment, Schemas> {
+                label = ctx.getString(R.string.ifb_route_schemas)
+            }
+            fragment<FuzzyFragment, Fuzzy> {
+                label = ctx.getString(R.string.ifb_route_fuzzy)
+            }
+            fragment<KeyboardStoreFragment, KeyboardStore> {
+                label = ctx.getString(R.string.ifb_route_add_language)
             }
 
             /* ========== Fcitx ========== */

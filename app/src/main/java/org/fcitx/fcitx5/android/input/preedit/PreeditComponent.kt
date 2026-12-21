@@ -37,7 +37,7 @@ class PreeditComponent : UniqueComponent<PreeditComponent>(), Dependent, InputBr
     }
 
     val ui by lazy {
-        PreeditUi(context, theme).apply {
+        PreeditUi(context, theme, localLayout = true).apply {
             val cornerPx = context.dp(CORNER_RADIUS_DP)
             root.background = GradientDrawable().apply {
                 setColor(bkgColor)

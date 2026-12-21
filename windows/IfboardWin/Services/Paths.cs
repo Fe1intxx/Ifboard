@@ -98,7 +98,15 @@ public static class Paths
         return candidates.FirstOrDefault(File.Exists);
     }
 
-    public static string? ReadInstallationSyncDir() => ReadInstallationValue("sync_dir");
+    /// <summary>同步目录；写成相对路径时和小狼毫一样从用户文件夹算起</summary>
+    public static string? ReadInstallationSyncDir() => ResolveSyncDir(ReadInstallationValue("sync_dir"), RimeUserDir);
+
+    internal static string? ResolveSyncDir(string? dir, string rimeUserDir)
+    {
+        if (string.IsNullOrWhiteSpace(dir)) return null;
+        try { return Path.IsPathFullyQualified(dir) ? dir : Path.GetFullPath(Path.Combine(rimeUserDir, dir)); }
+        catch (Exception ex) when (ex is ArgumentException or NotSupportedException or PathTooLongException) { return null; }
+    }
 
     public static string? ReadInstallationId() => ReadInstallationValue("installation_id");
 
@@ -112,24 +120,32 @@ public static class Paths
             if (!trimmed.StartsWith(prefix, StringComparison.OrdinalIgnoreCase))
                 continue;
 
-            var raw = trimmed[prefix.Length..].Trim();
-            if (raw.Length == 0) return null;
-
-            // 支持单/双引号包裹值及行尾 # 注释
-            var quote = raw[0];
-            if (quote is '\'' or '"')
-            {
-                var close = raw.IndexOf(quote, 1);
-                if (close > 0)
-                    return raw[1..close].Trim();
-            }
-
-            var commentIdx = raw.IndexOf('#');
-            if (commentIdx >= 0)
-                raw = raw[..commentIdx].Trim();
-
-            return raw.Trim('\'', '"');
+            return UnquoteYaml(trimmed[prefix.Length..].Trim());
         }
         return null;
+    }
+
+    /// <summary>取出一个 YAML 单行值：去引号、去行尾注释；双引号里的 \\ 是一个反斜杠，单引号里的 '' 是一个单引号</summary>
+    internal static string? UnquoteYaml(string raw)
+    {
+        if (raw.Length == 0) return null;
+        var quote = raw[0];
+        if (quote is '"' or '\'')
+        {
+            var sb = new System.Text.StringBuilder();
+            for (var i = 1; i < raw.Length; i++)
+            {
+                var c = raw[i];
+                var next = i + 1 < raw.Length ? raw[i + 1] : '\0';
+                if (quote == '"' && c == '\\' && next is ('\\' or '"' or '/')) { sb.Append(next); i++; }
+                else if (c != quote) sb.Append(c);
+                else if (quote == '\'' && next == '\'') { sb.Append(c); i++; }
+                else return sb.ToString().Trim();
+            }
+        }
+        // 前面有空格的 # 才是注释，路径里可以有 #
+        var comment = raw.IndexOf(" #", StringComparison.Ordinal);
+        if (comment >= 0) raw = raw[..comment];
+        return raw.Trim().Trim('\'', '"');
     }
 }

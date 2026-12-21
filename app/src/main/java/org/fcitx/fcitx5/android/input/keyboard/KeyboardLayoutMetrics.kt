@@ -119,13 +119,24 @@ object KeyboardLayoutMetrics {
         rawPrefs: SharedPreferences
     ) {
         val versionPref = appPrefs.internal.layoutMetricsVersion
-        if (versionPref.getValue() >= 1) return
+        val version = versionPref.getValue()
+        if (version < 2) {
+            // 1.6 起长按空格默认是触控板。旧默认值「选输入法」在打开过设置页后会被存下来，这里换成新默认
+            val longPress = appPrefs.keyboard.spaceKeyLongPressBehavior
+            if (rawPrefs.contains(longPress.key) && longPress.getValue() == SpaceLongPressBehavior.ShowPicker) {
+                longPress.setValue(SpaceLongPressBehavior.MoveCursor)
+            }
+        }
+        if (version >= 1) {
+            if (version < 2) versionPref.setValue(2)
+            return
+        }
         if (rawPrefs.contains(themePrefs.keyVerticalMargin.key) && themePrefs.keyVerticalMargin.getValue() == 5) {
             themePrefs.keyVerticalMargin.setValue(6)
         }
         if (rawPrefs.contains(themePrefs.keyRadius.key) && themePrefs.keyRadius.getValue() == 6) {
             themePrefs.keyRadius.setValue(7)
         }
-        versionPref.setValue(1)
+        versionPref.setValue(2)
     }
 }

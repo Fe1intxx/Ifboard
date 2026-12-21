@@ -133,11 +133,11 @@ public sealed partial class ClipboardSyncService
                 if (m == null) continue; // 不是同一把钥匙加密的
                 switch (m.Op)
                 {
-                    case "clip" when isClipFresh:
+                    case "clip" when isClipFresh && Features.ClipSyncActive():
                         ApplyRemoteClip(m, (DeviceRegistry.NameOf(from) ?? m.Str("name") ?? "手机") + "（OneDrive）", viaDav: true);
                         await Task.Delay(80, ct);
                         break;
-                    case "file" when m.Str("to") == _deviceId:
+                    case "file" when m.Str("to") == _deviceId && Features.TransferEnabled():
                         await CloudReceiveFileAsync(od, ev, m, ct);
                         break;
                 }
@@ -213,6 +213,7 @@ public sealed partial class ClipboardSyncService
     /// <summary>队列里目标设备不在局域网超过 8 秒的文件：改经 OneDrive 发出</summary>
     private async Task CloudSendOfflineOutboxAsync(OneDriveService od)
     {
+        if (!Features.TransferEnabled()) return;
         // 填了中转地址时走云中转（CloudXferSync.cs）；中转放不下的文件由那边回落到 OneDrive
         if (CfReady) return;
         List<OutItem> items;

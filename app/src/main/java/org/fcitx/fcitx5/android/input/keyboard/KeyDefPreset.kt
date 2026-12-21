@@ -43,17 +43,23 @@ class AlphabetKey(
     val character: String,
     val punctuation: String,
     variant: Variant = Variant.Normal,
-    popup: Array<Popup>? = null
+    popup: Array<Popup>? = null,
+    percentWidth: Float = 0.1f,
+    textSize: Float = 25f
 ) : KeyDef(
     Appearance.AltText(
         displayText = character,
         altText = punctuation,
-        textSize = 25f,
+        textSize = textSize,
+        percentWidth = percentWidth,
         variant = variant
     ),
     setOf(
         Behavior.Press(KeyAction.FcitxKeyAction(character)),
-        Behavior.Swipe(KeyAction.FcitxKeyAction(punctuation))
+        // 没有下滑符号的键也留着这个手势：用户可能给它设了自己的下滑动作
+        Behavior.Swipe(
+            if (punctuation.isEmpty()) KeyAction.CommitAction("") else KeyAction.FcitxKeyAction(punctuation)
+        )
     ),
     popup ?: arrayOf(
         Popup.AltPreview(character, punctuation),
@@ -93,11 +99,11 @@ class AlphabetDigitKey(
     )
 }
 
-class CapsKey : KeyDef(
+class CapsKey(percentWidth: Float = 0.15f) : KeyDef(
     Appearance.Image(
         src = R.drawable.ic_capslock_none,
         viewId = R.id.button_caps,
-        percentWidth = 0.15f,
+        percentWidth = percentWidth,
         variant = Variant.Alternative
     ),
     setOf(
@@ -130,7 +136,7 @@ class BackspaceKey(
     variant: Variant = Variant.Alternative
 ) : KeyDef(
     Appearance.Image(
-        src = R.drawable.ic_baseline_backspace_24,
+        src = R.drawable.ic_gb_backspace,
         percentWidth = percentWidth,
         variant = variant,
         viewId = R.id.button_backspace,
@@ -194,10 +200,11 @@ class CommaKey(
     )
 )
 
-class LanguageKey : KeyDef(
+class LanguageKey(percentWidth: Float = 0.1f, variant: Variant = Variant.AltForeground) : KeyDef(
     Appearance.Image(
         src = R.drawable.ic_baseline_language_24,
-        variant = Variant.AltForeground,
+        percentWidth = percentWidth,
+        variant = variant,
         viewId = R.id.button_lang
     ),
     setOf(
@@ -206,20 +213,39 @@ class LanguageKey : KeyDef(
     )
 )
 
-class SpaceKey : KeyDef(
-    Appearance.Text(
-        displayText = " ",
-        textSize = 13f,
-        percentWidth = 0f,
-        border = Border.Special,
-        viewId = R.id.button_space,
-        soundEffect = InputFeedbacks.SoundEffect.SpaceBar
-    ),
+class SpaceKey private constructor(appearance: Appearance) : KeyDef(
+    appearance,
     setOf(
         Behavior.Press(KeyAction.SymAction(KeySym(FcitxKeyMapping.FcitxKey_space))),
         Behavior.LongPress(KeyAction.SpaceLongPressAction)
     )
-)
+) {
+    constructor(percentWidth: Float = 0f, viewId: Int = R.id.button_space) : this(
+        Appearance.Text(
+            displayText = " ",
+            textSize = 13f,
+            percentWidth = percentWidth,
+            border = Border.Special,
+            viewId = viewId,
+            soundEffect = InputFeedbacks.SoundEffect.SpaceBar
+        )
+    )
+
+    companion object {
+        /** 放在键盘两侧的竖条空格：太窄写不下输入法名字，只画空格符号 */
+        fun side(percentWidth: Float, viewId: Int) = SpaceKey(
+            Appearance.ImageText(
+                displayText = " ",
+                textSize = 13f,
+                src = R.drawable.ic_gb_space_bar,
+                percentWidth = percentWidth,
+                variant = Variant.Alternative,
+                viewId = viewId,
+                iconOnlyDp = 24
+            )
+        )
+    }
+}
 
 class ReturnKey(percentWidth: Float = 0.15f) : KeyDef(
     Appearance.Image(

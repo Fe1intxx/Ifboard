@@ -17,6 +17,7 @@ local MIN_LEARNED_SHOW = 2   -- 打过几次才拿来补全
 local MIN_PREFIX = 3         -- 学到的词：至少打几个字母才提示
 local MIN_PREFIX_MANUAL = 4  -- 个人词条：至少打几个字母才提示
 local MAX_WORD = 32
+local CASE_WEIGHT = 4        -- 特意打的大写（Ifboard）只要有小写次数的四分之一，就按大写显示
 
 M.refs = 0
 M.db = nil
@@ -79,8 +80,8 @@ local function learnable(word, schema_id)
   if not string.match(word, "^%a[%w'%-_]*$") then return false end
   local lower = string.lower(word)
   local has_upper = word ~= lower
-  if schema_id == "double_pinyin_flypy" then
-    -- 小鹤双拼的编码两键一字，几乎任何偶数长度的小写串都可能是没选字的编码
+  if string.match(schema_id or "", "^double_pinyin") or schema_id == "ifb_moqi_xh" then
+    -- 双拼的编码两键一字，几乎任何偶数长度的小写串都可能是没选字的编码
     if not has_upper and #word % 2 == 0 and #word < 8 and not string.find(word, "%d") then return false end
   elseif not has_upper and is_pinyin(lower) then
     return false
@@ -181,12 +182,13 @@ local function lookup_learned(prefix, limit)
         if c > 0 then
           local g = groups[code]
           if not g then
-            g = { total = 0, best = phrase, bestc = 0 }
+            g = { total = 0, best = phrase, bestw = 0 }
             groups[code] = g
             order[#order + 1] = code
           end
           g.total = g.total + c
-          if c > g.bestc then g.best = phrase; g.bestc = c end
+          local w = phrase ~= string.lower(phrase) and c * CASE_WEIGHT or c
+          if w > g.bestw or (w == g.bestw and phrase ~= string.lower(phrase)) then g.best = phrase; g.bestw = w end
         end
       end
     end
@@ -267,61 +269,285 @@ local function import_android(force)
   end
 end
 
--- ---------------------------------------------------------------- 过滤器：把补全插在首选之后（完整打出学到的词时放首位）
+-- ---------------------------------------------------------------- 常用英文词的使用频率（补全排序用，第一次用到才读）
+
+-- 同样前两个字母的词放在一个字符串里，不拆成一万多个小对象：
+-- 雾凇的 force_gc 每按一键就整理一次内存，表大了每键会多花 1 毫秒以上
+local rank = nil
+local function word_rank(word)
+  if rank == nil then
+    rank = {}
+    local ok, text = pcall(require, "ifb_en_rank")
+    if ok and type(text) == "string" then
+      for head, words in string.gmatch(text, "(%a['%a]):([^\n]+)") do rank[head] = words end
+    end
+    package.loaded["ifb_en_rank"] = nil  -- 原文用不着了，别占内存
+  end
+  local words = rank[string.sub(word, 1, 2)]
+  if not words then return nil end
+  local _, last = string.find(words, " " .. word .. "=", 1, true)
+  return last and tonumber(string.match(words, "^%d+", last + 1)) or nil
+end
+
+local UNRANKED = 60      -- 不在常用词表里的词
+local PER_LETTER = 3     -- 每多一个没打出来的字母减这么多分
+local MAX_SORT = 40      -- 一次最多拿这么多个英文补全来排
+local EMOJI_AFTER = 3    -- 表情排在第几个候选之后（不让它把常用字词挤到后面）
+local EXACT_EN = 110     -- 双拼里打全了一个这么常用的英文词，就不让生僻的中文组合压在前面
+
+-- 常用词表里没有的（专有名词、词组）同分，保持词典给的先后
+local function en_score(word, typed)
+  local r = word_rank(word)
+  return r and math.max(r - PER_LETTER * math.max(#word - typed, 0), UNRANKED + 1) or UNRANKED
+end
+
+local function is_ascii(text) return not string.find(text, "[\128-\255]") end
+-- 汉字（含扩展区）；表情、符号不算
+local function has_hanzi(text)
+  return string.find(text, "[\227-\233][\128-\191][\128-\191]") ~= nil
+    or string.find(text, "\240[\160-\179][\128-\191][\128-\191]") ~= nil
+end
+local function is_emoji(cand) return cand.type == "simplified" and not has_hanzi(cand.text) end
+local function is_double_pinyin(id) return string.match(id or "", "^double_pinyin") ~= nil end
+
+local function commit_count(cand)
+  local ok, n = pcall(function()
+    local ph = cand:get_genuine():to_phrase()
+    return ph and ph.entry.commit_count or 0
+  end)
+  return ok and n or 0
+end
+
+-- 被忘记的词：中文词整个不出现；英文词只是不再拿来补全，完整打出来时仍然给
+local function is_forgotten(text, lowcode)
+  local low = string.lower(text)
+  if not M.blocked[low] then return false end
+  if is_ascii(text) then return low ~= lowcode end
+  return utf8.len(text) ~= 1
+end
+
+-- ---------------------------------------------------------------- 过滤器
+
+-- 忘了切中文、在英文键盘上连打几次 nihc，也会被学成词；整串能打出中文时不让它挤掉中文首选
+local function is_full_chinese(cand, e)
+  return cand._end == e and has_hanzi(cand.text)
+end
 
 local function filter(input, env)
   local ctx = env.engine.context
   local code = ctx.input or ""
+  local lowcode = string.lower(code)
   local seg = ctx.composition:back()
-  local comps = nil
-  if seg and seg.start == 0 and seg._end == #code and #code >= 2 and #code <= MAX_WORD
+  local schema_id = env.engine.schema and env.engine.schema.schema_id or nil
+  local s, e = 0, 0
+  local manual, learned, exact = nil, nil, nil   -- 个人词条 / 学到的补全 / 学到的、已经打全的词
+  local ambiguous = false
+  local seen = {}
+  local plain = false     -- 整串是一个分段，没有选过字
+
+  if code ~= "" then reload_block(false) end
+  if seg then s, e = seg.start, seg._end end
+  if seg and s == 0 and e == #code and #code >= 2 and #code <= MAX_WORD
       and string.match(code, "^[%a][%w%-_'@%.]*$") then
+    plain = true
     reload_manual(false)
-    reload_block(false)
     import_android(false)
-    local prefix = string.lower(code)
-    comps = {}
-    local seen = {}
-    local exact_first = false
-    for _, v in ipairs(lookup_manual(prefix)) do
-      if not seen[v] then seen[v] = true; comps[#comps + 1] = v end
+    for _, v in ipairs(lookup_manual(lowcode)) do
+      if not seen[v] then
+        seen[v] = true
+        manual = manual or {}
+        manual[#manual + 1] = v
+      end
     end
-    if #prefix >= MIN_PREFIX then
-      for _, e in ipairs(lookup_learned(prefix, 2)) do
-        if not seen[e.text] then
-          seen[e.text] = true
-          if e.exact then
-            exact_first = true
-            table.insert(comps, 1, e.text)
+    if #lowcode >= MIN_PREFIX then
+      for _, w in ipairs(lookup_learned(lowcode, 2)) do
+        if not seen[w.text] then
+          seen[w.text] = true
+          if w.exact then
+            exact = w.text
+            ambiguous = not learnable(w.text, schema_id)
           else
-            comps[#comps + 1] = e.text
+            learned = learned or {}
+            learned[#learned + 1] = w.text
           end
         end
       end
     end
-    if #comps == 0 then comps = nil end
-    env.ifb_exact_first = exact_first
-    env.ifb_seen = seen
   end
-  if not comps then
-    for cand in input:iter() do yield(cand) end
-    return
+
+  local function emit(list)
+    for _, t in ipairs(list) do yield(Candidate("ifb_learn", s, e, t, "")) end
   end
-  local s, e = seg.start, seg._end
-  local function emit()
-    for _, t in ipairs(comps) do yield(Candidate("ifb_learn", s, e, t, "")) end
+  local function emit_comps()
+    if exact then emit({ exact }); exact = nil end
+    if manual then emit(manual); manual = nil end
+    if learned then emit(learned); learned = nil end
   end
-  local i = 0
-  local done = false
-  if env.ifb_exact_first then emit(); done = true end
-  for cand in input:iter() do
-    if not env.ifb_seen[cand.text] then
-      yield(cand)
-      i = i + 1
-      if not done and i >= 1 then emit(); done = true end
+
+  -- 表情：先放着，等后面有了几个字词再给
+  local held, since = {}, 0
+  local function release()
+    for _, c in ipairs(held) do yield(c) end
+    held, since = {}, 0
+  end
+
+  local first = true
+  local function put(cand)
+    if #held > 0 and (since >= EMOJI_AFTER or cand._end < held[1]._end) then release() end
+    if is_emoji(cand) and not first then
+      if #held == 0 then since = 1 end  -- 它自己的那个字词算第一个
+      held[#held + 1] = cand
+      return
     end
+    if first then
+      first = false
+      -- 学到的词放哪儿：
+      --   首选是能盖住整串的中文 → 排在它后面（除非已经完整打出了这个词）；
+      --   首选就是完整打出的英文词 → 排在它后面；
+      --   首选只是词典里的英文补全（ipho → iPhone 18 Pro）→ 自己常打的排最前
+      if exact and not (ambiguous and is_full_chinese(cand, e)) then
+        emit({ exact })
+        exact = nil
+      end
+      if learned and not is_full_chinese(cand, e) and string.lower(cand.text) ~= lowcode then
+        emit(learned)
+        learned = nil
+      end
+      yield(cand)
+      emit_comps()
+    else
+      yield(cand)
+    end
+    if #held > 0 then since = since + 1 end
   end
-  if not done then emit() end
+
+  -- 连续的英文补全按常用程度排（词典里是按字母多少排的，under 会落在 undef 后面）
+  local buf, sorted = {}, 0
+  local function flush()
+    if #buf == 0 then return end
+    if #buf > 1 then
+      table.sort(buf, function(a, b)
+        if a.score ~= b.score then return a.score > b.score end
+        return a.i < b.i
+      end)
+    end
+    for _, b in ipairs(buf) do put(b.cand) end
+    buf = {}
+  end
+
+  local function take(cand)
+    local text = cand.text
+    if seen[text] then return end
+    if next(M.blocked) then
+      if is_forgotten(text, lowcode) then return end
+      -- 词忘掉了，跟着它出来的表情也不留
+      if is_emoji(cand) and is_forgotten(cand:get_genuine().text, lowcode) then return end
+    end
+    if plain and sorted < MAX_SORT and cand.type == "completion" and is_ascii(text) then
+      sorted = sorted + 1
+      local w = string.lower(text)
+      buf[#buf + 1] = { cand = cand, i = sorted,
+        score = en_score(w, #code) }
+      if sorted >= MAX_SORT then flush() end
+      return
+    end
+    flush()
+    put(cand)
+  end
+
+  -- 双拼里奇数个字母的串（there、total）本来就凑不成整字，打全的常用英文词排到生僻组合前面；
+  -- 自己打过几次的中文（commit_count）仍然优先
+  if plain and not exact and #code >= 5 and #code % 2 == 1 and is_double_pinyin(schema_id)
+      and (word_rank(lowcode) or 0) >= EXACT_EN then
+    local head, at = {}, nil
+    for cand in input:iter() do
+      head[#head + 1] = cand
+      if string.lower(cand.text) == lowcode then at = #head; break end
+      if #head >= 10 or (#head == 1 and commit_count(cand) >= 3) then break end
+    end
+    if at and at > 1 then table.insert(head, 1, table.remove(head, at)) end
+    for _, cand in ipairs(head) do take(cand) end
+  end
+  for cand in input:iter() do take(cand) end
+  flush()
+  emit_comps()
+  release()
+end
+
+-- ---------------------------------------------------------------- 忘记候选词
+--
+-- 安卓长按候选「忘记词汇」、电脑按 Ctrl+Delete 都会走到 Rime 的 delete_notifier：
+--   · 自己打过的中文词：清掉学习记录（Rime 自己做），回到词库原来的位置；
+--   · 词库自带的中文词、英文词、学到的词、表情：记进共享屏蔽表，以后不再出现，随设置同步；
+--   · 单字：不屏蔽，只清学习记录，免得某个字再也打不出来。
+-- Rime 的词典会在我们之后收到同一个通知并重排候选，所以要由处理器（先于词典创建）来挂这个回调。
+
+local BLOCK_HEADER = "# Ifboard 已屏蔽的词（安卓与电脑共用，随设置同步）\n"
+  .. "# 每行一个词（不区分大小写），列入后不再出现在候选里，也不会再重新学习。\n"
+
+-- 选中的序号指到这里，词典就找不到选中的候选
+local HIDDEN_INDEX = 2000
+
+local function block_word(text)
+  local low = string.lower(text)
+  reload_block(true)
+  if M.blocked[low] then return true end
+  local path = user_dir() .. "/ifb_learn_block.txt"
+  local old = read_file(path)
+  if not old or old == "" then old = BLOCK_HEADER end
+  if string.sub(old, -1) ~= "\n" then old = old .. "\n" end
+  local f = io.open(path, "wb")
+  if not f then return false end
+  f:write(old, low, "\n")
+  f:close()
+  reload_block(true)
+  return true
+end
+
+local function erase_learned(word)
+  local db = open_db()
+  if not db then return end
+  local low = string.lower(word)
+  local keys = {}
+  pcall(function()
+    for k in db:query(low .. " \t"):iter() do keys[#keys + 1] = k end
+  end)
+  for _, k in ipairs(keys) do pcall(function() db:update(k, "c=-1 d=0 t=1") end) end
+end
+
+-- 返回 true 表示已经处理完，不用再交给 Rime 的词典
+function M.forget(cand)
+  local text = cand and cand.text or ""
+  if text == "" then return false end
+  if cand.type == "ifb_learn" then
+    for _, m in ipairs(M.manual) do
+      if m.value == text then return true end  -- 个人词条是自己写的，到设置里删
+    end
+  elseif not is_emoji(cand) and not is_ascii(text) then
+    if commit_count(cand) > 0 or cand.type == "sentence" or utf8.len(text) == 1 then return false end
+  end
+  erase_learned(text)
+  return block_word(text)
+end
+
+-- 处理器（先于词典创建）挂这个：词典收到通知时看不到菜单，表情、英文词背后那个字的学习记录就不会被连累
+function M.on_delete_first(ctx)
+  M.delete_handled = false
+  if not ctx:has_menu() then return end
+  local seg = ctx.composition:back()
+  local cand = seg and seg:get_selected_candidate()
+  if not cand then return end
+  local ok, handled = pcall(M.forget, cand)
+  if not ok or not handled then return end
+  M.delete_handled = true
+  seg.selected_index = HIDDEN_INDEX
+end
+
+-- 过滤器（后于词典创建）挂这个：重新出一遍候选
+local function on_delete_last(ctx)
+  if not M.delete_handled then return end
+  M.delete_handled = false
+  ctx:refresh_non_confirmed_composition()
 end
 
 local function on_commit(env, ctx)
@@ -342,11 +568,16 @@ local function init(env)
   env.ifb_conn = env.engine.context.commit_notifier:connect(function(ctx)
     pcall(on_commit, env, ctx)
   end)
+  env.ifb_del = env.engine.context.delete_notifier:connect(function(ctx)
+    pcall(on_delete_last, ctx)
+  end)
 end
 
 local function fini(env)
   if env.ifb_conn then env.ifb_conn:disconnect() end
   env.ifb_conn = nil
+  if env.ifb_del then env.ifb_del:disconnect() end
+  env.ifb_del = nil
   M.refs = M.refs - 1
   if M.refs <= 0 then
     M.refs = 0

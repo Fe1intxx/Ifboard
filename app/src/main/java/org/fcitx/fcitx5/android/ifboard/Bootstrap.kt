@@ -23,7 +23,7 @@ object Bootstrap {
         } finally {
             // 自学习新词 / 个人补全词条（ifb_learn.lua）：每次启动都检查（在首次导入之后，
             // 免得抢先建出只有一行的补丁文件），同步回来的配置缺了也会补上
-            ensureLearnFilter(File(ext, "data/rime"))
+            if (RimeSchemas.autoPatch(ctx)) ensureLearnFilter(File(ext, "data/rime"))
         }
     }
 
@@ -33,9 +33,11 @@ object Bootstrap {
             .getOrDefault("0")
         if (marker.exists() && marker.readText() == stamp) return
         runCatching {
-            copyTree(ctx, ROOT + "/rime", File(ext, "data/rime"))
+            // 用户自己维护方案配置时，不再补任何 *.custom.yaml
+            if (RimeSchemas.autoPatch(ctx)) {
+                copyTree(ctx, ROOT + "/rime", File(ext, "data/rime"))
+            }
             copyTree(ctx, ROOT + "/config", File(ext, "config"))
-            ensureRimeCorrection(File(ext, "data/rime"))
             // readable Rime device id for dictionary sync, e.g. "Android-device"
             val inst = File(ext, "data/rime/installation.yaml")
             if (!inst.exists()) {
@@ -47,9 +49,10 @@ object Bootstrap {
     }
 
     private const val LEARN_FILTER = "lua_filter@*ifb_learn"
+    private const val FORGET_LINE = "  engine/processors/@before 0: lua_processor@*ifb_forget\n"
 
     /**
-     * 在两个方案的补丁里挂上 ifb_learn 过滤器（学英文新词 + 个人补全词条）。
+     * 在方案的补丁里挂上 ifb_learn 过滤器（学英文新词 + 个人补全词条）和 ifb_forget（长按忘记词库里的词）。
      * 已经有 engine/filters/+ 列表的就插进列表里，否则补一行；只处理常规的「patch:」写法。
      * @return 是否改了文件（改了的话 Rime 下次启动会自己重新部署）
      */
@@ -58,57 +61,40 @@ object Bootstrap {
         runCatching {
             rimeDir.mkdirs()
             WordLearner.ensureManualPlaceholder(rimeDir)
-            for (schema in listOf("rime_ice", "double_pinyin_flypy")) {
-                val f = File(rimeDir, "$schema.custom.yaml")
-                if (!f.exists()) {
-                    f.writeText("patch:\n  engine/filters/+: [ $LEARN_FILTER ]\n")
-                    changed = true
-                    continue
-                }
-                val text = f.readText()
-                if (text.contains(LEARN_FILTER)) continue
-                val list = Regex("(?m)^(\\s*engine/filters/\\+:\\s*\\[)\\s*").find(text)
-                val updated = when {
-                    list != null -> text.replaceRange(list.range, list.groupValues[1] + " $LEARN_FILTER, ")
-                    Regex("(?m)^patch:\\s*$").containsMatchIn(text) ->
-                        text + (if (text.endsWith("\n")) "" else "\n") + "  engine/filters/+: [ $LEARN_FILTER ]\n"
-                    else -> null
-                } ?: continue
-                f.writeText(updated)
+            // 两个自带方案一定要有；其它方案只给已经挂了 ifb_learn 的补上忘记词
+            val own = listOf("rime_ice", "double_pinyin_flypy").map { "$it.custom.yaml" }
+            val others = rimeDir.listFiles { f -> f.isFile && f.name.endsWith(".custom.yaml") && f.name !in own }
+                .orEmpty().filter { LEARN_FILTER in it.readText() }
+            for (f in own.map { File(rimeDir, it) } + others) {
+                val old = if (f.exists()) f.readText() else ""
+                val updated = addLearn(old) ?: continue
+                if (updated == old) continue
+                SettingsSync.writeAtomically(f, updated.toByteArray(), 0L)
                 changed = true
             }
         }.onFailure { Timber.w(it, "enable ifb_learn failed") }
         return changed
     }
 
-    private const val CORRECTION_MARKER = ".ifboard_correction_v1"
-    private const val CORRECTION_LINE = "  translator/enable_correction: true"
-
-    /**
-     * 打开 librime 自带的邻键纠错（NearSearchCorrector，librime ≥ 1.9）：整句输入时每个音节都允许
-     * 一次相邻键替换，纠错候选由 Rime 自己的词库与语法模型排序。只在每台设备上补一次，
-     * 之后用户手动删掉这行也不会被加回来。
-     */
-    internal fun ensureRimeCorrection(rimeDir: File) {
-        val marker = File(rimeDir, CORRECTION_MARKER)
-        if (marker.exists()) return
-        runCatching {
-            rimeDir.mkdirs()
-            for (schema in listOf("rime_ice", "double_pinyin_flypy")) {
-                val f = File(rimeDir, "$schema.custom.yaml")
-                if (!f.exists()) {
-                    f.writeText("patch:\n$CORRECTION_LINE\n")
-                    continue
-                }
-                val text = f.readText()
-                if (text.contains("enable_correction")) continue
-                // 只处理常规的「patch:」顶层写法，其他结构不去碰
-                if (!Regex("(?m)^patch:\\s*$").containsMatchIn(text)) continue
-                f.appendText((if (text.endsWith("\n")) "" else "\n") + CORRECTION_LINE + "\n")
+    /** @return 补好的全文；不是常规写法、没法安全修改时返回 null */
+    internal fun addLearn(old: String): String? {
+        if (old.isBlank()) return "patch:\n  engine/filters/+: [ $LEARN_FILTER ]\n$FORGET_LINE"
+        var text = old
+        val block = Regex("(?m)^patch:[ \\t]*\\r?$").containsMatchIn(text)
+        if (LEARN_FILTER !in text) {
+            val list = Regex("(?m)^(\\s*engine/filters/\\+:\\s*\\[)\\s*").find(text)
+            text = when {
+                list != null -> text.replaceRange(list.range, list.groupValues[1] + " $LEARN_FILTER, ")
+                block -> text.ensureNewline() + "  engine/filters/+: [ $LEARN_FILTER ]\n"
+                else -> return null
             }
-            marker.writeText("1")
-        }.onFailure { Timber.w(it, "enable Rime correction failed") }
+        }
+        // 用户自己已经在最前面插了处理器的，不去动它
+        if ("ifb_forget" !in text && "engine/processors/@before 0" !in text && block) text = text.ensureNewline() + FORGET_LINE
+        return text
     }
+
+    private fun String.ensureNewline() = if (endsWith("\n")) this else this + "\n"
 
     // lunar.lua uses ReverseDb("lua/lunar.db"), which librime resolves inside Rime's user data dir
     private fun ensureSharedLunarDb(ctx: Context, ext: File) {

@@ -27,6 +27,7 @@ import org.fcitx.fcitx5.android.utils.AppUtil
 import org.fcitx.fcitx5.android.utils.Locales
 import org.fcitx.fcitx5.android.utils.setupForest
 import org.fcitx.fcitx5.android.utils.startActivity
+import org.fcitx.fcitx5.android.utils.UiLanguage
 import org.fcitx.fcitx5.android.utils.userManager
 import timber.log.Timber
 import kotlin.system.exitProcess
@@ -82,6 +83,8 @@ class FcitxApplication : Application() {
 
     override fun onCreate() {
         super.onCreate()
+        UiLanguage.ensure(this)
+        UiLanguage.legacyApply(resources)
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.N && !userManager.isUserUnlocked) {
             isDirectBootMode = true
             registerReceiver(unlockReceiver, IntentFilter(Intent.ACTION_USER_UNLOCKED))
@@ -140,6 +143,7 @@ class FcitxApplication : Application() {
         // Ifboard: 后台保持与电脑的连接（输入法进程常驻，不需要前台服务和通知）
         if (!isDirectBootMode) android.os.Handler(android.os.Looper.getMainLooper()).postDelayed({
             org.fcitx.fcitx5.android.ifboard.clipsync.ClipSync.startBackgroundLoop()
+            runCatching { org.fcitx.fcitx5.android.ifboard.Features.applyShareTarget() }
         }, 3000)
         ThemeManager.init(resources.configuration)
         if (!isDirectBootMode) {
@@ -167,8 +171,10 @@ class FcitxApplication : Application() {
 
     override fun onConfigurationChanged(newConfig: Configuration) {
         super.onConfigurationChanged(newConfig)
+        UiLanguage.ensure(this)
+        UiLanguage.legacyApply(resources)
         ThemeManager.onSystemPlatteChange(newConfig)
-        Locales.onLocaleChange(newConfig)
+        Locales.onLocaleChange(resources.configuration)
     }
 
     companion object {

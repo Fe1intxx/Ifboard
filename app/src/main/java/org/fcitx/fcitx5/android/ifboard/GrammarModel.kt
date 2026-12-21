@@ -74,6 +74,8 @@ object GrammarModel {
     private var deleting = false
     private var deleteJob: Job? = null
 
+    private const val TAG = "ifb-grammar"
+
     private val http by lazy {
         IfboardHttp.shared.newBuilder()
             .connectTimeout(15, TimeUnit.SECONDS)
@@ -215,8 +217,13 @@ object GrammarModel {
     fun start(ctx: Context) {
         if (busy) return
         val app = ctx.applicationContext
+        _state.value = State.Checking
         GrammarDownloadService.start(app)
+        val old = job
+        val mine = ++runs
         job = FcitxApplication.getInstance().coroutineScope.launch {
+            // 取消后马上重来时，上一次可能还没停手：两边同时往一个文件里写会写坏
+            old?.join()
             val (wakeLock, wifiLock) = acquireKeepAliveLocks(app)
             try {
                 // the application scope runs on the main thread, so toasts are fine here
@@ -235,15 +242,51 @@ object GrammarModel {
             } finally {
                 runCatching { if (wakeLock?.isHeld == true) wakeLock.release() }
                 runCatching { if (wifiLock?.isHeld == true) wifiLock.release() }
-                GrammarDownloadService.stop(app)
+                if (mine == runs) {
+                    GrammarDownloadService.stop(app)
+                    if (!isActive) _state.value = State.Idle
+                }
             }
         }
     }
 
+    /** 第几次下载：被取消的那次收尾时，不能把新开始的这次的前台服务也停掉 */
+    private var runs = 0
+
     fun cancel() {
         job?.cancel()
+        // 正等着网络时不会理会取消，直接断开
+        http.dispatcher.runningCalls().filter { it.request().tag() == TAG }.forEach { it.cancel() }
         _state.value = State.Idle
     }
+
+    /** 供一键更新中心调用：复用前台保活服务与断点续传，并把实时进度回调给调用方直至完成或失败 */
+    suspend fun updateAndAwait(
+        ctx: Context,
+        onProgress: (done: Long, total: Long, stage: String) -> Unit
+    ) {
+        if (!busy) start(ctx)
+        var finished = false
+        try {
+            state.collect { st ->
+                when (st) {
+                    is State.Checking -> onProgress(0L, 0L, "正在连接下载源…")
+                    is State.Downloading -> onProgress(st.done, st.total, "正在下载 ${mb(st.done)} / ${mb(st.total)}")
+                    is State.Verifying -> onProgress(0L, 0L, "正在校验模型完整性…")
+                    is State.Done -> {
+                        finished = true
+                        throw DoneSignal()
+                    }
+                    is State.Failed -> error(st.message)
+                    is State.Idle -> if (!busy && !finished) throw kotlinx.coroutines.CancellationException("下载已取消")
+                }
+            }
+        } catch (_: DoneSignal) {
+            // 下载并校验完成
+        }
+    }
+
+    private class DoneSignal : RuntimeException()
 
     private suspend fun download(ctx: Context) = withContext(Dispatchers.IO) {
         deleteJob?.join()
@@ -283,7 +326,7 @@ object GrammarModel {
             _state.value = State.Downloading(done, r.size)
             if (done >= r.size) break
             try {
-                val req = Request.Builder().url(r.url).apply { if (done > 0) header("Range", "bytes=$done-") }.build()
+                val req = Request.Builder().url(r.url).tag(TAG).apply { if (done > 0) header("Range", "bytes=$done-") }.build()
                 IfboardSync.executeFriendly(http, req).use { resp ->
                     if (resp.code == 416 && part.length() >= r.size) {
                         return@use

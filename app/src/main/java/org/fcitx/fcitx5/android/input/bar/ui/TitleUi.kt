@@ -7,11 +7,13 @@ package org.fcitx.fcitx5.android.input.bar.ui
 import android.content.Context
 import android.graphics.Typeface
 import android.view.View
+import androidx.constraintlayout.widget.ConstraintLayout
 import androidx.core.view.isVisible
 import org.fcitx.fcitx5.android.R
 import org.fcitx.fcitx5.android.data.theme.Theme
 import splitties.dimensions.dp
 import splitties.views.dsl.constraintlayout.after
+import splitties.views.dsl.constraintlayout.before
 import splitties.views.dsl.constraintlayout.bottomOfParent
 import splitties.views.dsl.constraintlayout.centerHorizontally
 import splitties.views.dsl.constraintlayout.centerVertically
@@ -38,9 +40,12 @@ class TitleUi(override val ctx: Context, theme: Theme) : Ui {
         setTextColor(theme.altKeyTextColor)
         gravity = gravityVerticalCenter
         textSize = 16f
+        maxLines = 1
+        ellipsize = android.text.TextUtils.TruncateAt.END
     }
 
     private var extension: View? = null
+    private var badge: View? = null
 
     override val root = constraintLayout {
         add(backButton, lParams(dp(40), dp(40)) {
@@ -52,6 +57,9 @@ class TitleUi(override val ctx: Context, theme: Theme) : Ui {
             topOfParent()
             after(backButton, dp(8))
             bottomOfParent()
+            endToEnd = ConstraintLayout.LayoutParams.PARENT_ID
+            horizontalBias = 0f
+            constrainedWidth = true
         })
     }
 
@@ -72,6 +80,7 @@ class TitleUi(override val ctx: Context, theme: Theme) : Ui {
         backButton.isVisible = showTitle
         titleText.isVisible = showTitle
         extension = view
+        if (showTitle) boundTitle(view)
         root.run {
             add(view, lParams(if (showTitle) wrapContent else matchConstraints, dp(40)) {
                 centerVertically()
@@ -84,10 +93,39 @@ class TitleUi(override val ctx: Context, theme: Theme) : Ui {
         }
     }
 
+    /** 标题不能压到右边的按钮上，放不下就省略 */
+    private fun boundTitle(ext: View?) {
+        if (ext != null && ext.id == View.NO_ID) ext.id = View.generateViewId()
+        val lp = titleText.layoutParams as ConstraintLayout.LayoutParams
+        lp.endToStart = ext?.id ?: ConstraintLayout.LayoutParams.UNSET
+        lp.endToEnd = if (ext == null) ConstraintLayout.LayoutParams.PARENT_ID else ConstraintLayout.LayoutParams.UNSET
+        titleText.layoutParams = lp
+    }
+
+    /** 在标题和扩展按钮之间放一枚小标签；要在 [addExtension] 之后调用 */
+    fun addBadge(view: View) {
+        val ext = extension ?: return
+        badge = view
+        root.run {
+            add(view, lParams(matchConstraints, wrapContent) {
+                centerVertically()
+                after(titleText, dp(8))
+                before(ext, dp(4))
+                horizontalBias = 0f
+                matchConstraintDefaultWidth = ConstraintLayout.LayoutParams.MATCH_CONSTRAINT_WRAP
+            })
+        }
+    }
+
     fun removeExtension() {
+        badge?.let {
+            root.removeView(it)
+            badge = null
+        }
         extension?.let {
             root.removeView(it)
             extension = null
+            boundTitle(null)
         }
     }
 }

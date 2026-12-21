@@ -33,6 +33,45 @@ public class LearnedWordsTests : IDisposable
     }
 
     [Fact]
+    public void PreferredFormFavorsDeliberateCapitalsWithWeight4()
+    {
+        Assert.Equal("Ifboard", LearnedWordsService.PreferredForm(new Dictionary<string, int>
+        {
+            ["Ifboard"] = 2,
+            ["ifboard"] = 7
+        }));
+        // 边界：2 * 4 == 8 >= 8 → 大写
+        Assert.Equal("Ifboard", LearnedWordsService.PreferredForm(new Dictionary<string, int>
+        {
+            ["Ifboard"] = 2,
+            ["ifboard"] = 8
+        }));
+        // 2 * 4 == 8 < 9 → 小写
+        Assert.Equal("ifboard", LearnedWordsService.PreferredForm(new Dictionary<string, int>
+        {
+            ["Ifboard"] = 2,
+            ["ifboard"] = 9
+        }));
+        Assert.Equal("AirPods", LearnedWordsService.PreferredForm(new Dictionary<string, int>
+        {
+            ["AirPods"] = 6,
+            ["airpods"] = 1
+        }));
+        Assert.Equal("hello", LearnedWordsService.PreferredForm(new Dictionary<string, int>
+        {
+            ["hello"] = 30,
+            ["Hello"] = 2
+        }));
+        // 多种大写写法取次数最多的那一种
+        Assert.Equal("Ifboard", LearnedWordsService.PreferredForm(new Dictionary<string, int>
+        {
+            ["Ifboard"] = 3,
+            ["IFBOARD"] = 1,
+            ["ifboard"] = 10
+        }));
+    }
+
+    [Fact]
     public void ListBlockAndClearLearnedWordsAcrossSyncSnapshots()
     {
         var dev1 = Path.Combine(_tempDir, "sync", "PC-1");
@@ -43,7 +82,7 @@ public class LearnedWordsTests : IDisposable
         File.WriteAllText(
             Path.Combine(dev1, "ifb_learn.userdb.txt"),
             "# Rime user dictionary\n" +
-            "ifboard \tIfboard\tc=5 d=1 t=1\n" +
+            "ifboard \tIfboard\tc=2 d=1 t=1\n" +
             "weasel \tWeasel\tc=2 d=1 t=1\n" +
             "deleted \tDeleted\tc=-1 d=1 t=1\n",
             new UTF8Encoding(false));
@@ -51,14 +90,15 @@ public class LearnedWordsTests : IDisposable
         File.WriteAllText(
             Path.Combine(dev2, "ifb_learn.userdb.txt"),
             "# Rime user dictionary\n" +
-            "ifboard \tifboard\tc=8 d=1 t=1\n" +
+            "ifboard \tifboard\tc=7 d=1 t=1\n" +
             "kotlin \tKotlin\tc=4 d=1 t=1\n",
             new UTF8Encoding(false));
 
         var list = LearnedWordsService.ListLearned(_tempDir);
         Assert.Equal(3, list.Count);
-        Assert.Equal("ifboard", list[0].Word);
-        Assert.Equal(8, list[0].Count);
+        // Ifboard 2 次 + ifboard 7 次 → 2*4 >= 7 显示 Ifboard，总次数 9
+        Assert.Equal("Ifboard", list[0].Word);
+        Assert.Equal(9, list[0].Count);
         Assert.Equal("Kotlin", list[1].Word);
         Assert.Equal(4, list[1].Count);
         Assert.Equal("Weasel", list[2].Word);
@@ -80,5 +120,66 @@ public class LearnedWordsTests : IDisposable
         Assert.Contains("ifboard", blocked);
         Assert.Contains("kotlin", blocked);
         Assert.Contains("weasel", blocked);
+    }
+
+    [Fact]
+    public async Task ChineseWordsListedAndDeletedByNegativeCountTombstone()
+    {
+        var syncRoot = Path.Combine(_tempDir, "sync");
+        var own = Path.Combine(syncRoot, "PC-Test");
+        Directory.CreateDirectory(own);
+
+        var rimeIcePath = Path.Combine(own, "rime_ice.userdb.txt");
+        File.WriteAllText(
+            rimeIcePath,
+            "# Rime user dictionary\n" +
+            "#@/db_name\trime_ice\n" +
+            "#@/db_type\tuserdb\n" +
+            "#@/tick\t99\n" +
+            "ni hao \t你好\tc=8 d=1 t=99\n" +
+            "a \t啊\tc=39 d=1 t=99\n" +
+            "w \tWANG\tc=3 d=1 t=1\n" +
+            "jiu de \t旧的\tc=-4 d=0 t=1\n" +
+            "li lei \t李雷\tc=12 d=1 t=99\n",
+            new UTF8Encoding(false));
+
+        // ifb_learn.userdb.txt 应被忽略，不混进中文词
+        File.WriteAllText(
+            Path.Combine(own, "ifb_learn.userdb.txt"),
+            "# Rime user dictionary\n" +
+            "ceshi \t测试词\tc=50 d=1 t=1\n",
+            new UTF8Encoding(false));
+
+        var listed = ChineseUserDictService.List(own);
+        Assert.Equal(["李雷", "你好"], listed.Select(w => w.Text).ToArray());
+        Assert.Equal([12, 8], listed.Select(w => w.Count).ToArray());
+
+        // 直接检查负次数快照内容
+        var tombstoneDir = Path.Combine(_tempDir, "tomb");
+        var hits = ChineseUserDictService.WriteTombstones(own, tombstoneDir, "你好");
+        Assert.Equal(1, hits);
+        var tombText = File.ReadAllText(Path.Combine(tombstoneDir, "rime_ice.userdb.txt"), Encoding.UTF8);
+        Assert.Contains("#@/db_name\trime_ice", tombText);
+        Assert.Contains("ni hao \t你好\tc=-9 d=0 t=99", tombText);
+        Assert.DoesNotContain("李雷", tombText);
+
+        // 验证 DeleteAsync 写临时目录 → 调 rimeSync 合并 → 自动删临时目录
+        var tempDirPath = Path.Combine(syncRoot, ChineseUserDictService.DeleteDirName);
+        var sawTombstoneDuringSync = false;
+        var deleted = await ChineseUserDictService.DeleteAsync(syncRoot, "PC-Test", "你好", () =>
+        {
+            sawTombstoneDuringSync = File.Exists(Path.Combine(tempDirPath, "rime_ice.userdb.txt"));
+            // 模拟 Rime /sync 合并后重新导出的快照（你好变成负数）
+            File.WriteAllText(
+                rimeIcePath,
+                "# Rime user dictionary\n#@/tick\t100\nni hao \t你好\tc=-9 d=0 t=100\nli lei \t李雷\tc=12 d=1 t=100\n",
+                new UTF8Encoding(false));
+            return Task.FromResult(0);
+        });
+
+        Assert.True(sawTombstoneDuringSync);
+        Assert.True(deleted);
+        Assert.False(Directory.Exists(tempDirPath));
+        Assert.Equal(["李雷"], ChineseUserDictService.List(own).Select(w => w.Text).ToArray());
     }
 }

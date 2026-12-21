@@ -43,6 +43,9 @@
     </style>
 
     <style name="Theme.Ifboard.AlertDialog" parent="Theme.Material3.DayNight.Dialog.Alert">
+        <item name="android:windowBackground">@drawable/ifb_dialog_background</item>
+        <item name="android:textColorAlertDialogListItem">@color/ifb_text</item>
+        <item name="textColorAlertDialogListItem">@color/ifb_text</item>
         <item name="dialogCornerRadius">24dp</item>
         <item name="colorSurface">@color/ifb_surface</item>
         <item name="colorPrimary">@color/ifb_brand</item>

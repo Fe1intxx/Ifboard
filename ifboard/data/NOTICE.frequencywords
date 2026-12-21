@@ -1,0 +1,20 @@
+FrequencyWords — On-Demand Language Word Frequency Dictionaries
+================================================================
+
+Source repository:
+  https://github.com/hermitdave/FrequencyWords
+  Pinned commit: 525f9b560de45753a5ea01069454e72e9aa541c6
+  Dataset: content/2018/<lang>/<lang>_50k.txt (derived from OpenSubtitles 2018, http://opus.nlpl.eu/OpenSubtitles2018.php)
+
+License:
+  - Word frequency lists (content): Creative Commons Attribution-ShareAlike 4.0 International (CC-BY-SA-4.0)
+    https://creativecommons.org/licenses/by-sa/4.0/
+  - Generator scripts (code): MIT License
+    Copyright (c) 2016 Hermit Dave
+
+Usage in Ifboard:
+  - Dictionaries are NOT bundled in the APK; they are downloaded on demand by the user from the
+    pinned commit above (primary: raw.githubusercontent.com; fallback: cdn.jsdelivr.net) and
+    verified against pinned file sizes and SHA-256 checksums.
+  - After download, Ifboard locally filters out non-language noise tokens and low-frequency
+    artifacts to build on-device completion and Latin glide-typing indices.

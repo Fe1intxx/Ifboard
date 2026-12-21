@@ -19,7 +19,12 @@ import org.fcitx.fcitx5.android.input.candidates.horizontal.HorizontalCandidateM
 import org.fcitx.fcitx5.android.input.keyboard.KeyboardHeightPercentBase
 import org.fcitx.fcitx5.android.input.keyboard.LangSwitchBehavior
 import org.fcitx.fcitx5.android.input.keyboard.SpaceLongPressBehavior
+import org.fcitx.fcitx5.android.input.keyboard.DeviceType
+import org.fcitx.fcitx5.android.input.keyboard.GlideSensitivity
+import org.fcitx.fcitx5.android.input.keyboard.SmartTargetLevel
+import org.fcitx.fcitx5.android.input.keyboard.SwipeDistance
 import org.fcitx.fcitx5.android.input.keyboard.SwipeSymbolDirection
+import org.fcitx.fcitx5.android.input.keyboard.TwoFingerSensitivity
 import org.fcitx.fcitx5.android.input.picker.PickerWindow
 import org.fcitx.fcitx5.android.input.popup.EmojiModifier
 import org.fcitx.fcitx5.android.utils.DeviceUtil
@@ -45,6 +50,10 @@ class AppPrefs(private val sharedPreferences: SharedPreferences) {
         val oneHandedMode = string("one_handed_mode", "off")
         /** 上次单手模式用的那一侧，再次开启时回到这一侧 */
         val oneHandedLastSide = string("one_handed_last_side", "right")
+        /** 字母键下滑的自定义动作，格式见 KeySwipeActions */
+        val keySwipeActions = string("key_swipe_actions", "")
+        /** 下滑动作的总开关，默认关；关掉时保留已经设好的动作 */
+        val keySwipeEnabled = bool("key_swipe_enabled", false)
     }
 
     inner class Advanced : ManagedPreferenceCategory(R.string.advanced, sharedPreferences) {
@@ -148,6 +157,19 @@ class AppPrefs(private val sharedPreferences: SharedPreferences) {
         val expandToolbarByDefault =
             switch(R.string.expand_toolbar_by_default, "expand_toolbar_by_default", true)
         val inlineSuggestions = switch(R.string.inline_suggestions, "inline_suggestions", true)
+
+        /** 关：占满菜单栏，可以划走；开：先只显示一个图标，点了才展开 */
+        val inlineSuggestionsCompact =
+            switch(R.string.ifb_inline_suggestions_compact, "ifb_inline_suggestions_compact", false) {
+                inlineSuggestions.getValue()
+            }
+
+        /** 收成图标后临时顶替哪个按钮 */
+        val inlineSuggestionsPlace = enumList(
+            R.string.ifb_inline_suggestions_place,
+            "ifb_inline_suggestions_place",
+            org.fcitx.fcitx5.android.input.bar.AutofillPlace.NextToVoice
+        ) { inlineSuggestions.getValue() }
         val toolbarNumRowOnPassword =
             switch(R.string.toolbar_num_row_on_password, "toolbar_num_row_on_password", true)
         val popupOnKeyPress = switch(R.string.popup_on_key_press, "popup_on_key_press", true)
@@ -171,6 +193,11 @@ class AppPrefs(private val sharedPreferences: SharedPreferences) {
 
         val expandKeypressArea =
             switch(R.string.expand_keypress_area, "expand_keypress_area", false)
+        val englishLayout = enumList(
+            R.string.english_layout,
+            "english_layout",
+            org.fcitx.fcitx5.android.input.keyboard.EnglishLayout.Qwerty
+        )
         val swipeSymbolDirection = enumList(
             R.string.swipe_symbol_behavior,
             "swipe_symbol_behavior",
@@ -188,12 +215,25 @@ class AppPrefs(private val sharedPreferences: SharedPreferences) {
         val spaceKeyLongPressBehavior = enumList(
             R.string.space_long_press_behavior,
             "space_long_press_behavior",
-            SpaceLongPressBehavior.ShowPicker
+            SpaceLongPressBehavior.MoveCursor
         )
         val spaceSwipeMoveCursor =
             switch(R.string.space_swipe_move_cursor, "space_swipe_move_cursor", true)
         // Gboard style glide typing on the letter keyboard
-        val glideTyping = switch(R.string.glide_typing, "glide_typing", true)
+        val swipeDistance = enumList(R.string.ifb_swipe_distance, "key_swipe_distance", SwipeDistance.Standard)
+        val smartTarget = enumList(R.string.ifb_smart_target, "ifb_smart_target", SmartTargetLevel.Standard)
+        val glideTyping = switch(R.string.glide_typing, "glide_typing", DeviceType.glideDefault())
+        val glideSensitivity = enumList(R.string.ifb_glide_sensitivity, "glide_sensitivity", GlideSensitivity.Standard) {
+            glideTyping.getValue()
+        }
+        // 平板特色：手机上不出现
+        val tabletCursorPad = switch(R.string.ifb_tablet_cursor_pad, "ifb_tablet_cursor_pad", true)
+        val tabletSplit = switch(R.string.ifb_tablet_split, "ifb_tablet_split", false)
+        val tabletSplitGesture = switch(R.string.ifb_tablet_split_gesture, "ifb_tablet_split_gesture", true)
+        val tabletSplitGap = int(R.string.ifb_tablet_split_gap, "ifb_tablet_split_gap", 24, 12, 44, "%", 2)
+        val twoFingerSensitivity = enumList(
+            R.string.ifb_two_finger_sensitivity, "ifb_two_finger_sensitivity", TwoFingerSensitivity.Standard
+        )
         val glideTypingTrail = switch(R.string.glide_typing_trail, "glide_typing_trail", true) {
             glideTyping.getValue()
         }
@@ -370,6 +410,9 @@ class AppPrefs(private val sharedPreferences: SharedPreferences) {
             R.string.clipboard_limit,
             "clipboard_limit",
             20,
+        ) { clipboardListening.getValue() }
+        val clipboardKeep = enumList(
+            R.string.ifb_clipboard_keep, "clipboard_keep", org.fcitx.fcitx5.android.data.clipboard.ClipboardKeep.Day1
         ) { clipboardListening.getValue() }
         val clipboardSuggestion = switch(
             R.string.clipboard_suggestion, "clipboard_suggestion", true

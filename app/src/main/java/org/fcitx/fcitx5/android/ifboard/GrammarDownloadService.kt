@@ -4,6 +4,8 @@
  */
 package org.fcitx.fcitx5.android.ifboard
 
+import org.fcitx.fcitx5.android.ui.main.settings.SettingsRoute
+import org.fcitx.fcitx5.android.utils.AppUtil
 import android.app.NotificationChannel
 import android.app.NotificationManager
 import android.app.PendingIntent
@@ -113,7 +115,7 @@ class GrammarDownloadService : Service() {
         val openIntent = PendingIntent.getActivity(
             this,
             0,
-            Intent(this, IfboardActivity::class.java),
+            AppUtil.mainIntent(this, SettingsRoute.CategoryDictionary("ifb_gram_status")),
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
         )
         val cancelIntent = PendingIntent.getService(
@@ -138,7 +140,7 @@ class GrammarDownloadService : Service() {
         val openIntent = PendingIntent.getActivity(
             this,
             2,
-            Intent(this, IfboardActivity::class.java),
+            AppUtil.mainIntent(this, SettingsRoute.CategoryDictionary("ifb_gram_status")),
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
         )
         val n = NotificationCompat.Builder(this, CHANNEL_ID)

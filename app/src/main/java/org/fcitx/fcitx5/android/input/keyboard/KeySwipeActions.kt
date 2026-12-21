@@ -1,0 +1,129 @@
+/*
+ * SPDX-License-Identifier: LGPL-2.1-or-later
+ * Ifboard: 字母键下滑（跟随「滑动输入符号」的方向）自定义动作。
+ * 没有设置的键照旧输入符号；设置保存为一段文本，每行「字母=动作」。
+ */
+package org.fcitx.fcitx5.android.input.keyboard
+
+import org.fcitx.fcitx5.android.data.prefs.AppPrefs
+
+/** [short] 显示在按键气泡里，[label] 显示在设置页 */
+enum class KeySwipeCommand(val id: String, val short: String, val label: String) {
+    SelectAll("select_all", "全选", "全选"),
+    Copy("copy", "复制", "复制"),
+    Cut("cut", "剪切", "剪切"),
+    Paste("paste", "粘贴", "粘贴"),
+    Undo("undo", "撤销", "撤销"),
+    Redo("redo", "重做", "重做"),
+    LineStart("line_start", "行首", "光标移到行首"),
+    LineEnd("line_end", "行尾", "光标移到行尾"),
+    DeleteAll("delete_all", "清空", "清空输入框"),
+    Clipboard("clipboard", "剪贴", "打开剪贴板"),
+    Emoji("emoji", "表情", "打开表情"),
+    TextEditing("text_editing", "编辑", "打开文本编辑"),
+    Voice("voice", "语音", "开始语音输入"),
+    Translate("translate", "翻译", "打开翻译"),
+    OneHanded("one_handed", "单手", "开关单手模式"),
+    Floating("floating", "悬浮", "开关悬浮键盘"),
+    SwitchInputMethod("switch_im", "切换", "切换输入法面板"),
+    HideKeyboard("hide", "收起", "收起键盘"),
+    Settings("settings", "设置", "打开 Ifboard 设置");
+
+    companion object {
+        fun of(id: String) = entries.firstOrNull { it.id == id }
+    }
+}
+
+sealed class KeySwipeBinding {
+    data class Command(val command: KeySwipeCommand) : KeySwipeBinding()
+    data class Text(val text: String) : KeySwipeBinding()
+
+    val short: String
+        get() = when (this) {
+            is Command -> command.short
+            is Text -> text.lineSequence().first().let { if (it.length <= 4) it else it.take(3) + "…" }
+        }
+
+    val label: String
+        get() = when (this) {
+            is Command -> command.label
+            is Text -> "输入文字：" + text.replace('\n', ' ')
+        }
+}
+
+object KeySwipeActions {
+    private const val TEXT_PREFIX = "text:"
+
+    /** 一键套用的推荐配置：和电脑上的 Ctrl+A/Z/X/C/V 位置一致 */
+    val Recommended: Map<Char, KeySwipeBinding> = linkedMapOf(
+        'a' to KeySwipeBinding.Command(KeySwipeCommand.SelectAll),
+        'z' to KeySwipeBinding.Command(KeySwipeCommand.Undo),
+        'x' to KeySwipeBinding.Command(KeySwipeCommand.Cut),
+        'c' to KeySwipeBinding.Command(KeySwipeCommand.Copy),
+        'v' to KeySwipeBinding.Command(KeySwipeCommand.Paste)
+    )
+
+    private val pref by lazy { AppPrefs.getInstance().internal.keySwipeActions }
+    private val enabledPref by lazy { AppPrefs.getInstance().internal.keySwipeEnabled }
+
+    var enabled: Boolean
+        get() = enabledPref.getValue()
+        set(value) = enabledPref.setValue(value)
+
+    @Volatile
+    private var cache: Pair<String, Map<Char, KeySwipeBinding>> = "" to emptyMap()
+
+    /** 已设置的动作，不管总开关 */
+    fun all(): Map<Char, KeySwipeBinding> {
+        val raw = pref.getValue()
+        cache.let { if (it.first == raw) return it.second }
+        return parse(raw).also { cache = raw to it }
+    }
+
+    /** 键盘上实际生效的动作；总开关关着时一律没有，字母键照旧输入符号 */
+    operator fun get(letter: Char): KeySwipeBinding? = if (enabled) all()[letter] else null
+
+    fun set(letter: Char, binding: KeySwipeBinding?) {
+        val map = LinkedHashMap(all())
+        if (binding == null) map.remove(letter) else map[letter] = binding
+        save(map)
+    }
+
+    fun save(map: Map<Char, KeySwipeBinding>) = pref.setValue(serialize(map))
+
+    internal fun serialize(map: Map<Char, KeySwipeBinding>): String =
+        map.entries.sortedBy { it.key }.joinToString("\n") { (c, b) ->
+            "$c=" + when (b) {
+                is KeySwipeBinding.Command -> b.command.id
+                is KeySwipeBinding.Text -> TEXT_PREFIX + b.text.replace("\\", "\\\\").replace("\n", "\\n")
+            }
+        }
+
+    internal fun parse(raw: String): Map<Char, KeySwipeBinding> {
+        val out = LinkedHashMap<Char, KeySwipeBinding>()
+        for (line in raw.lineSequence()) {
+            // 不认识的动作（例如更新版本写的）直接跳过，这个键回到默认的符号
+            if (line.length < 3 || line[0] !in 'a'..'z' || line[1] != '=') continue
+            val value = line.substring(2)
+            out[line[0]] = if (value.startsWith(TEXT_PREFIX)) {
+                val text = unescape(value.substring(TEXT_PREFIX.length))
+                if (text.isEmpty()) continue
+                KeySwipeBinding.Text(text)
+            } else {
+                KeySwipeBinding.Command(KeySwipeCommand.of(value) ?: continue)
+            }
+        }
+        return out
+    }
+
+    private fun unescape(s: String): String = buildString {
+        var i = 0
+        while (i < s.length) {
+            val c = s[i++]
+            if (c == '\\' && i < s.length) {
+                val n = s[i++]
+                append(if (n == 'n') '\n' else n)
+            } else append(c)
+        }
+    }
+}

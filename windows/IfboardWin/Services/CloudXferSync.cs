@@ -86,6 +86,7 @@ public sealed partial class ClipboardSyncService
     /// <summary>队列里目标设备不在局域网超过 8 秒的文件：经云中转发出；中转放不下回落到 OneDrive</summary>
     private async Task CfSendOfflineOutboxAsync()
     {
+        if (!Features.TransferEnabled()) return;
         var x = CloudXfer.TryCreate(_keys, _deviceId);
         if (x == null || !await _cfSendLock.WaitAsync(0)) return;
         try
@@ -184,6 +185,7 @@ public sealed partial class ClipboardSyncService
     /// <summary>查一次发给本机的云中转传输并逐个接收</summary>
     private async Task CfPollAsync(bool force)
     {
+        if (!Features.TransferEnabled()) return;
         var x = CloudXfer.TryCreate(_keys, _deviceId);
         if (x == null || _disposed || !await _cfRecvLock.WaitAsync(0)) return;
         try

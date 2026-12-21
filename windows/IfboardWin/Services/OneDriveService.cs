@@ -14,7 +14,7 @@ namespace IfboardWin.Services;
 /// 令牌用 DPAPI 加密保存在 %LOCALAPPDATA%\Ifboard\onedrive.bin（只有本机当前用户能解开）。
 /// 云端只存端到端加密后的密文（与局域网同一把钥匙），OneDrive 看不到内容。
 /// </summary>
-public sealed class OneDriveService
+public sealed class OneDriveService : IOneDriveStoreClient
 {
     /// <summary>Ifboard 在 Azure 注册的公共客户端 ID（不是密码，可以公开）；用户也可在设置里填自己的</summary>
     public const string DefaultClientId = "824c62da-264e-4801-a499-44c524e5b8eb";
@@ -346,7 +346,12 @@ public sealed class OneDriveService
             var len = (int)Math.Min(UploadChunk, size - off);
             fs.Seek(off, SeekOrigin.Begin);
             var read = 0;
-            while (read < len) read += await fs.ReadAsync(buf.AsMemory(read, len - read), ct);
+            while (read < len)
+            {
+                var n = await fs.ReadAsync(buf.AsMemory(read, len - read), ct);
+                if (n == 0) throw new EndOfStreamException("文件在上传途中被改短了，请重新发送。");
+                read += n;
+            }
             for (var attempt = 1; ; attempt++)
             {
                 try
@@ -378,5 +383,81 @@ public sealed class OneDriveService
     {
         using var res = await SendAsync(() => new HttpRequestMessage(HttpMethod.Delete, $"{Graph}:/{Esc(path)}"), ct);
         if (res.StatusCode != HttpStatusCode.NotFound) await EnsureOk(res, "删除");
+    }
+
+    // ---------------------------------------------------------------- IOneDriveStoreClient（词库 / 设置 / 备份同步）
+
+    public async Task<IReadOnlyList<IOneDriveStoreClient.Entry>> ListEntriesAsync(string folderPath, CancellationToken ct)
+    {
+        var list = new List<IOneDriveStoreClient.Entry>();
+        var clean = folderPath.Trim('/');
+        string? url = clean.Length == 0
+            ? $"{Graph}/children?$select=id,name,size,file,folder,lastModifiedDateTime&$top=500"
+            : $"{Graph}:/{Esc(clean)}:/children?$select=id,name,size,file,folder,lastModifiedDateTime&$top=500";
+        while (url != null)
+        {
+            var u = url;
+            using var res = await SendAsync(() => new HttpRequestMessage(HttpMethod.Get, u), ct);
+            if (res.StatusCode == HttpStatusCode.NotFound) return list;
+            await EnsureOk(res, "列目录");
+            var j = JsonNode.Parse(await res.Content.ReadAsStringAsync(ct))!;
+            foreach (var it in j["value"]!.AsArray())
+            {
+                if (it == null) continue;
+                var isFolder = it["folder"] != null;
+                if (!isFolder && it["file"] == null) continue;
+                var lmStr = it["lastModifiedDateTime"]?.GetValue<string>();
+                var lmMs = DateTimeOffset.TryParse(lmStr, System.Globalization.CultureInfo.InvariantCulture, System.Globalization.DateTimeStyles.AssumeUniversal, out var dto) ? dto.ToUnixTimeMilliseconds() : 0L;
+                list.Add(new IOneDriveStoreClient.Entry(
+                    it["id"]!.GetValue<string>(),
+                    it["name"]!.GetValue<string>(),
+                    isFolder,
+                    it["size"]?.GetValue<long>() ?? 0L,
+                    lmMs));
+            }
+            url = j["@odata.nextLink"]?.GetValue<string>();
+        }
+        return list;
+    }
+
+    public async Task<(byte[] Bytes, long LastModifiedMs)?> DownloadPathWithMetaAsync(string filePath, CancellationToken ct)
+    {
+        var clean = filePath.Trim('/');
+        using var metaRes = await SendAsync(() => new HttpRequestMessage(HttpMethod.Get, $"{Graph}:/{Esc(clean)}?$select=id,lastModifiedDateTime"), ct);
+        if (metaRes.StatusCode == HttpStatusCode.NotFound) return null;
+        await EnsureOk(metaRes, "读取文件信息");
+        var j = JsonNode.Parse(await metaRes.Content.ReadAsStringAsync(ct))!;
+        var itemId = j["id"]?.GetValue<string>();
+        if (string.IsNullOrEmpty(itemId)) return null;
+        var lmStr = j["lastModifiedDateTime"]?.GetValue<string>();
+        var lmMs = DateTimeOffset.TryParse(lmStr, System.Globalization.CultureInfo.InvariantCulture, System.Globalization.DateTimeStyles.AssumeUniversal, out var dto) ? dto.ToUnixTimeMilliseconds() : 0L;
+        var bytes = await DownloadAsync(itemId, ct);
+        return (bytes, lmMs);
+    }
+
+    public async Task EnsureFolderPathAsync(string folderPath, CancellationToken ct)
+    {
+        var segs = folderPath.Split('/', StringSplitOptions.RemoveEmptyEntries);
+        var current = "";
+        foreach (var seg in segs)
+        {
+            var parentUrl = current.Length == 0
+                ? $"{Graph}/children"
+                : $"{Graph}:/{Esc(current)}:/children";
+            var payload = new JsonObject
+            {
+                ["name"] = seg,
+                ["folder"] = new JsonObject(),
+                ["@microsoft.graph.conflictBehavior"] = "fail"
+            }.ToJsonString();
+            using var res = await SendAsync(() => new HttpRequestMessage(HttpMethod.Post, parentUrl)
+            {
+                Content = new StringContent(payload, Encoding.UTF8, "application/json")
+            }, ct);
+            // 409 Conflict 表示文件夹已存在，视为成功
+            if (res.StatusCode != HttpStatusCode.Conflict)
+                await EnsureOk(res, "创建文件夹");
+            current = current.Length == 0 ? seg : $"{current}/{seg}";
+        }
     }
 }

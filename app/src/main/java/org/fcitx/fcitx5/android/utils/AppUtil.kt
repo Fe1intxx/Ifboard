@@ -28,10 +28,14 @@ object AppUtil {
         })
     }
 
-    private fun launchMainToDest(context: Context, route: SettingsRoute) {
-        BackgroundStart.startFromIme(context, Intent(context, MainActivity::class.java).apply {
+    fun mainIntent(context: Context, route: SettingsRoute): Intent =
+        Intent(context, MainActivity::class.java).apply {
             action = Intent.ACTION_RUN
             putExtra(MainActivity.EXTRA_SETTINGS_ROUTE, route)
+        }
+
+    private fun launchMainToDest(context: Context, route: SettingsRoute) {
+        BackgroundStart.startFromIme(context, mainIntent(context, route).apply {
             // a fresh settings task each time: Back returns to the app being typed in
             addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TASK or Intent.FLAG_ACTIVITY_EXCLUDE_FROM_RECENTS)
         })

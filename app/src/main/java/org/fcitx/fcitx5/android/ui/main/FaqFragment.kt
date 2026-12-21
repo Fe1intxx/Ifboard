@@ -7,7 +7,7 @@ package org.fcitx.fcitx5.android.ui.main
 import android.content.Intent
 import android.os.Bundle
 import org.fcitx.fcitx5.android.ifboard.BackgroundStart
-import org.fcitx.fcitx5.android.ifboard.IfboardActivity
+import org.fcitx.fcitx5.android.ui.setup.SyncSetupActivity
 import org.fcitx.fcitx5.android.ui.common.PaddingPreferenceFragment
 import org.fcitx.fcitx5.android.utils.addCategory
 import org.fcitx.fcitx5.android.utils.addPreference
@@ -25,7 +25,7 @@ class FaqFragment : PaddingPreferenceFragment() {
                 }
                 addPreference(
                     title = "部分手机按键响应慢或偶尔无反应怎么办？",
-                    summary = "在「高级」设置中打开「解决 vivo 按键检测问题」或关闭过渡动画；部分机型建议将 Ifboard 加入系统省电白名单。"
+                    summary = "在「备份与高级」里打开「解决 vivo 按键检测问题」或关闭过渡动画；部分机型建议将 Ifboard 加入系统省电白名单。"
                 )
             }
             addCategory("小鹤双拼、纠错与滑行输入") {
@@ -44,12 +44,12 @@ class FaqFragment : PaddingPreferenceFragment() {
                     summary = "长按「撤回」可上下切换撤回 / 重做；长按翻译栏中的「原语言 / 翻译语言」可上下滑动直接选择语种；剪贴板支持左右双栏文本与截图并排清理。"
                 )
             }
-            addCategory("同步与语法模型") {
+            addCategory("同步") {
                 addPreference(
-                    title = "如何配置 WebDAV 跨设备同步与万象语法模型？",
-                    summary = "前往「同步与更新」一键选择 Koofr 或坚果云并填入应用专用密码，即可与电脑小狼毫互通个人词频；万象语法模型首次可随时在设置中下载或更新，点击此处直达。"
+                    title = "怎么让手机和电脑互通？",
+                    summary = "点这里打开同步设置向导，一步步连好剪贴板、词库和文件传输"
                 ) {
-                    startActivity(Intent(requireContext(), IfboardActivity::class.java))
+                    startActivity(Intent(requireContext(), SyncSetupActivity::class.java))
                 }
             }
         }

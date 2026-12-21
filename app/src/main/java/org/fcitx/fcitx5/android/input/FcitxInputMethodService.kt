@@ -218,6 +218,7 @@ class FcitxInputMethodService : LifecycleInputMethodService() {
             }
             refreshWindowInsets()
             org.fcitx.fcitx5.android.ifboard.clipsync.ClipSync.onScreenOn()
+            org.fcitx.fcitx5.android.ifboard.IfboardSync.maybeAutoSync(applicationContext)
         }
     }
 
@@ -230,6 +231,7 @@ class FcitxInputMethodService : LifecycleInputMethodService() {
     }
 
     override fun onCreate() {
+        org.fcitx.fcitx5.android.utils.UiLanguage.legacyApply(resources)
         runCatching {
             androidx.core.content.ContextCompat.registerReceiver(
                 this, screenStateReceiver,
@@ -347,6 +349,8 @@ class FcitxInputMethodService : LifecycleInputMethodService() {
                             if (textInterceptor?.onReturn() != true) handleReturnKey()
                         FcitxKeyMapping.FcitxKey_Left -> handleArrowKey(KeyEvent.KEYCODE_DPAD_LEFT)
                         FcitxKeyMapping.FcitxKey_Right -> handleArrowKey(KeyEvent.KEYCODE_DPAD_RIGHT)
+                        FcitxKeyMapping.FcitxKey_Up -> handleVerticalArrow(KeyEvent.KEYCODE_DPAD_UP)
+                        FcitxKeyMapping.FcitxKey_Down -> handleVerticalArrow(KeyEvent.KEYCODE_DPAD_DOWN)
                         else -> if (it.unicode > 0) {
                             commitText(Character.toString(it.unicode))
                         } else {
@@ -539,6 +543,14 @@ class FcitxInputMethodService : LifecycleInputMethodService() {
         currentInputConnection.setSelection(target, target)
     }
 
+    /** Ifboard: 触控板上下移动。已经在最前 / 最后时不再发方向键，否则焦点会跳到别的控件上 */
+    private fun handleVerticalArrow(keyCode: Int) {
+        val ic = currentInputConnection ?: return
+        val rest = if (keyCode == KeyEvent.KEYCODE_DPAD_UP) ic.getTextBeforeCursor(1, 0) else ic.getTextAfterCursor(1, 0)
+        if (rest != null && rest.isEmpty()) return
+        sendDownUpKeyEvents(keyCode)
+    }
+
     /** Ifboard: 自动补在「.」「,」后面的空格所在的光标位置（-1 表示没有） */
     private var autoSpaceCursor = -1
 
@@ -559,10 +571,10 @@ class FcitxInputMethodService : LifecycleInputMethodService() {
 
     private fun isAsciiWord(w: String) = w.isNotEmpty() && w.all { it in 'a'..'z' || it in 'A'..'Z' }
 
-    /** 当前是英文输入（键盘布局类输入法，不是拼音 / 双拼等） */
+    /** 当前是英文键盘 */
     private fun isEnglishInput(): Boolean = runCatching {
         val entry = fcitx.runImmediately { inputMethodEntryCached }
-        entry.uniqueName.startsWith("keyboard")
+        org.fcitx.fcitx5.android.input.keyboard.KeyboardCatalog.isEnglish(entry.uniqueName)
     }.getOrDefault(false)
 
     /** 是不是网址后缀：不是英文单词的后缀（com / org / cn …）全小写或首字母大写都认；net / info 等只认全小写 */
@@ -966,6 +978,7 @@ class FcitxInputMethodService : LifecycleInputMethodService() {
             super.onConfigurationChanged(newConfig)
         }
         lastKnownConfig = newConfig
+        org.fcitx.fcitx5.android.utils.UiLanguage.legacyApply(resources)
         window.window?.let {
             navbarMgr.evaluate(it, inputDeviceMgr.isVirtualKeyboard)
         }
@@ -1226,7 +1239,7 @@ class FcitxInputMethodService : LifecycleInputMethodService() {
         postFcitxJob {
             focus(true)
         }
-        if (inputDeviceMgr.evaluateOnStartInputView(info, this)) {
+        if (inputDeviceMgr.evaluateOnStartInputView(info, this, restarting)) {
             // because onStartInputView will always be called after onStartInput,
             // editorInfo and capFlags should be up-to-date
             inputView?.startInput(info, capabilityFlags, restarting)

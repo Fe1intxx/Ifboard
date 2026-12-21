@@ -31,6 +31,8 @@ class GboardSymbolKeyboard(
     page: Int
 ) : BaseKeyboard(context, theme, if (page == 1) Page1 else Page2) {
 
+    override val splittable get() = true
+
     companion object {
         const val Page1Name = "GbSymbol1"
         const val Page2Name = "GbSymbol2"
@@ -116,7 +118,7 @@ class GboardSymbolKeyboard(
     }
 
     override fun onInputMethodUpdate(ime: org.fcitx.fcitx5.android.core.InputMethodEntry) {
-        space.mainText.text = if (ime.uniqueName.startsWith("keyboard-")) "English" else "雾凇拼音"
+        space.mainText.text = TextKeyboard.spaceLabel(ime)
         space.setSignatureDot(0xB3D97757.toInt(), 3f)
     }
 }

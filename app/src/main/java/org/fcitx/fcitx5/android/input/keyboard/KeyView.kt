@@ -80,7 +80,7 @@ abstract class KeyView(ctx: Context, val theme: Theme, val def: KeyDef.Appearanc
         borderStroke = prefs.keyBorderStroke.getValue()
         rippled = prefs.keyRippleEffect.getValue()
         // Gboard style: return / layout switch keys are pill shaped (GradientDrawable clamps radius to half height)
-        isPill = def.viewId == R.id.button_return ||
+        isPill = def.frame?.pill == true || def.viewId == R.id.button_return ||
                 (def is KeyDef.Appearance.Text && def.displayText in setOf("?123", "ABC", "返回"))
         radius = if (isPill) dp(100f) else dp(prefs.keyRadius.getValue().toFloat())
         val landscape = isLandscapeMode
@@ -90,8 +90,8 @@ abstract class KeyView(ctx: Context, val theme: Theme, val def: KeyDef.Appearanc
             if (landscape) prefs.keyVerticalMarginLandscape else prefs.keyVerticalMargin
         val override = KeyMarginOverride.dp
         hasExplicitMarginOverride = override != null
-        hMargin = if (!def.margin) 0 else if (override != null) dp(override).toInt() else dp(hMarginPref.getValue())
-        vMargin = if (!def.margin) 0 else if (override != null) dp(override).toInt() else dp(vMarginPref.getValue())
+        hMargin = if (!def.margin || def.frame != null) 0 else if (override != null) dp(override).toInt() else dp(hMarginPref.getValue())
+        vMargin = if (!def.margin || def.frame != null) 0 else if (override != null) dp(override).toInt() else dp(vMarginPref.getValue())
     }
 
     private val cachedLocation = intArrayOf(0, 0)
@@ -147,6 +147,12 @@ abstract class KeyView(ctx: Context, val theme: Theme, val def: KeyDef.Appearanc
                 Variant.Alternative -> theme.altKeyBackgroundColor
                 Variant.Accent -> theme.accentKeyBackgroundColor
             }
+            val frame = def.frame
+            if (frame != null) {
+                appearanceView.background = frameDrawable(frame, bkgColor)
+                setupPressHighlight()
+                return
+            }
             val borderOrShadowWidth = dp(1)
             // background: key border
             appearanceView.background = if (borderStroke) borderedKeyBackgroundDrawable(
@@ -168,6 +174,14 @@ abstract class KeyView(ctx: Context, val theme: Theme, val def: KeyDef.Appearanc
     }
 
     fun applyLayoutMetrics(hMarginPx: Int, vMarginPx: Int, radiusPx: Float) {
+        if (def.frame != null) {
+            if (!isPill && radius != radiusPx) {
+                radius = radiusPx
+                applyBackgroundAndHighlight()
+            }
+            onMarginsUpdated()
+            return
+        }
         val targetH = if (!def.margin) 0 else if (hasExplicitMarginOverride) hMargin else hMarginPx
         val targetV = if (!def.margin) 0 else if (hasExplicitMarginOverride) vMargin else vMarginPx
         val targetR = if (isPill) dp(100f) else radiusPx
@@ -192,7 +206,7 @@ abstract class KeyView(ctx: Context, val theme: Theme, val def: KeyDef.Appearanc
                 // ripple should be masked with an opaque color
                 mask ?: highlightMaskDrawable(Color.WHITE)
             )
-        } else if (bordered && borderStroke) {
+        } else if (bordered && borderStroke && def.frame == null) {
             StateListDrawable().apply {
                 addState(
                     intArrayOf(android.R.attr.state_pressed),
@@ -213,7 +227,13 @@ abstract class KeyView(ctx: Context, val theme: Theme, val def: KeyDef.Appearanc
         }
     }
 
+    private fun frameDrawable(f: KeyFrame, @ColorInt color: Int): Drawable = frameDrawable(
+        dp(f.left).roundToInt(), dp(f.top).roundToInt(), dp(f.right).roundToInt(), dp(f.bottom).roundToInt(),
+        radius, f.corners, color
+    )
+
     private fun highlightMaskDrawable(@ColorInt color: Int): Drawable {
+        def.frame?.let { return frameDrawable(it, color) }
         return if (bordered) insetRadiusDrawable(hMargin, vMargin, radius, color)
         else InsetDrawable(ColorDrawable(color), hMargin, vMargin, hMargin, vMargin)
     }
@@ -325,7 +345,7 @@ open class TextKeyView(ctx: Context, theme: Theme, def: KeyDef.Appearance.Text) 
 
     /** A tiny dot right after the label (used as a subtle signature on the space bar) */
     fun setSignatureDot(@ColorInt color: Int?, sizeDp: Float = 3f) {
-        if (color == null) {
+        if (color == null || (def as? KeyDef.Appearance.ImageText)?.iconOnly == true) {
             signatureDot?.visibility = View.GONE
             return
         }
@@ -345,6 +365,8 @@ open class TextKeyView(ctx: Context, theme: Theme, def: KeyDef.Appearance.Text) 
         dot.visibility = View.VISIBLE
     }
 }
+
+private val KeyDef.Appearance.ImageText.iconOnly get() = iconOnlyDp > 0
 
 @SuppressLint("ViewConstructor")
 class AltTextKeyView(ctx: Context, theme: Theme, def: KeyDef.Appearance.AltText) :
@@ -366,10 +388,20 @@ class AltTextKeyView(ctx: Context, theme: Theme, def: KeyDef.Appearance.AltText)
         )
     }
 
+    /** 用户给下滑指定的动作（「复制」等），比数字宽，单独排版以免压到字母 */
+    private var actionHint = false
+
     init {
         appearanceView.apply {
             add(altText, lParams(wrapContent, wrapContent))
         }
+        applyLayout(resources.configuration.orientation)
+    }
+
+    fun setHint(text: String, action: Boolean) {
+        altText.text = text
+        if (action == actionHint) return
+        actionHint = action
         applyLayout(resources.configuration.orientation)
     }
 
@@ -384,16 +416,20 @@ class AltTextKeyView(ctx: Context, theme: Theme, def: KeyDef.Appearance.AltText)
             topToTop = parentId
             bottomToBottom = parentId
             // 给右上角数字提示留出安全间距，避免开启大写锁定时与大写字母（如 Q/W/O/U）撞在一起
-            verticalBias = if (hasDigitHint) 0.57f else 0.5f
+            verticalBias = when {
+                actionHint -> 0.65f
+                hasDigitHint -> 0.57f
+                else -> 0.5f
+            }
         }
         // Gboard style: only show digit hints (number row); symbols stay reachable by swipe / long press
-        altText.visibility = if (hasDigitHint) View.VISIBLE else View.GONE
-        altText.setTextSize(TypedValue.COMPLEX_UNIT_DIP, 10.5f)
+        altText.visibility = if (hasDigitHint || actionHint) View.VISIBLE else View.GONE
+        altText.setTextSize(TypedValue.COMPLEX_UNIT_DIP, if (actionHint) 8.5f else 10.5f)
         altText.updateLayoutParams<ConstraintLayout.LayoutParams> {
             // reset
             bottomToBottom = unset; bottomMargin = 0
             // set
-            topToTop = parentId; topMargin = vMargin + dp(1.5f).toInt()
+            topToTop = parentId; topMargin = vMargin + if (actionHint) 0 else dp(1.5f).toInt()
             leftToLeft = unset
             rightToRight = parentId; rightMargin = hMargin + dp(4)
         }
@@ -435,6 +471,10 @@ class AltTextKeyView(ctx: Context, theme: Theme, def: KeyDef.Appearance.AltText)
     }
 
     private fun applyLayout(orientation: Int) {
+        if (!actionHint && (def as KeyDef.Appearance.AltText).altText.isEmpty()) {
+            applyNoAltTextPosition()
+            return
+        }
         when (ThemeManager.prefs.punctuationPosition.getValue()) {
             PunctuationPosition.Bottom -> if (isLandscapeFor(orientation)) {
                 applyTopRightAltTextPosition()
@@ -494,13 +534,23 @@ private fun ImageView.configure(theme: Theme, @DrawableRes src: Int, variant: Va
 }
 
 @SuppressLint("ViewConstructor")
-class ImageTextKeyView(ctx: Context, theme: Theme, def: KeyDef.Appearance.ImageText) :
-    TextKeyView(ctx, theme, def) {
+class ImageTextKeyView(ctx: Context, theme: Theme, private val imageDef: KeyDef.Appearance.ImageText) :
+    TextKeyView(ctx, theme, imageDef) {
     val img = imageView {
-        configure(theme, def.src, def.variant)
+        configure(theme, imageDef.src, imageDef.variant)
     }
 
     init {
+        if (imageDef.iconOnly) {
+            val size = dp(imageDef.iconOnlyDp)
+            appearanceView.apply { add(img, lParams(size, size) { centerInParent() }) }
+            mainText.visibility = View.GONE
+        } else {
+            placeIconAboveText()
+        }
+    }
+
+    private fun placeIconAboveText() {
         appearanceView.apply {
             add(img, lParams(dp(13), dp(13)))
         }
@@ -518,6 +568,7 @@ class ImageTextKeyView(ctx: Context, theme: Theme, def: KeyDef.Appearance.ImageT
     }
 
     private fun updateMargins(orientation: Int) {
+        if (imageDef.iconOnly) return
         if (isLandscapeFor(orientation)) {
             mainText.updateLayoutParams<ConstraintLayout.LayoutParams> {
                 bottomMargin = vMargin + dp(2)

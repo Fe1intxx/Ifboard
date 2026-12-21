@@ -1,54 +1,88 @@
 using System.Windows;
 using System.Windows.Controls;
+using System.Windows.Input;
 using System.Windows.Media;
 using IfboardWin.Services;
 
 namespace IfboardWin;
 
 /// <summary>
-/// 剪贴板同步配对：查看本机配对码 / 输入其他设备的配对码。纯代码构建，沿用暖纸主题资源。
-/// 配对码就是同步的钥匙：只在本窗口里显示，不放进剪贴板（避免进入剪贴板历史或被同步出去）。
+/// 同步配对：查看本机配对信息（配对码 或 配对码@中转地址） / 输入其他设备的配对信息。
+/// 复制时标记为敏感内容，不进入 Windows 剪贴板历史，也不会同步到其他设备。
 /// </summary>
 public sealed class PairingWindow : Window
 {
-    /// <summary>显示配对码（只读）</summary>
-    public static void ShowCode(Window? owner, string code, string? fingerprint)
+    /// <summary>显示配对信息（只读；已有中转地址时自动拼成 配对码@中转地址）</summary>
+    public static void ShowCode(Window? owner, string code, string? fingerprint, string? relayUrl = null)
     {
-        var w = new PairingWindow("本机配对码", owner);
-        w.AddText("在手机「Ifboard 设置 → 剪贴板同步配对 → 输入配对码」里输入下面这串字符。\n它就是同步的钥匙：不要截图分享、不要发给别人。");
-        var box = w.CodeBox(code, readOnly: true);
+        var invite = SyncInvite.Format(code, relayUrl);
+        var hasRelay = invite.Contains('@');
+        var w = new PairingWindow(hasRelay ? "本机配对信息" : "本机配对码", owner);
+        w.AddText(hasRelay
+            ? "在其他设备的「Ifboard → 同步 → 输入配对信息」里粘贴下面这串内容，配对码和中转地址会一次填好。\n它就是同步的钥匙：不要截图分享、不要发给别人。"
+            : "在其他设备的「Ifboard → 同步 → 输入配对信息」里输入下面这串字符。\n它就是同步的钥匙：不要截图分享、不要发给别人。");
+        var box = w.CodeBox(invite, readOnly: true, wide: hasRelay);
         w.AddText($"钥匙指纹：{fingerprint}（各设备显示的指纹相同，才说明配对成功）", muted: true);
-        w.AddButtons(("完成", true, () => w.DialogResult = true));
+        var copyHint = w.AddText("", muted: true);
+        copyHint.Visibility = Visibility.Collapsed;
+
+        void DoCopy()
+        {
+            if (ClipboardSyncService.CopySensitiveText(invite))
+            {
+                copyHint.Text = "已复制（不会记入剪贴板历史，也不会同步到其他设备）";
+                copyHint.Foreground = (Brush)w.FindResource("WpSageBrush");
+            }
+            else
+            {
+                copyHint.Text = "复制失败，请稍后重试或手动抄写";
+                copyHint.Foreground = (Brush)w.FindResource("WpErrorBrush");
+            }
+            copyHint.Visibility = Visibility.Visible;
+        }
+
+        // Ctrl+C 也走敏感复制，避免进剪贴板历史
+        box.CommandBindings.Add(new CommandBinding(
+            ApplicationCommands.Copy,
+            (_, e) => { DoCopy(); e.Handled = true; },
+            (_, e) => { e.CanExecute = true; e.Handled = true; }));
+
+        w.AddButtons(
+            (hasRelay ? "复制配对信息" : "复制配对码", false, DoCopy),
+            ("完成", true, () => w.DialogResult = true));
         w.Loaded += (_, _) => box.Focus();
         w.ShowDialog();
     }
 
-    /// <summary>输入配对码；返回解析后的配对码文本（格式已校验），取消返回 null</summary>
-    public static string? AskCode(Window? owner)
+    /// <summary>输入配对信息（支持 配对码@中转地址 或 仅配对码）；取消返回 null</summary>
+    public static SyncInvite.Parsed? AskInvite(Window? owner)
     {
-        var w = new PairingWindow("输入配对码", owner);
-        w.AddText("在已配对的手机上打开「Ifboard 设置 → 剪贴板同步配对 → 查看本机配对码」，把 24 位配对码输入到这里（不区分大小写，横线可省略）。");
-        var box = w.CodeBox("", readOnly: false);
+        var w = new PairingWindow("输入配对信息", owner);
+        w.AddText("把其他设备上看到的配对信息粘贴到这里：支持「配对码@中转地址」（一次填好两样），也支持只填 24 位配对码（不区分大小写，横线可省略）。");
+        var box = w.CodeBox("", readOnly: false, wide: true);
         var err = w.AddText("", muted: true);
-        string? result = null;
+        SyncInvite.Parsed? result = null;
         w.AddButtons(
+            ("取消", false, () => w.DialogResult = false),
             ("确定", true, () =>
             {
-                if (PairingCode.Parse(box.Text) == null)
+                var parsed = SyncInvite.Parse(box.Text);
+                if (parsed == null)
                 {
-                    err.Text = "格式不对：应为 24 位字母和数字。";
+                    err.Text = SyncInvite.IsDeviceId(box.Text)
+                        ? "这是设备号，不是配对信息。请在那台设备上点「复制配对信息」，再粘贴到这里。"
+                        : "格式不对：应为 24 位配对码，或「配对码@中转地址」。";
                     err.Foreground = (Brush)w.FindResource("WpErrorBrush");
                     return;
                 }
-                result = box.Text;
+                result = parsed;
                 w.DialogResult = true;
-            }),
-            ("取消", false, () => w.DialogResult = false));
+            }));
         w.Loaded += (_, _) => box.Focus();
         return w.ShowDialog() == true ? result : null;
     }
 
-    private readonly StackPanel _panel = new() { Margin = new Thickness(24, 20, 24, 20), MaxWidth = 460 };
+    private readonly StackPanel _panel = new() { Margin = new Thickness(24, 20, 24, 20), MaxWidth = 540 };
 
     private PairingWindow(string title, Window? owner)
     {
@@ -76,28 +110,28 @@ public sealed class PairingWindow : Window
         return t;
     }
 
-    private TextBox CodeBox(string text, bool readOnly)
+    private TextBox CodeBox(string text, bool readOnly, bool wide)
     {
         var box = new TextBox
         {
             Text = text,
             IsReadOnly = readOnly,
-            FontSize = 22,
+            FontSize = wide ? 15 : 21,
             FontFamily = (FontFamily)FindResource("WpMonoFont"),
             HorizontalContentAlignment = HorizontalAlignment.Center,
-            CharacterCasing = CharacterCasing.Upper,
-            MaxLength = 40,
+            MaxLength = 256,
             Margin = new Thickness(0, 4, 0, 12),
-            MinWidth = 400
+            MinWidth = wide ? 460 : 400
         };
         if (TryFindResource("WarmTextBoxStyle") is Style st) box.Style = st;
-        // 配对码只有字母和数字：关掉中文输入法，否则拼音会把字母转成汉字
-        System.Windows.Input.InputMethod.SetIsInputMethodEnabled(box, false);
-        // 只读时禁止复制到剪贴板：配对码不该进入剪贴板历史
+        // 关掉中文输入法，避免拼音把字母转成汉字
+        InputMethod.SetIsInputMethodEnabled(box, false);
         if (readOnly)
         {
-            box.CommandBindings.Add(new System.Windows.Input.CommandBinding(System.Windows.Input.ApplicationCommands.Copy, (_, _) => { }, (_, e) => { e.CanExecute = false; e.Handled = true; }));
-            box.CommandBindings.Add(new System.Windows.Input.CommandBinding(System.Windows.Input.ApplicationCommands.Cut, (_, _) => { }, (_, e) => { e.CanExecute = false; e.Handled = true; }));
+            box.CommandBindings.Add(new CommandBinding(
+                ApplicationCommands.Cut,
+                (_, _) => { },
+                (_, e) => { e.CanExecute = false; e.Handled = true; }));
             box.ContextMenu = null;
         }
         _panel.Children.Add(box);
@@ -109,7 +143,13 @@ public sealed class PairingWindow : Window
         var row = new StackPanel { Orientation = Orientation.Horizontal, HorizontalAlignment = HorizontalAlignment.Right };
         foreach (var (text, primary, onClick) in buttons)
         {
-            var b = new Button { Content = text, Margin = new Thickness(10, 0, 0, 0), IsDefault = primary, IsCancel = !primary };
+            var b = new Button
+            {
+                Content = text,
+                Margin = new Thickness(10, 0, 0, 0),
+                IsDefault = primary,
+                IsCancel = text == "取消"
+            };
             if (TryFindResource(primary ? "BrandButtonStyle" : "GhostButtonStyle") is Style s) b.Style = s;
             b.Click += (_, _) => onClick();
             row.Children.Add(b);

@@ -56,7 +56,7 @@ class VoiceInputWindow : InputWindow.ExtendedInputWindow<VoiceInputWindow>() {
     private val language: String
         get() = runCatching {
             val ime = fcitx.runImmediately { inputMethodEntryCached }
-            if (ime.uniqueName.startsWith("keyboard-")) "en-US" else "zh-CN"
+            voiceLanguageOf(ime.uniqueName)
         }.getOrDefault("zh-CN")
 
     private val statusText by lazy {

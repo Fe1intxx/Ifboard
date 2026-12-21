@@ -43,6 +43,9 @@
     </style>
 
     <style name="Theme.Ifboard.AlertDialog" parent="Theme.Material3.DayNight.Dialog.Alert">
+        <item name="android:windowBackground">@drawable/ifb_dialog_background</item>
+        <item name="android:textColorAlertDialogListItem">@color/ifb_text</item>
+        <item name="textColorAlertDialogListItem">@color/ifb_text</item>
         <item name="dialogCornerRadius">24dp</item>
         <item name="colorSurface">@color/ifb_surface</item>
         <item name="colorPrimary">@color/ifb_brand</item>
@@ -65,6 +68,45 @@
 
     <style name="Theme.InputViewTheme" parent="@android:style/Theme.DeviceDefault.Settings" />
 
+    <!-- 键盘上弹出的小菜单：自己定深浅两套颜色。跟随「设备默认」的话，vivo 等系统会把字画成看不清的颜色 -->
+    <style name="KeyboardMenu" />
+
+    <style name="KeyboardMenu.Dark" parent="@android:style/Theme.Material">
+        <item name="android:popupMenuStyle">@style/KeyboardMenu.Dark.Popup</item>
+        <item name="android:contextPopupMenuStyle" tools:targetApi="n">@style/KeyboardMenu.Dark.Popup</item>
+        <item name="android:textAppearanceLargePopupMenu">@style/KeyboardMenu.Dark.Text</item>
+        <item name="android:textAppearanceSmallPopupMenu">@style/KeyboardMenu.Dark.Text</item>
+        <item name="android:textColorPrimary">#FFECE6E3</item>
+        <item name="android:colorForeground">#FFECE6E3</item>
+        <item name="android:colorControlNormal">#FFD8CEC9</item>
+        <item name="android:colorAccent">#FFFFB59A</item>
+    </style>
+    <style name="KeyboardMenu.Dark.Popup" parent="@android:style/Widget.Material.PopupMenu">
+        <item name="android:popupBackground">@drawable/bg_keyboard_menu_dark</item>
+        <item name="android:popupElevation">6dp</item>
+    </style>
+    <style name="KeyboardMenu.Dark.Text" parent="@android:style/TextAppearance.Material.Widget.PopupMenu.Large">
+        <item name="android:textColor">#FFECE6E3</item>
+    </style>
+
+    <style name="KeyboardMenu.Light" parent="@android:style/Theme.Material.Light">
+        <item name="android:popupMenuStyle">@style/KeyboardMenu.Light.Popup</item>
+        <item name="android:contextPopupMenuStyle" tools:targetApi="n">@style/KeyboardMenu.Light.Popup</item>
+        <item name="android:textAppearanceLargePopupMenu">@style/KeyboardMenu.Light.Text</item>
+        <item name="android:textAppearanceSmallPopupMenu">@style/KeyboardMenu.Light.Text</item>
+        <item name="android:textColorPrimary">#FF231A17</item>
+        <item name="android:colorForeground">#FF231A17</item>
+        <item name="android:colorControlNormal">#FF55443D</item>
+        <item name="android:colorAccent">#FF9A4521</item>
+    </style>
+    <style name="KeyboardMenu.Light.Popup" parent="@android:style/Widget.Material.Light.PopupMenu">
+        <item name="android:popupBackground">@drawable/bg_keyboard_menu_light</item>
+        <item name="android:popupElevation">6dp</item>
+    </style>
+    <style name="KeyboardMenu.Light.Text" parent="@android:style/TextAppearance.Material.Widget.PopupMenu.Large">
+        <item name="android:textColor">#FF231A17</item>
+    </style>
+
     <style name="Theme.DialogTheme" parent="@android:style/Theme.DeviceDefault.Light.Dialog" />
 
     <style name="InputViewSnackbarTheme" parent="Theme.MaterialComponents.Light.NoActionBar" />
@@ -75,9 +117,9 @@
         <item name="windowNoTitle">true</item>
     </style>
 
-    <!-- 衬线标题：字重 500，靠字号与字距拉出呼吸感，不用重粗体 -->
+    <!-- 标题：和首页大标题同一种字体，不用重粗体 -->
     <style name="TextAppearance.Ifboard.Title" parent="TextAppearance.Material3.TitleLarge">
-        <item name="android:fontFamily">serif</item>
+        <item name="android:fontFamily">sans-serif</item>
         <item name="android:fontWeight" tools:targetApi="p">500</item>
         <item name="android:textStyle">normal</item>
         <item name="android:textSize">22sp</item>
@@ -86,7 +128,7 @@
     </style>
 
     <style name="TextAppearance.Ifboard.DialogTitle" parent="MaterialAlertDialog.Material3.Title.Text">
-        <item name="android:fontFamily">serif</item>
+        <item name="android:fontFamily">sans-serif</item>
         <item name="android:fontWeight" tools:targetApi="p">500</item>
         <item name="android:textStyle">normal</item>
         <item name="android:textSize">19sp</item>

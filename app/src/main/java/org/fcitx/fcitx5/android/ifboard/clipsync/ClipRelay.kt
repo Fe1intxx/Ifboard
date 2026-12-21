@@ -58,16 +58,27 @@ internal class ClipRelay(
 
         /** 用户填的地址（https://… 或 wss://…，可省略协议）→ 规范化的 wss 基址；不合法返回 null */
         fun normalize(raw: String?): String? {
-            var s = raw?.trim()?.trimEnd('/') ?: return null
-            if (s.isEmpty()) return null
-            s = when {
-                s.startsWith("wss://") || s.startsWith("ws://") -> s
-                s.startsWith("https://") -> "wss://" + s.removePrefix("https://")
-                s.startsWith("http://") -> "ws://" + s.removePrefix("http://")
-                else -> "wss://$s"
+            val s = raw?.trim()?.ifEmpty { null } ?: return null
+            // 输入法会把句首变成大写（Https://），所以不分大小写
+            val scheme = s.substringBefore("://", "").lowercase()
+            val rest = if ("://" in s) s.substringAfter("://") else s
+            val web = when (scheme) {
+                "", "https", "wss" -> "https://$rest"
+                "http", "ws" -> "http://$rest"
+                else -> return null
             }
-            return s.takeIf { it.replaceFirst("ws", "http").toHttpUrlOrNull() != null }
+            val url = web.toHttpUrlOrNull() ?: return null
+            // 不加密的地址只许是局域网里的
+            if (!url.isHttps && !org.fcitx.fcitx5.android.ifboard.IfboardHttp.isLanHost(url.host)) return null
+            // 从浏览器复制时常带着 /health：检查页不是地址的一部分
+            val path = url.encodedPath.trimEnd('/').removeSuffix("/health").trimEnd('/')
+            val host = if (':' in url.host) "[${url.host}]" else url.host
+            val port = if (url.port == okhttp3.HttpUrl.defaultPort(url.scheme)) "" else ":${url.port}"
+            return (if (url.isHttps) "wss://" else "ws://") + host + port + path
         }
+
+        /** 规范化后的地址换成网页用的 https:// 写法 */
+        fun web(normalized: String): String = "http" + normalized.removePrefix("ws")
     }
 
     private class Conn(val endpoint: String) {

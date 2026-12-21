@@ -142,7 +142,7 @@
     <string name="exception_theme_src_image">无法保存主题背景原图片</string>
     <string name="exception_theme_cropped_image">无法保存裁切后的主题背景图片</string>
     <string name="follow_system_day_night_theme">跟随系统夜间模式</string>
-    <string name="follow_system_day_night_theme_summary">覆盖手动主题选择</string>
+    <string name="follow_system_day_night_theme_summary">手机切换深色或浅色时，键盘主题跟着换</string>
     <string name="light_mode_theme">亮色模式主题</string>
     <string name="dark_mode_theme">暗色模式主题</string>
     <string name="new_theme">新增主题</string>
@@ -165,6 +165,9 @@
     <string name="disable_addon_warn_dep">禁用%1$s</string>
     <string name="disable_addon_warn_optdep">禁用%1$s中的某些功能</string>
     <string name="disable_addon_warn_confirm">确定要禁用它吗？</string>
+    <string name="english_layout">英文键盘布局</string>
+    <string name="english_layout_clearflow">ClearFlow（适合滑行）</string>
+    <string name="english_layout_kasroz">KASROZ（适合滑行）</string>
     <string name="swipe_symbol_behavior">划动输入标点符号及数字</string>
     <string name="swipe_down">下划</string>
     <string name="swipe_up">上划</string>
@@ -198,6 +201,7 @@
     <string name="notification_permission_title">没有通知权限</string>
     <string name="toolbar_num_row_on_password">输入密码时在工具栏上显示数字行</string>
     <string name="space_long_press_behavior">空格键长按行为</string>
+    <string name="space_behavior_move_cursor">上下左右移动光标</string>
     <string name="space_behavior_none">无</string>
     <string name="space_behavior_enumerate">轮换输入法</string>
     <string name="space_behavior_activate">在当前输入法和第一个输入法之间切换</string>
@@ -208,6 +212,10 @@
     <string name="horizontal_candidate_auto_fill">按需填充宽度</string>
     <string name="horizontal_candidate_always_fill">总是填充宽度</string>
     <string name="inline_suggestions">显示内嵌自动填充建议</string>
+    <string name="ifb_inline_suggestions_compact">把自动填充缩成一个图标</string>
+    <string name="ifb_inline_suggestions_place">自动填充图标顶替哪个按钮</string>
+    <string name="ifb_autofill_place_next_to_voice">语音键左边第一个</string>
+    <string name="ifb_autofill_place_voice_key">语音键</string>
     <string name="delete_all_except_pinned">要删除所有未置顶条目吗？</string>
     <string name="num_items_deleted">已删除 %1$d 项</string>
     <string name="delete_theme">删除主题</string>
@@ -345,4 +353,20 @@
     <string name="floating_keyboard">悬浮键盘</string>
     <string name="floating_keyboard_summary">切换为可自由拖动的圆角悬浮窗口（仅系统支持跨窗口模糊时呈现高斯模糊液态玻璃效果）</string>
     <string name="dock_keyboard">贴回底部</string>
+    <string name="ifb_swipe_distance">下滑要滑多远</string>
+    <string name="ifb_smart_target">盲打纠正</string>
+    <string name="ifb_glide_sensitivity">滑行输入触发灵敏度</string>
+    <string name="ifb_level_off">关闭</string>
+    <string name="ifb_level_low">低</string>
+    <string name="ifb_level_standard">标准</string>
+    <string name="ifb_level_high">高</string>
+    <string name="ifb_level_strong">强</string>
+    <string name="ifb_level_short">短</string>
+    <string name="ifb_level_long">长</string>
+    <string name="ifb_tablet_cursor_pad">双指滑动移动光标</string>
+    <string name="ifb_tablet_split">左右分体键盘</string>
+    <string name="ifb_tablet_split_gesture">双指拉开分体、捏拢合并</string>
+    <string name="ifb_tablet_split_gap">中间空多宽</string>
+    <string name="ifb_two_finger_sensitivity">双指手势灵敏度</string>
+    <string name="ifb_cat_tablet">平板</string>
 </resources>

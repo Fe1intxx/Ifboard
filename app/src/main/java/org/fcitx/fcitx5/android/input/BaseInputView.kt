@@ -81,10 +81,11 @@ abstract class BaseInputView(
             val actions = fcitx.runOnReady { getCandidateActions(idx) }
             if (actions.isEmpty()) return@launch
             InputFeedbacks.hapticFeedback(view, longPress = true)
-            candidateActionMenu = PopupMenu(themedContext, view).apply {
+            val menuContext = service.keyboardMenuContext()
+            candidateActionMenu = KeyboardPopupMenu(service, view).apply {
                 menu.add(buildSpannedString {
                     bold {
-                        color(context.styledColorCompat(android.R.attr.colorAccent)) {
+                        color(menuContext.styledColorCompat(android.R.attr.colorAccent)) {
                             append(text)
                         }
                     }

@@ -58,6 +58,9 @@ open class CustomGestureView(ctx: Context) : FrameLayout(ctx) {
     var longPressEnabled = false
     private var longPressJob: Job? = null
 
+    /** 长按触发以后继续派发滑动（空格当触控板用） */
+    var dragAfterLongPress = false
+
     @Volatile
     var longPressFeedbackEnabled = true
 
@@ -96,6 +99,11 @@ open class CustomGestureView(ctx: Context) : FrameLayout(ctx) {
 
     private val touchSlop: Float = ViewConfiguration.get(ctx).scaledTouchSlop.toFloat()
 
+    /** 手指滑出按键、但离按下的位置没超过这么远时，仍算点按（像素） */
+    var tapSlack = 0f
+    private var downX = 0f
+    private var downY = 0f
+
     init {
         // disable system sound effect and haptic feedback
         isSoundEffectsEnabled = false
@@ -116,6 +124,34 @@ open class CustomGestureView(ctx: Context) : FrameLayout(ctx) {
                 y < (height + touchSlop)
     }
 
+    /** 第二根手指紧跟着落下，多半是双指手势：先别弹长按气泡，也别开始连删 */
+    fun cancelPendingLongPress() {
+        longPressJob?.cancel()
+        longPressJob = null
+        repeatJob?.cancel()
+        repeatJob = null
+    }
+
+    /** 已经提前按松手处理过，这根手指之后的动作都不算 */
+    private var releasedEarly = false
+
+    /**
+     * 后按下的键先松手了：把还按着的这个键先上屏，字母顺序才和按下的先后一致。
+     * 正在长按、滑动的不算，返回 false。
+     */
+    fun releaseEarly(): Boolean {
+        if (!isPressed || releasedEarly || longPressTriggered || repeatStarted || swipeRepeatTriggered || gestureConsumed) return false
+        if (swipeTotalX != 0 || swipeTotalY != 0) return false
+        if (touchMovedOutside && kotlin.math.hypot(swipeLastX - downX, swipeLastY - downY) > tapSlack) return false
+        lastGestureCancelled = false
+        isPressed = false
+        dispatchGestureEvent(GestureType.Up, downX, downY)
+        resetState()
+        releasedEarly = true
+        performClick()
+        return true
+    }
+
     private fun resetState() {
         touchMovedOutside = false
         if (longPressEnabled) {
@@ -128,7 +164,7 @@ open class CustomGestureView(ctx: Context) : FrameLayout(ctx) {
             repeatJob?.cancel()
             repeatJob = null
         }
-        if (swipeEnabled) {
+        if (swipeEnabled || dragAfterLongPress) {
             if (swipeRepeatEnabled) {
                 swipeRepeatTriggered = false
             }
@@ -145,6 +181,11 @@ open class CustomGestureView(ctx: Context) : FrameLayout(ctx) {
     override fun onTouchEvent(event: MotionEvent): Boolean {
         val x = event.x
         val y = event.y
+        if (releasedEarly) {
+            if (event.actionMasked == MotionEvent.ACTION_UP || event.actionMasked == MotionEvent.ACTION_CANCEL) releasedEarly = false
+            if (event.actionMasked != MotionEvent.ACTION_DOWN) return true
+            releasedEarly = false
+        }
         when (event.actionMasked) {
             MotionEvent.ACTION_DOWN -> {
                 if (!isEnabled) return false
@@ -161,6 +202,10 @@ open class CustomGestureView(ctx: Context) : FrameLayout(ctx) {
                             InputFeedbacks.hapticFeedback(this@CustomGestureView, true)
                         }
                         longPressTriggered = performLongClick()
+                        if (dragAfterLongPress) {
+                            swipeXUnconsumed = 0f
+                            swipeYUnconsumed = 0f
+                        }
                     }
                 }
                 if (repeatEnabled) {
@@ -177,17 +222,18 @@ open class CustomGestureView(ctx: Context) : FrameLayout(ctx) {
                         }
                     }
                 }
-                if (swipeEnabled) {
-                    swipeLastX = x
-                    swipeLastY = y
-                }
+                swipeLastX = x
+                swipeLastY = y
+                downX = x
+                downY = y
             }
             MotionEvent.ACTION_UP -> {
                 lastGestureCancelled = false
                 isPressed = false
                 InputFeedbacks.hapticFeedback(this, longPress = true, keyUp = true)
                 dispatchGestureEvent(GestureType.Up, event.x, event.y)
-                val shouldPerformClick = !(touchMovedOutside ||
+                val slipped = touchMovedOutside && kotlin.math.hypot(x - downX, y - downY) > tapSlack
+                val shouldPerformClick = !(slipped ||
                         longPressTriggered ||
                         repeatStarted ||
                         swipeRepeatTriggered ||
@@ -227,7 +273,12 @@ open class CustomGestureView(ctx: Context) : FrameLayout(ctx) {
                         isPressed = false
                     }
                 }
-                if (!swipeEnabled || longPressTriggered || repeatStarted) return true
+                val dragging = longPressTriggered && dragAfterLongPress
+                if (!dragging && (!swipeEnabled || longPressTriggered || repeatStarted)) {
+                    swipeLastX = x
+                    swipeLastY = y
+                    return true
+                }
                 val countX = consumeSwipe(x, SwipeAxis.X)
                 val countY = consumeSwipe(y, SwipeAxis.Y)
                 dispatchGestureEvent(GestureType.Move, x, y, countX, countY)

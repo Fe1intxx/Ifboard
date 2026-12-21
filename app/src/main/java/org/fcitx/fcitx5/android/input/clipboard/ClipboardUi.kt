@@ -5,8 +5,16 @@
 package org.fcitx.fcitx5.android.input.clipboard
 
 import android.content.Context
+import android.content.res.ColorStateList
+import android.graphics.Color
+import android.graphics.drawable.GradientDrawable
+import android.graphics.drawable.RippleDrawable
+import android.text.TextUtils
+import android.view.Gravity
 import android.view.View
+import android.widget.TextView
 import android.widget.ViewAnimator
+import androidx.core.graphics.ColorUtils
 import androidx.transition.Fade
 import androidx.transition.TransitionManager
 import org.fcitx.fcitx5.android.R
@@ -21,11 +29,12 @@ import splitties.views.dsl.coordinatorlayout.coordinatorLayout
 import splitties.views.dsl.coordinatorlayout.defaultLParams
 import splitties.views.dsl.core.Ui
 import splitties.views.dsl.core.add
-import splitties.views.dsl.core.wrapContent
 import splitties.views.dsl.core.horizontalLayout
 import splitties.views.dsl.core.lParams
 import splitties.views.dsl.core.matchParent
+import splitties.views.dsl.core.verticalLayout
 import splitties.views.dsl.core.view
+import splitties.views.dsl.core.wrapContent
 import splitties.views.dsl.recyclerview.recyclerView
 import timber.log.Timber
 
@@ -71,22 +80,63 @@ class ClipboardUi(override val ctx: Context, private val theme: Theme) : Ui {
     private val keyBorder by ThemeManager.prefs.keyBorder
     private val disableAnimation by AppPrefs.getInstance().advanced.disableAnimation
 
+    private val syncDotDrawable = GradientDrawable().apply {
+        shape = GradientDrawable.OVAL
+        setColor(theme.altKeyTextColor)
+    }
+
+    private val syncChipText = TextView(ctx).apply {
+        textSize = 11f
+        maxLines = 1
+        ellipsize = TextUtils.TruncateAt.END
+        includeFontPadding = false
+        setTextColor(theme.altKeyTextColor)
+    }
+
+    /** 标题右边的连接信息：圆点 + 一句话，点一下立即同步 */
+    val syncChip = horizontalLayout {
+        gravity = Gravity.CENTER_VERTICAL
+        isClickable = true
+        isFocusable = true
+        val shape = GradientDrawable().apply {
+            cornerRadius = dp(12).toFloat()
+            setColor(ColorUtils.setAlphaComponent(theme.altKeyTextColor, 22))
+        }
+        background = RippleDrawable(
+            ColorStateList.valueOf(ColorUtils.setAlphaComponent(theme.keyTextColor, 36)), shape, null
+        )
+        setPadding(dp(8), dp(5), dp(9), dp(5))
+        add(View(ctx).apply { background = syncDotDrawable }, lParams(dp(6), dp(6)) {
+            marginEnd = dp(5)
+        })
+        add(syncChipText, lParams(wrapContent, wrapContent))
+        visibility = View.GONE
+    }
+
+    private val contentColumn = verticalLayout {
+        add(viewAnimator, lParams(matchParent, 0) { weight = 1f })
+    }
+
     override val root = coordinatorLayout {
         if (!keyBorder) {
             backgroundColor = theme.barColor
         }
-        add(viewAnimator, defaultLParams(matchParent, matchParent))
+        add(contentColumn, defaultLParams(matchParent, matchParent))
     }
 
     val deleteAllButton = ToolButton(ctx, R.drawable.ic_baseline_delete_sweep_24, theme).apply {
         contentDescription = ctx.getString(R.string.delete_all)
     }
 
+    val moreButton = ToolButton(ctx, R.drawable.ic_baseline_more_horiz_24, theme).apply {
+        contentDescription = "更多选项"
+    }
+
     // Gboard style: clipboard on/off switch next to the action button
     val listeningSwitch = android.widget.Switch(ctx).apply {
-        val isLightTheme = androidx.core.graphics.ColorUtils.calculateLuminance(theme.keyTextColor) < 0.5
+        val isLightTheme = ColorUtils.calculateLuminance(theme.keyTextColor) < 0.5
         val uncheckedTrack = if (isLightTheme) 0xFFD4CBC0.toInt() else 0xFF54534D.toInt()
-        val thumbColor = if (isLightTheme) android.graphics.Color.WHITE else 0xFFFAF9F5.toInt()
+        val thumbColor = if (isLightTheme) Color.WHITE else 0xFFFAF9F5.toInt()
         org.fcitx.fcitx5.android.ui.common.WarmPaperUi.applyPillSwitchDrawables(
             this,
             activeTrackColor = theme.genericActiveBackgroundColor,
@@ -97,9 +147,21 @@ class ClipboardUi(override val ctx: Context, private val theme: Theme) : Ui {
     }
 
     val extension = horizontalLayout {
-        gravity = android.view.Gravity.CENTER_VERTICAL
+        gravity = Gravity.CENTER_VERTICAL
         add(listeningSwitch, lParams(wrapContent, dp(40)))
         add(deleteAllButton, lParams(dp(40), dp(40)))
+        add(moreButton, lParams(dp(40), dp(40)))
+    }
+
+    fun renderSyncChip(display: ClipboardSyncBarState.Display) {
+        syncChip.visibility = if (display.visible) View.VISIBLE else View.GONE
+        if (!display.visible) return
+        syncChipText.text = display.statusText
+        syncChip.contentDescription = "同步：${display.statusText}。点按立即同步"
+        syncDotDrawable.setColor(
+            if (display.active) 0xFF4C9A6A.toInt()
+            else ColorUtils.setAlphaComponent(theme.altKeyTextColor, 120)
+        )
     }
 
     private fun setDeleteButtonShown(enabled: Boolean) {

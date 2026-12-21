@@ -8,19 +8,20 @@ package org.fcitx.fcitx5.android.input.candidates.horizontal
 import android.content.res.Configuration
 import android.graphics.drawable.ShapeDrawable
 import android.graphics.drawable.shapes.RectShape
-import androidx.core.view.updateLayoutParams
 import androidx.recyclerview.widget.RecyclerView
-import com.google.android.flexbox.FlexboxLayoutManager
 import kotlinx.coroutines.channels.BufferOverflow
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.asSharedFlow
 import org.fcitx.fcitx5.android.R
 import org.fcitx.fcitx5.android.core.FcitxEvent
 import org.fcitx.fcitx5.android.core.FormattedText
+import org.fcitx.fcitx5.android.input.LocalLayout
+import org.fcitx.fcitx5.android.input.keyboard.TextKeyboard
 import org.fcitx.fcitx5.android.input.keyboard.TypoCorrector
 import org.fcitx.fcitx5.android.input.keyboard.GlideAlternates
 import org.fcitx.fcitx5.android.input.keyboard.GlideTyping
 import org.fcitx.fcitx5.android.input.keyboard.GboardSpell
+import org.fcitx.fcitx5.android.input.keyboard.KeyboardCatalog
 import org.fcitx.fcitx5.android.ifboard.WordLearner
 import org.fcitx.fcitx5.android.core.InputMethodEntry
 import org.fcitx.fcitx5.android.core.CandidateWord
@@ -66,18 +67,6 @@ class HorizontalCandidateComponent :
             }
         }
 
-    private var layoutMinWidth = 0
-    private var layoutFlexGrow = 1f
-
-    /**
-     * (for [HorizontalCandidateMode.AutoFillWidth] only)
-     * Second layout pass is needed when:
-     * [^1] total candidates count < maxSpanCount && [^2] RecyclerView cannot display all of them
-     * In that case, displayed candidates should be stretched evenly (by setting flexGrow to 1.0f).
-     */
-    private var secondLayoutPassNeeded = false
-    private var secondLayoutPassDone = false
-
     // Since expanded candidate window is created once the expand button was clicked,
     // we need to replay the last offset
     private val _expandedCandidateOffset = MutableSharedFlow<Int>(
@@ -99,10 +88,6 @@ class HorizontalCandidateComponent :
         object : HorizontalCandidateViewAdapter(theme) {
             override fun onBindViewHolder(holder: CandidateViewHolder, position: Int) {
                 super.onBindViewHolder(holder, position)
-                holder.itemView.updateLayoutParams<FlexboxLayoutManager.LayoutParams> {
-                    minWidth = layoutMinWidth
-                    flexGrow = layoutFlexGrow
-                }
                 holder.itemView.setOnClickListener {
                     val engineIndex = engineIdx.getOrElse(holder.idx) { holder.idx }
                     if (engineIndex >= 0) {
@@ -159,33 +144,19 @@ class HorizontalCandidateComponent :
         }
     }
 
-    val layoutManager: FlexboxLayoutManager by lazy {
-        object : FlexboxLayoutManager(context) {
-            override fun canScrollVertically() = false
-            override fun canScrollHorizontally() = false
-            override fun onLayoutCompleted(state: RecyclerView.State) {
-                super.onLayoutCompleted(state)
-                val cnt = this.childCount
-                if (secondLayoutPassNeeded) {
-                    if (cnt < adapter.candidates.size) {
-                        // [^2] RecyclerView can't display all candidates
-                        // update LayoutParams in onLayoutCompleted would trigger another
-                        // onLayoutCompleted, skip the second one to avoid infinite loop
-                        if (secondLayoutPassDone) return
-                        secondLayoutPassDone = true
-                        for (i in 0 until cnt) {
-                            getChildAt(i)!!.updateLayoutParams<LayoutParams> {
-                                flexGrow = 1f
-                            }
-                        }
-                    } else {
-                        secondLayoutPassNeeded = false
-                    }
-                }
-                refreshExpanded(cnt)
+    private val layoutManager by lazy {
+        object : CandidateRowLayoutManager() {
+            override fun minItemWidth() =
+                if (fillStyle == AutoFillWidth) width / maxSpanCountPref.getValue() - dividerDrawable.intrinsicWidth else 0
+
+            override fun stretch(allFit: Boolean) = when (fillStyle) {
+                NeverFillWidth -> false
+                AlwaysFillWidth -> true
+                // 候选少又全摆得下时靠左排，不拉宽
+                AutoFillWidth -> !allFit || adapter.candidates.size >= maxSpanCountPref.getValue()
             }
-            // no need to override `generate{,Default}LayoutParams`, because HorizontalCandidateViewAdapter
-            // guarantees ViewHolder's layoutParams to be `FlexboxLayoutManager.LayoutParams`
+
+            override fun onRowLaidOut(count: Int) = refreshExpanded(count)
         }
     }
 
@@ -200,16 +171,37 @@ class HorizontalCandidateComponent :
 
     override val view by lazy {
         object : RecyclerView(context) {
-            override fun onSizeChanged(w: Int, h: Int, oldw: Int, oldh: Int) {
-                super.onSizeChanged(w, h, oldw, oldh)
-                if (fillStyle == AutoFillWidth) {
-                    val maxSpanCount = maxSpanCountPref.getValue()
-                    layoutMinWidth = w / maxSpanCount - dividerDrawable.intrinsicWidth
-                }
+            private var laying = false
+            // 大小由候选栏定死，换候选时只重排自己（见 LocalLayout）
+            private val local = LocalLayout(this) {
+                measure(
+                    MeasureSpec.makeMeasureSpec(width, MeasureSpec.EXACTLY),
+                    MeasureSpec.makeMeasureSpec(height, MeasureSpec.EXACTLY)
+                )
+                layout(left, top, right, bottom)
+            }
+
+            override fun requestLayout() {
+                // 父类构造时就会调用 requestLayout，那时 local 还没建好；判空会被 R8 当成多余的删掉，所以先看有没有挂到界面上
+                if (laying || !isAttachedToWindow || !local.request()) super.requestLayout()
+            }
+
+            override fun onLayout(changed: Boolean, l: Int, t: Int, r: Int, b: Int) {
+                laying = true
+                super.onLayout(changed, l, t, r, b)
+                laying = false
+            }
+
+            override fun onDetachedFromWindow() {
+                local.cancel()
+                super.onDetachedFromWindow()
             }
         }.apply {
             id = R.id.candidate_view
             itemAnimator = null
+            setHasFixedSize(true)
+            // 每按一个键整排候选都会换掉，回收池默认只留 5 个格子，不够一排
+            recycledViewPool.setMaxRecycledViews(0, 24)
             adapter = this@HorizontalCandidateComponent.adapter
             layoutManager = this@HorizontalCandidateComponent.layoutManager
             addItemDecoration(FlexboxVerticalDecoration(dividerDrawable))
@@ -251,13 +243,11 @@ class HorizontalCandidateComponent :
     }
 
     override fun onImeUpdate(ime: InputMethodEntry) {
-        english = ime.uniqueName.startsWith("keyboard-")
+        english = KeyboardCatalog.isEnglish(ime.uniqueName)
         if (english) WordLearner.prepare(context)
         // 邻键纠错覆盖 Rime 的小鹤双拼与全拼（其他双拼方案没有对应词典），与 TextKeyboard.glideMode 的判定一致
-        typoCorrection = ime.uniqueName == "rime" && ime.subMode.run {
-            val s = "$name $label"
-            s.contains("小鹤") || s.contains("flypy", ignoreCase = true) || !s.contains("双拼")
-        }
+        typoCorrection = ime.uniqueName == "rime" &&
+            TextKeyboard.rimeGlideMode(ime.subMode.run { "$name $label" }) != null
         primaryCorrectionWord = null
         if (!typoCorrection) TypoCorrector.clear()
         if (!english) spell.close()
@@ -388,28 +378,8 @@ class HorizontalCandidateComponent :
     }
 
     private fun show(candidates: Array<CandidateWord>, total: Int) {
-        val maxSpanCount = maxSpanCountPref.getValue()
-        when (fillStyle) {
-            NeverFillWidth -> {
-                layoutMinWidth = 0
-                layoutFlexGrow = 0f
-                secondLayoutPassNeeded = false
-            }
-            AutoFillWidth -> {
-                layoutMinWidth = view.width / maxSpanCount - dividerDrawable.intrinsicWidth
-                layoutFlexGrow = if (candidates.size < maxSpanCount) 0f else 1f
-                // [^1] total candidates count < maxSpanCount
-                secondLayoutPassNeeded = candidates.size < maxSpanCount
-                secondLayoutPassDone = false
-            }
-            AlwaysFillWidth -> {
-                layoutMinWidth = 0
-                layoutFlexGrow = 1f
-                secondLayoutPassNeeded = false
-            }
-        }
         adapter.updateCandidates(candidates, total)
-        // not sure why empty candidates won't trigger `FlexboxLayoutManager#onLayoutCompleted()`
+        // 没有候选时不会走到布局
         if (candidates.isEmpty()) {
             refreshExpanded(0)
         }

@@ -93,7 +93,7 @@ object PairingCode {
 
     /** 解析失败（长度不对、含非法字符）返回 null */
     fun parse(input: String): ByteArray? {
-        val s = input.uppercase().filter { !it.isWhitespace() && it != '-' }
+        val s = SyncInvite.clean(input).uppercase().filter { !it.isWhitespace() && it != '-' }
             .map { c -> when (c) { 'O' -> '0'; 'I', 'L' -> '1'; else -> c } }
         if (s.size != LENGTH) return null
         val out = ByteArray(ClipSyncKeys.SECRET_LEN)

@@ -46,6 +46,59 @@ public sealed partial class ClipboardSyncService
         catch { return []; }
     }
 
+    private static long _lastCardReadMs;
+
+    private static string CardStampPath => Path.Combine(Paths.IfboardDataDir, "device-card.txt");
+
+    /// <summary>
+    /// 在 Cloudflare 文件存储里放一张本机的「设备名片」（和其他文件一样加密）：
+    /// 只走云中转、从没在局域网连上过电脑的手机靠它知道电脑的设备号，才能跨网络把文件发过来。
+    /// 内容没变时一周才重写一次。名片目录以下划线开头，词库同步会跳过它。
+    /// </summary>
+    private async Task PublishDeviceCardAsync()
+    {
+        try
+        {
+            using var store = CloudStore.TryCreate();
+            if (store == null) return;
+            var json = System.Text.Json.JsonSerializer.Serialize(new { id = _deviceId, name = DeviceName, plat = "windows", hub = true });
+            var stamp = CloudStore.Sha256Hex(Encoding.UTF8.GetBytes(json));
+            var now = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
+            var lines = File.Exists(CardStampPath) ? File.ReadAllLines(CardStampPath) : [];
+            var fresh = lines.Length >= 2 && lines[0] == stamp && long.TryParse(lines[1], out var t) && now - t < 7L * 24 * 3600 * 1000;
+            if (!fresh)
+            {
+                await store.PutAsync($"_devices/{_deviceId}.json", Encoding.UTF8.GetBytes(json), "application/json", _cts.Token);
+                Directory.CreateDirectory(Paths.IfboardDataDir);
+                File.WriteAllLines(CardStampPath, [stamp, now.ToString()]);
+                Log("device card published");
+            }
+            // 读回只走云中转的手机的名片：传输窗口里才能选到它们
+            if (now - Interlocked.Read(ref _lastCardReadMs) < 30L * 60 * 1000) return;
+            Interlocked.Exchange(ref _lastCardReadMs, now);
+            foreach (var name in await store.ListNamesAsync("_devices", _cts.Token))
+            {
+                if (!name.EndsWith(".json", StringComparison.Ordinal)) continue;
+                var id = name[..^5];
+                if (id == _deviceId || DeviceRegistry.NameOf(id) != null) continue;
+                var blob = await store.GetWithMetaAsync($"_devices/{name}", _cts.Token);
+                if (blob == null) continue;
+                using var doc = System.Text.Json.JsonDocument.Parse(blob.Bytes);
+                var r = doc.RootElement;
+                if (!r.TryGetProperty("id", out var idEl) || idEl.GetString() != id) continue;
+                var plat = r.TryGetProperty("plat", out var p) ? p.GetString() ?? "android" : "android";
+                if (plat == "windows") continue; // 电脑之间不互传
+                var devName = r.TryGetProperty("name", out var n) ? n.GetString() ?? "手机" : "手机";
+                DeviceRegistry.Upsert(id, devName, plat);
+                Log($"device card: learned {plat} device");
+            }
+        }
+        catch (Exception e)
+        {
+            Log("device card: " + e.Message);
+        }
+    }
+
     private void MarkRelayDevice(string? dev)
     {
         if (string.IsNullOrEmpty(dev) || dev == _deviceId || !_relayDevices.TryAdd(dev, 0)) return;
@@ -83,13 +136,23 @@ public sealed partial class ClipboardSyncService
         if (string.IsNullOrEmpty(s)) return null;
         if (s.StartsWith("https://", StringComparison.OrdinalIgnoreCase)) s = "wss://" + s[8..];
         else if (s.StartsWith("http://", StringComparison.OrdinalIgnoreCase)) s = "ws://" + s[7..];
-        else if (!s.StartsWith("wss://", StringComparison.OrdinalIgnoreCase) && !s.StartsWith("ws://", StringComparison.OrdinalIgnoreCase)) s = "wss://" + s;
-        return Uri.TryCreate(s, UriKind.Absolute, out var u) && !string.IsNullOrEmpty(u.Host) ? s : null;
+        else if (!s.StartsWith("wss://", StringComparison.OrdinalIgnoreCase) && !s.StartsWith("ws://", StringComparison.OrdinalIgnoreCase))
+        {
+            if (s.Contains("://", StringComparison.Ordinal)) return null;
+            s = "wss://" + s;
+        }
+        if (!Uri.TryCreate(s, UriKind.Absolute, out var u)) return null;
+        if (u.Scheme is not ("wss" or "ws")) return null;
+        if (string.IsNullOrEmpty(u.Host) || !string.IsNullOrEmpty(u.UserInfo)) return null;
+        if (Uri.CheckHostName(u.Host) == UriHostNameType.Unknown) return null;
+        return s;
     }
 
     private void StartRelay()
     {
-        var b = NormalizeRelayUrl(AppSettingsService.Load().RelayUrl);
+        var settings = AppSettingsService.Load();
+        if (!SyncPolicy.IsCloudflareRelayActive(settings)) return;
+        var b = NormalizeRelayUrl(settings.RelayUrl);
         if (b == null) return;
         _ = Task.Run(() => RelayLoopAsync(b));
     }
@@ -114,6 +177,7 @@ public sealed partial class ClipboardSyncService
                 backoff = TimeSpan.FromSeconds(2);
                 Log("relay connected");
                 KickCf(force: true);
+                _ = Task.Run(PublishDeviceCardAsync);
                 if (_sessions.IsEmpty) SetStatus($"已连接云中转（钥匙 {_keys.Fingerprint}）");
                 var lastRecv = DateTime.UtcNow;
                 _ = Task.Run(async () =>

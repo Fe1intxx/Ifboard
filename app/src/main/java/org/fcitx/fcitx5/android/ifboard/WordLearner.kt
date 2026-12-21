@@ -26,6 +26,7 @@ object WordLearner {
     private const val MIN_SHOW = 2
     private const val MIN_PREFIX = 2
     private const val MIN_PREFIX_MANUAL = 4
+    private const val CASE_WEIGHT = 4
     private const val MAX_WORDS = 3000
     private const val TRIM_HYSTERESIS = 200
     private const val MAX_REMOTE_WORDS = 10_000
@@ -39,8 +40,17 @@ object WordLearner {
             "# mail = someone@example.com\n"
 
     const val BLOCK_HEADER =
-        "# Ifboard 已屏蔽的自学习词（安卓与电脑共用，随设置同步）\n" +
-            "# 每行一个词（不区分大小写），列入后不再补全，也不会再重新学习。\n"
+        "# Ifboard 已屏蔽的词（安卓与电脑共用，随设置同步）\n" +
+            "# 每行一个词（不区分大小写），列入后不再出现在候选里，也不会再重新学习。\n"
+
+    /**
+     * 用户把词表删空时写上的一行。没有它就分不清「故意清空」和「新装、还没有词」：
+     * 前者要同步给别的设备，后者要从云端拿回来。电脑端 LearnLua.ClearedMark 与此一致。
+     */
+    const val CLEARED_MARK = "# （已清空）"
+
+    /** 读改写补全词条和屏蔽表时都要拿着它：页面上的编辑和后台同步不能互相盖掉 */
+    internal val fileLock = Any()
 
     data class LearnedWord(
         val word: String,
@@ -119,11 +129,7 @@ object WordLearner {
             if (k.length >= 4) merged[k] = Cand(k, e.word, e.count)
         }
         remote.forEach { (k, v) ->
-            if (k.length >= 4) {
-                val prev = merged[k]
-                if (prev == null) merged[k] = Cand(k, v.first, v.second)
-                else if (v.second > prev.count) merged[k] = Cand(k, prev.word, v.second)
-            }
+            if (k.length >= 4) merged[k] = mergeRemote(k, merged[k], v)
         }
         val grouped = HashMap<String, ArrayList<Cand>>()
         merged.values.forEach { cand ->
@@ -147,11 +153,7 @@ object WordLearner {
             if (k.length >= 4 && k.startsWith(prefix)) merged[k] = Cand(k, e.word, e.count)
         }
         remote.forEach { (k, v) ->
-            if (k.length >= 4 && k.startsWith(prefix)) {
-                val prev = merged[k]
-                if (prev == null) merged[k] = Cand(k, v.first, v.second)
-                else if (v.second > prev.count) merged[k] = Cand(k, prev.word, v.second)
-            }
+            if (k.length >= 4 && k.startsWith(prefix)) merged[k] = mergeRemote(k, merged[k], v)
         }
         val list = ArrayList<Cand>(merged.size)
         merged.values.forEach { if (it.count >= MIN_SHOW) list.add(it) }
@@ -160,6 +162,26 @@ object WordLearner {
         } else {
             if (list.size > 1) list.sortByDescending { it.count }
             prefixBuckets[prefix] = list
+        }
+    }
+
+    private fun mergeRemote(key: String, local: Cand?, remote: Pair<String, Int>): Cand =
+        if (local == null) Cand(key, remote.first, remote.second)
+        else Cand(key, preferredForm(mapOf(local.word to local.count, remote.first to remote.second)), maxOf(local.count, remote.second))
+
+    /**
+     * 同一个词的几种大小写里该显示哪一种。特意打出来的大写（Ifboard、iPhone）更能说明它本来的写法，
+     * 随手打的小写再多也常常只是图快，所以大写的次数只要有小写的四分之一就用大写。
+     */
+    internal fun preferredForm(forms: Map<String, Int>): String {
+        val (upper, lower) = forms.entries.partition { e -> e.key.any { it.isUpperCase() } }
+        val u = upper.maxByOrNull { it.value }
+        val l = lower.maxByOrNull { it.value }
+        return when {
+            u == null -> l!!.key
+            l == null -> u.key
+            u.value * CASE_WEIGHT >= l.value -> u.key
+            else -> l.key
         }
     }
 
@@ -177,9 +199,24 @@ object WordLearner {
         blocked = if (f.isFile) parseBlocked(runCatching { f.readText() }.getOrDefault("")) else emptySet()
     }
 
+    // 混进文件长度：同一秒里改了两次时，只看修改时间会漏掉第二次
+    private fun manualStampOf(f: File) = if (f.isFile) f.lastModified() xor f.length() else 0L
+
+    /** 同步把词表换成新内容后马上重读，不等 30 秒一次的检查 */
+    internal fun onSynced(file: File) {
+        val d = dir ?: return
+        if (!loaded || !sameDir(d, file.parentFile ?: return)) return
+        handler.post {
+            when (file.name) {
+                MANUAL_FILE -> reloadManual(d, force = true)
+                BLOCK_FILE -> reloadBlocked(d, force = true)
+            }
+        }
+    }
+
     private fun reloadManual(d: File, force: Boolean) {
         val f = File(d, MANUAL_FILE)
-        val stamp = if (f.isFile) f.lastModified() else 0L
+        val stamp = manualStampOf(f)
         if (!force && stamp == manualStamp) return
         manualStamp = stamp
         manual = parseManual(if (f.isFile) f.readText() else "")
@@ -219,7 +256,7 @@ object WordLearner {
     }
 
     private fun parseSyncSnapshots(files: List<File>): HashMap<String, Pair<String, Int>> {
-        val map = HashMap<String, Pair<String, Int>>()
+        val forms = HashMap<String, HashMap<String, Int>>()
         files.forEach { f ->
             runCatching {
                 f.forEachLine { line ->
@@ -229,12 +266,13 @@ object WordLearner {
                     val word = p[1]
                     val c = COUNT_REGEX.find(p[2])?.groupValues?.get(1)?.toIntOrNull() ?: return@forEachLine
                     if (c <= 0) return@forEachLine
-                    val key = word.lowercase()
-                    val prev = map[key]
-                    if (prev == null || c > prev.second) map[key] = word to c
+                    // 各设备的快照互相合并过，同一种写法取最大值，不能相加
+                    forms.getOrPut(word.lowercase()) { HashMap(2) }.merge(word, c, ::maxOf)
                 }
             }
         }
+        val map = HashMap<String, Pair<String, Int>>(forms.size)
+        forms.forEach { (key, f) -> map[key] = preferredForm(f) to f.values.sum() }
         if (map.size > MAX_REMOTE_WORDS) {
             val trimmed = HashMap<String, Pair<String, Int>>(MAX_REMOTE_WORDS)
             map.entries.sortedByDescending { it.value.second }.take(MAX_REMOTE_WORDS).forEach {
@@ -245,13 +283,16 @@ object WordLearner {
         return map
     }
 
-    /** 英文键盘上屏了一个词（空格 / 标点之前的那个词） */
-    fun learn(word: String) {
+    /**
+     * 英文键盘上屏了一个词（空格 / 标点之前的那个词）。
+     * @param sentenceStart 在句首：首字母大写多半是自动加的，不能当成这个词本来的写法
+     */
+    fun learn(word: String, sentenceStart: Boolean = false) {
         if (!learnable(word)) return
         if (word.lowercase() in blocked) return
         handler.post {
             if (!loaded) return@post
-            val added = synchronized(local) { learnLocked(word) }
+            val added = synchronized(local) { learnLocked(word, sentenceStart) }
             if (added) {
                 handler.removeCallbacks(saveTask)
                 handler.postDelayed(saveTask, 3000)
@@ -259,11 +300,13 @@ object WordLearner {
         }
     }
 
-    internal fun learnLocked(word: String): Boolean {
-        if (!learnable(word)) return false
-        val key = word.lowercase()
+    internal fun learnLocked(typed: String, sentenceStart: Boolean = false): Boolean {
+        if (!learnable(typed)) return false
+        val key = typed.lowercase()
         if (key in blocked) return false
         val e = local[key]
+        val autoCapped = sentenceStart && typed.drop(1).none { it.isUpperCase() }
+        val word = if (autoCapped) e?.word ?: remote[key]?.first ?: key else typed
         val newCount: Int
         if (e == null) {
             newCount = 1
@@ -300,6 +343,19 @@ object WordLearner {
     }
 
     /** 自动纠错前问一句：这个词是不是用户自己常打的 */
+    private val tokenRegex = Regex("[A-Za-z0-9][A-Za-z0-9'_@.+-]{2,63}$")
+
+    /** 光标前这一串里有没有数字或符号：引擎不会为它组字，要靠 [completeToken] 来补全 */
+    fun tokenBeforeCursor(before: CharSequence): String? =
+        tokenRegex.find(before)?.value?.takeIf { t -> t.any { !it.isLetter() } }
+
+    /** 已经上屏、含数字或符号的半个词（wang03、someone@ex）还能补全成什么 */
+    fun completeToken(before: CharSequence): Pair<String, List<String>>? {
+        val token = tokenBeforeCursor(before) ?: return null
+        val words = complete(token)
+        return if (words.isEmpty()) null else token to words
+    }
+
     fun isKnown(word: String): Boolean {
         if (!loaded) return false
         val key = word.lowercase()
@@ -384,11 +440,24 @@ object WordLearner {
 
     fun writeManual(ctx: Context, text: String) {
         val f = manualFile(ctx)
-        f.parentFile?.mkdirs()
         val body = text.replace("\r\n", "\n").let { if (it.endsWith("\n")) it else "$it\n" }
-        f.writeText(body)
+        SettingsSync.writeAtomically(f, body.toByteArray(Charsets.UTF_8), 0L)
         manual = parseManual(body)
-        manualStamp = f.lastModified()
+        manualStamp = manualStampOf(f)
+    }
+
+    /**
+     * 把从 [before] 到 [after] 的改动并进磁盘上现在的内容：页面开着时云端同步下来的词不会被盖掉。
+     * 返回写好的全文。
+     */
+    fun applyManualEdit(ctx: Context, before: String, after: String): String = synchronized(fileLock) {
+        var merged = CompletionsStore.merge(before, after, readManual(ctx))
+        // 本来有词（或早就清空过）而现在一条不剩，才算用户清空；打开页面又返回不算
+        if (parseManual(before).isNotEmpty() || CompletionsStore.isCleared(before)) {
+            merged = CompletionsStore.withClearedMark(merged)
+        }
+        writeManual(ctx, merged)
+        merged
     }
 
     fun ensureManualPlaceholder(rimeDir: File) {
@@ -411,6 +480,8 @@ object WordLearner {
         val body = buildString {
             append(BLOCK_HEADER)
             sorted.forEach { append(it).append('\n') }
+            // 这里只在用户改动时写：恢复了最后一个词也要让别的设备知道
+            if (sorted.isEmpty()) append(CLEARED_MARK).append('\n')
         }
         val target = File(rimeDir, BLOCK_FILE)
         SettingsSync.writeAtomically(target, body.toByteArray(Charsets.UTF_8), 0L)
@@ -480,16 +551,7 @@ object WordLearner {
             val s = syncMap[key]
             val count = maxOf(l?.second ?: 0, s?.second ?: 0)
             val word = when {
-                l != null && s != null -> {
-                    val lHasUpper = l.first.any { it.isUpperCase() }
-                    val sHasUpper = s.first.any { it.isUpperCase() }
-                    when {
-                        lHasUpper && !sHasUpper -> l.first
-                        sHasUpper && !lHasUpper -> s.first
-                        l.second >= s.second -> l.first
-                        else -> s.first
-                    }
-                }
+                l != null && s != null -> preferredForm(mapOf(l.first to l.second, s.first to s.second))
                 l != null -> l.first
                 else -> s!!.first
             }
@@ -503,9 +565,7 @@ object WordLearner {
         val keys = words.map { it.trim().lowercase() }.filter { it.isNotEmpty() }.toSet()
         if (keys.isEmpty()) return 0
 
-        val mergedBlocked = HashSet(readBlocked(rimeDir))
-        mergedBlocked.addAll(keys)
-        writeBlocked(rimeDir, mergedBlocked)
+        synchronized(fileLock) { writeBlocked(rimeDir, readBlocked(rimeDir) + keys) }
 
         if (loaded && dir != null && sameDir(dir!!, rimeDir)) {
             val snapshot = synchronized(local) {
@@ -521,6 +581,15 @@ object WordLearner {
             if (changed) writeLocalEntriesToDisk(rimeDir, disk.values)
         }
         return keys.size
+    }
+
+    /** 让忘记过的词重新可以出现、可以再学 */
+    fun unblock(rimeDir: File, word: String): Boolean = synchronized(fileLock) {
+        val now = readBlocked(rimeDir)
+        val key = word.trim().lowercase()
+        if (key !in now) return false
+        writeBlocked(rimeDir, now - key)
+        true
     }
 
     fun clearAllLearned(ctx: Context): Int = clearAllLearned(rimeDir(ctx))

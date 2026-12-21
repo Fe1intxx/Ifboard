@@ -26,6 +26,7 @@ import com.k2fsa.sherpa.onnx.FeatureConfig
 import com.k2fsa.sherpa.onnx.OnlineModelConfig
 import com.k2fsa.sherpa.onnx.OnlineRecognizer
 import com.k2fsa.sherpa.onnx.OnlineRecognizerConfig
+import com.k2fsa.sherpa.onnx.OnlineStream
 import com.k2fsa.sherpa.onnx.OnlineTransducerModelConfig
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -47,10 +48,15 @@ import java.io.File
 import java.io.FileOutputStream
 import java.security.MessageDigest
 import java.util.concurrent.Executors
+import java.util.concurrent.FutureTask
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicInteger
 import kotlin.math.log10
 import kotlin.math.sqrt
+
+/** 上次用离线语音的时间是否在 [window] 毫秒以内（手机时间被往回调过时当作没用过） */
+internal fun voiceUsedRecently(last: Long, now: Long, window: Long) = last > 0 && now - last in 0..window
+
 
 /** 离线语音模型：下载、校验、解压、删除 */
 object OfflineVoiceModel {
@@ -121,7 +127,11 @@ object OfflineVoiceModel {
     fun start(ctx: Context) {
         if (busy) return
         val app = ctx.applicationContext
+        val old = job
+        _state.value = State.Downloading(part(app).length(), SIZE)
         job = FcitxApplication.getInstance().coroutineScope.launch {
+            // 取消后马上重来时等上一次停手，免得两边同时写一个文件
+            old?.join()
             val wakeLock = runCatching {
                 val pm = app.getSystemService(Context.POWER_SERVICE) as? android.os.PowerManager
                 pm?.newWakeLock(android.os.PowerManager.PARTIAL_WAKE_LOCK, "ifboard:voice_dl")?.apply {
@@ -153,11 +163,21 @@ object OfflineVoiceModel {
     }
 
     fun delete(ctx: Context) {
-        if (busy) cancel()
+        val app = ctx.applicationContext
+        val old = job
+        old?.cancel()
         installedCache = false
-        OfflineAsr.releaseAsync(force = true)
-        root(ctx).deleteRecursively()
         _state.value = State.Idle
+        OfflineAsr.stop()
+        // 一百多兆要删一会儿，放到后台；先等下载停手、识别引擎放开文件
+        job = FcitxApplication.getInstance().coroutineScope.launch {
+            withContext(Dispatchers.IO) {
+                runCatching { old?.join() }
+                OfflineAsr.release()
+                root(app).deleteRecursively()
+                installedCache = false
+            }
+        }
     }
 
     private suspend fun download(ctx: Context) = withContext(Dispatchers.IO) {
@@ -269,13 +289,19 @@ object OfflineAsr {
     private const val SAMPLE_RATE = 16000
     /** 键盘收起后多久释放模型内存（约 200 MB） */
     private const val RELEASE_DELAY_MS = 5 * 60_000L
-    private const val PREF_USED = "ifb_offline_voice_used"
+    private const val PREF_LAST_USED = "ifb_offline_voice_last"
+
+    /** 最近用过语音才预先加载模型：模型占约 200 MB 内存，加载一次要几秒处理器时间 */
+    private const val PRELOAD_WITHIN_MS = 6 * 3600_000L
+
+    /** 模型加载期间先录下来的声音最多留多久（100 毫秒一段） */
+    private const val MAX_BACKLOG = 300
 
     @Volatile
     private var preloading = false
 
     @Volatile
-    private var usedCached: Boolean? = null
+    private var lastUsed = -1L
 
     private val releaseToken = AtomicInteger(0)
 
@@ -286,28 +312,28 @@ object OfflineAsr {
         }
     }
 
-    private fun hasUsedOfflineVoice(ctx: Context): Boolean {
-        usedCached?.let { return it }
-        return PreferenceManager.getDefaultSharedPreferences(ctx).getBoolean(PREF_USED, false)
-            .also { usedCached = it }
+    private fun usedRecently(ctx: Context): Boolean {
+        if (lastUsed < 0) {
+            lastUsed = PreferenceManager.getDefaultSharedPreferences(ctx).getLong(PREF_LAST_USED, 0L)
+        }
+        return voiceUsedRecently(lastUsed, System.currentTimeMillis(), PRELOAD_WITHIN_MS)
     }
 
     private fun markUsedOfflineVoice(ctx: Context) {
-        if (usedCached == true) return
-        usedCached = true
-        PreferenceManager.getDefaultSharedPreferences(ctx).edit().putBoolean(PREF_USED, true).apply()
+        lastUsed = System.currentTimeMillis()
+        PreferenceManager.getDefaultSharedPreferences(ctx).edit().putLong(PREF_LAST_USED, lastUsed).apply()
     }
 
     /**
      * 弹出键盘时在后台预先加载模型（首次约 5 秒），按麦克风时就能立即开始听。
-     * 只在用户真正用过离线语音、已下载且开启离线语音时加载，且所有文件探测均在后台线程完成。
+     * 只在最近几小时用过离线语音、已下载且开启离线语音时加载（没预先加载也能马上开始说，见 [loop]），且所有文件探测均在后台线程完成。
      */
     fun preload(ctx: Context) {
         main.removeCallbacks(releaseRunnable)
         releaseToken.incrementAndGet()
         if (recognizer != null || preloading) return
         if (OfflineVoiceModel.installedCachedOrNull() == false) return
-        if (!hasUsedOfflineVoice(ctx) || !OfflineVoiceModel.enabled(ctx)) return
+        if (!usedRecently(ctx) || !OfflineVoiceModel.enabled(ctx)) return
         preloading = true
         val app = ctx.applicationContext
         bgExecutor.execute {
@@ -377,8 +403,12 @@ object OfflineAsr {
         }
     }
 
+    /** 正在用（或刚用完还没退出的）录音线程。停止后它可能还在识别最后一小段，这时不能释放引擎，否则直接闪退 */
+    @Volatile
+    private var recording: Thread? = null
+
     fun start(ctx: Context, listener: Listener) {
-        val prev = worker
+        val prev = recording
         stop()
         main.removeCallbacks(releaseRunnable)
         releaseToken.incrementAndGet()
@@ -389,7 +419,10 @@ object OfflineAsr {
             // 上一段的录音线程最多再读 100 ms 就会退出；等它释放麦克风，避免新录音初始化失败
             runCatching { prev?.join(1000) }
             loop(app, gen, listener)
-        }, "ifb-offline-asr").apply { start() }
+        }, "ifb-offline-asr").also {
+            recording = it
+            it.start()
+        }
     }
 
     /** 停止收音；已说完但还没断句的内容由调用方（上屏的组合文字）处理 */
@@ -416,9 +449,15 @@ object OfflineAsr {
         releaseLocked()
     }
 
-    private fun releaseLocked() = synchronized(lock) {
-        runCatching { recognizer?.release() }
-        recognizer = null
+    private fun releaseLocked() {
+        val last = recording
+        if (last != null && last !== Thread.currentThread()) runCatching { last.join(3000) }
+        synchronized(lock) {
+            // 还没退出，或者这期间又开始说话了：留着，下次停下再放
+            if (recording?.isAlive == true && recording !== Thread.currentThread()) return
+            runCatching { recognizer?.release() }
+            recognizer = null
+        }
     }
 
     private fun load(ctx: Context): OnlineRecognizer = synchronized(lock) {
@@ -459,13 +498,9 @@ object OfflineAsr {
             post { l.onError("需要麦克风权限") }
             return
         }
-        val rec = try {
-            load(ctx)
-        } catch (e: Throwable) {
-            Timber.w(e, "offline asr load failed")
-            post { l.onError("离线语音加载失败：${e.message}") }
-            return
-        }
+        // 模型还没加载好也先开始录音：录下的声音排队，模型一就绪就补识别，用户不必等
+        val loading = FutureTask { load(ctx) }
+        if (recognizer != null) loading.run() else Thread(loading, "ifb-offline-asr-load").start()
         val minBuf = AudioRecord.getMinBufferSize(SAMPLE_RATE, AudioFormat.CHANNEL_IN_MONO, AudioFormat.ENCODING_PCM_16BIT)
         val ar = runCatching {
             AudioRecord(
@@ -478,7 +513,9 @@ object OfflineAsr {
             post { l.onError("麦克风被占用或不可用") }
             return
         }
-        val stream = rec.createStream("")
+        var rec: OnlineRecognizer? = null
+        var stream: OnlineStream? = null
+        val backlog = ArrayDeque<FloatArray>()
         try {
             ar.startRecording()
             post { l.onReady() }
@@ -503,24 +540,44 @@ object OfflineAsr {
                 val db = 20 * log10(sqrt(sum / n).coerceAtLeast(1e-6))
                 val level = ((db + 55) / 4).toFloat().coerceIn(0f, 10f)
                 post { l.onLevel(level) }
-                stream.acceptWaveform(samples, SAMPLE_RATE)
-                while (rec.isReady(stream)) rec.decode(stream)
-                val text = tidy(rec.getResult(stream).text)
-                if (text != last) {
-                    if (firstText == 0L && text.isNotEmpty()) {
-                        firstText = System.currentTimeMillis()
-                        Timber.i("IfboardVoiceT offline first-text +%dms after start", firstText - startMs)
+                backlog.addLast(samples)
+                if (rec == null) {
+                    if (!loading.isDone) {
+                        if (backlog.size > MAX_BACKLOG) backlog.removeFirst()
+                        continue
                     }
-                    last = text
-                    post { l.onPartial(text) }
+                    rec = try {
+                        loading.get()
+                    } catch (e: Throwable) {
+                        val why = e.cause ?: e
+                        Timber.w(why, "offline asr load failed")
+                        post { l.onError("离线语音加载失败：${why.message}") }
+                        break
+                    }
                 }
-                if (rec.isEndpoint(stream)) {
-                    if (text.isNotEmpty()) {
-                        val done = text
-                        post { l.onFinal(done) }
+                val r = rec ?: break
+                val s = stream ?: r.createStream("").also { stream = it }
+                // 一段一段喂：积压里可能有好几句话，每段都要看看是不是说完了一句
+                while (backlog.isNotEmpty() && generation == gen) {
+                    s.acceptWaveform(backlog.removeFirst(), SAMPLE_RATE)
+                    while (r.isReady(s)) r.decode(s)
+                    val text = tidy(r.getResult(s).text)
+                    if (text != last) {
+                        if (firstText == 0L && text.isNotEmpty()) {
+                            firstText = System.currentTimeMillis()
+                            Timber.i("IfboardVoiceT offline first-text +%dms after start", firstText - startMs)
+                        }
+                        last = text
+                        post { l.onPartial(text) }
                     }
-                    rec.reset(stream)
-                    last = ""
+                    if (r.isEndpoint(s)) {
+                        if (text.isNotEmpty()) {
+                            val done = text
+                            post { l.onFinal(done) }
+                        }
+                        r.reset(s)
+                        last = ""
+                    }
                 }
             }
         } catch (e: Throwable) {
@@ -529,7 +586,7 @@ object OfflineAsr {
         } finally {
             runCatching { ar.stop() }
             runCatching { ar.release() }
-            runCatching { stream.release() }
+            runCatching { stream?.release() }
             if (worker === Thread.currentThread()) worker = null
         }
     }

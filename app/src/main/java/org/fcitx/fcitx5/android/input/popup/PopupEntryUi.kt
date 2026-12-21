@@ -26,6 +26,7 @@ class PopupEntryUi(override val ctx: Context, theme: Theme, keyHeight: Int, radi
     var lastShowTime = -1L
 
     val textView = view(::AutoScaleTextView) {
+        fixedSize = true
         textSize = 24f
         gravity = gravityCenter
         setTextColor(theme.popupTextColor)

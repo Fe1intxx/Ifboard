@@ -13,11 +13,14 @@ import org.fcitx.fcitx5.android.core.FcitxAPI
 import org.fcitx.fcitx5.android.core.FcitxKeyMapping
 import org.fcitx.fcitx5.android.daemon.launchOnReady
 import org.fcitx.fcitx5.android.data.prefs.AppPrefs
+import org.fcitx.fcitx5.android.ifboard.JapaneseDict
+import org.fcitx.fcitx5.android.ifboard.WordLearner
 import org.fcitx.fcitx5.android.input.broadcast.PreeditEmptyStateComponent
 import org.fcitx.fcitx5.android.input.candidates.horizontal.HorizontalCandidateComponent
 import org.fcitx.fcitx5.android.input.dependency.context
 import org.fcitx.fcitx5.android.input.dependency.fcitx
 import org.fcitx.fcitx5.android.input.dependency.inputMethodService
+import org.fcitx.fcitx5.android.input.dependency.inputView
 import org.fcitx.fcitx5.android.input.dialog.AddMoreInputMethodsPrompt
 import org.fcitx.fcitx5.android.input.dialog.InputMethodPickerDialog
 import org.fcitx.fcitx5.android.input.keyboard.CommonKeyActionListener.BackspaceSwipeState.Reset
@@ -56,6 +59,7 @@ class CommonKeyActionListener :
     private val preeditState: PreeditEmptyStateComponent by manager.must()
     private val horizontalCandidate: HorizontalCandidateComponent by manager.must()
     private val windowManager: InputWindowManager by manager.must()
+    private val inputView by manager.inputView()
 
     private var lastPickerType by AppPrefs.getInstance().internal.lastPickerType
 
@@ -81,16 +85,78 @@ class CommonKeyActionListener :
         reset()
     }
 
+    /** 正在打的字母加上这个数字 / 符号能接成个人词条（wang + 0）：字母原样上屏并清空组字，返回 true */
+    private suspend fun FcitxAPI.commitRawForCompletion(text: String): Boolean {
+        if (text.length != 1 || text[0] !in "0123456789@._-+" || inputMethodEntryCached.uniqueName != "rime") return false
+        if (!WordLearner.allowedFor(service.currentInputEditorInfo)) return false
+        val raw = inputPanelCached.preedit.toString().ifEmpty { clientPreeditCached.toString() }.filter { it != ' ' }
+        if (raw.isEmpty() || !raw.all { it in 'a'..'z' || it in 'A'..'Z' }) return false
+        if (WordLearner.complete(raw + text).isEmpty()) return false
+        reset()
+        service.lifecycleScope.launch { service.commitText(raw) }
+        return true
+    }
+
     /** 在键盘内展开「切换输入法」面板（不再弹系统对话框） */
     private fun showInputMethodPicker() {
         windowManager.attachWindow(org.fcitx.fcitx5.android.input.dialog.InputMethodSwitchWindow())
     }
 
-    val listener by lazy {
+    private fun onMain(block: () -> Unit) = ContextCompat.getMainExecutor(service).execute(block)
+
+    private fun runSwipeCommand(command: KeySwipeCommand) {
+        fun menu(id: Int) {
+            service.currentInputConnection?.performContextMenuAction(id)
+        }
+        val act = { action: KeyAction -> listener.onKeyAction(action, KeyActionListener.Source.Keyboard) }
+        when (command) {
+            KeySwipeCommand.SelectAll -> menu(android.R.id.selectAll)
+            KeySwipeCommand.Copy -> menu(android.R.id.copy)
+            KeySwipeCommand.Cut -> menu(android.R.id.cut)
+            KeySwipeCommand.Paste -> menu(android.R.id.paste)
+            KeySwipeCommand.Undo -> act(KeyAction.UndoAction)
+            KeySwipeCommand.Redo -> act(KeyAction.RedoAction)
+            KeySwipeCommand.LineStart -> service.sendDownUpKeyEvents(KeyEvent.KEYCODE_MOVE_HOME)
+            KeySwipeCommand.LineEnd -> service.sendDownUpKeyEvents(KeyEvent.KEYCODE_MOVE_END)
+            KeySwipeCommand.DeleteAll -> act(KeyAction.DeleteAllAction)
+            KeySwipeCommand.Clipboard -> act(KeyAction.ClipboardAction)
+            KeySwipeCommand.Emoji -> act(PickerSwitchAction(PickerWindow.Key.Emoji))
+            KeySwipeCommand.TextEditing -> onMain {
+                windowManager.attachWindow(org.fcitx.fcitx5.android.input.editing.TextEditingWindow())
+            }
+            KeySwipeCommand.Voice -> onMain { inputView.voiceBar.start() }
+            KeySwipeCommand.Translate -> onMain { inputView.translatePanel.toggle() }
+            KeySwipeCommand.OneHanded -> onMain { toggleOneHanded() }
+            KeySwipeCommand.Floating -> act(KeyAction.FloatingKeyboardToggleAction)
+            KeySwipeCommand.SwitchInputMethod -> onMain { showInputMethodPicker() }
+            KeySwipeCommand.HideKeyboard -> service.requestHideSelf(0)
+            KeySwipeCommand.Settings -> act(KeyAction.SettingsAction)
+        }
+    }
+
+    private fun toggleOneHanded() {
+        val internal = AppPrefs.getInstance().internal
+        val on = internal.oneHandedMode.getValue() == "off"
+        if (on && kbdPrefs.floatingKeyboard.getValue()) kbdPrefs.floatingKeyboard.setValue(false)
+        internal.oneHandedMode.setValue(
+            if (!on) "off" else internal.oneHandedLastSide.getValue().takeIf { it == "left" } ?: "right"
+        )
+    }
+
+    val listener: KeyActionListener by lazy {
         KeyActionListener { action, _ ->
             when (action) {
                 is FcitxKeyAction -> service.postFcitxJob {
+                    // 字母键下滑出的数字也是按键事件，直接交给引擎会被当成选字
+                    if (commitRawForCompletion(action.act)) {
+                        service.lifecycleScope.launch { service.commitText(action.act) }
+                        return@postFcitxJob
+                    }
                     sendKey(action.act, action.states.states, action.code)
+                    // 日语引擎在松开按键时才给出联想候选
+                    if (inputMethodEntryCached.uniqueName == JapaneseDict.IME) {
+                        sendKey(action.act, action.states.states, action.code, up = true)
+                    }
                 }
                 is SymAction -> when {
                     action.sym.sym == FcitxKeyMapping.FcitxKey_space &&
@@ -107,7 +173,7 @@ class CommonKeyActionListener :
                     }
                 }
                 is CommitAction -> service.postFcitxJob {
-                    commitAndReset()
+                    if (!commitRawForCompletion(action.text)) commitAndReset()
                     service.lifecycleScope.launch { service.commitText(action.text) }
                 }
                 is QuickPhraseAction -> service.postFcitxJob {
@@ -179,6 +245,7 @@ class CommonKeyActionListener :
                     backspaceSwipeState = Stopped
                 }
                 is KeyAction.ClipboardAction -> ContextCompat.getMainExecutor(service).execute {
+                    if (!org.fcitx.fcitx5.android.ifboard.Features.clipboardAvailable) return@execute
                     windowManager.attachWindow(org.fcitx.fcitx5.android.input.clipboard.ClipboardWindow())
                 }
                 is KeyAction.SettingsAction -> org.fcitx.fcitx5.android.utils.AppUtil.launchMain(context)
@@ -193,7 +260,8 @@ class CommonKeyActionListener :
                 }
                 is SpaceLongPressAction -> {
                     when (spaceKeyLongPressBehavior) {
-                        SpaceLongPressBehavior.None -> {}
+                        // 触控板由键盘自己处理（BaseKeyboard）
+                        SpaceLongPressBehavior.None, SpaceLongPressBehavior.MoveCursor -> {}
                         SpaceLongPressBehavior.Enumerate -> service.postFcitxJob {
                             enumerateIme()
                         }
@@ -208,6 +276,7 @@ class CommonKeyActionListener :
                     pref.setValue(!pref.getValue())
                     windowManager.attachWindow(KeyboardWindow)
                 }
+                is KeyAction.KeySwipeCommandAction -> runSwipeCommand(action.command)
                 is KeyAction.UndoAction -> service.sendCombinationKeyEvents(KeyEvent.KEYCODE_Z, ctrl = true)
                 is KeyAction.RedoAction -> service.sendCombinationKeyEvents(KeyEvent.KEYCODE_Z, ctrl = true, shift = true)
                 else -> {}

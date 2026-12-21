@@ -139,6 +139,11 @@ public partial class ClipPanelWindow : Window
         List.ItemsSource = _rows;
         ClipHistory.Changed += OnHistoryChanged;
         ClipboardSyncService.StatusChanged += OnStatus;
+        Closed += (_, _) =>
+        {
+            ClipHistory.Changed -= OnHistoryChanged;
+            ClipboardSyncService.StatusChanged -= OnStatus;
+        };
         Deactivated += OnWindowDeactivated;
         Closing += (_, e) =>
         {
@@ -196,6 +201,7 @@ public partial class ClipPanelWindow : Window
     /// <summary>在鼠标附近弹出；记住当前前台窗口，选中后粘贴回去</summary>
     public void ShowAtCursor()
     {
+        if (!Features.ClipboardEnabled()) return;
         var selfHwnd = new WindowInteropHelper(this).EnsureHandle();
         var fg = GetForegroundWindow();
         if (fg != IntPtr.Zero && fg != selfHwnd)
@@ -342,13 +348,15 @@ public partial class ClipPanelWindow : Window
         var yPx = pt.Y + 12 + hPx > mi.Work.B ? pt.Y - hPx - 12 : pt.Y + 12;
         yPx = Math.Max(yPx, mi.Work.T);
 
-        var dipLeft = xPx / scaleX;
-        var dipTop = yPx / scaleY;
-        Left = dipLeft;
-        Top = dipTop;
-
-        // 同步通过 Win32 预先把底层窗口移到目标物理位置，避免 Show() 时先在旧坐标闪现一帧
-        if (hwnd != IntPtr.Zero)
+        if (hwnd == IntPtr.Zero)
+        {
+            Left = xPx / scaleX;
+            Top = yPx / scaleY;
+            return;
+        }
+        // 直接按物理像素摆放，避免 Show() 时先在旧坐标闪现一帧。摆两次：
+        // 第一次把窗口移到另一块缩放不同的屏幕时，系统会按新缩放改它的大小和位置，第二次再放回算好的位置
+        for (var i = 0; i < 2; i++)
             SetWindowPos(hwnd, HwndTopMost, (int)Math.Round(xPx), (int)Math.Round(yPx), 0, 0, SwpNoSize | SwpNoActivate);
     }
 
@@ -479,9 +487,18 @@ public partial class ClipPanelWindow : Window
 
     private void ApplyStatusText(string s)
     {
+        var settings = AppSettingsService.Load();
+        var showSync = Features.ClipPanelSyncButtonVisible(settings);
+        SyncButton.Visibility = showSync ? Visibility.Visible : Visibility.Collapsed;
         var svc = ClipboardSyncService.Current;
-        StatusText.Text = svc == null ? "剪贴板同步未开启（只记录本机复制）" : s;
-        SyncButton.IsEnabled = svc != null;
+        if (!Features.SyncEnabled(settings))
+        {
+            StatusText.Text = "本机剪贴板历史";
+            SyncButton.IsEnabled = false;
+            return;
+        }
+        StatusText.Text = showSync ? s : "剪贴板同步未开启（只记录本机复制）";
+        SyncButton.IsEnabled = showSync && svc != null;
     }
 
     private void OnHistoryChanged()

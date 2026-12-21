@@ -1,0 +1,178 @@
+/*
+ * SPDX-License-Identifier: LGPL-2.1-or-later
+ * Ifboard: 引导类页面共用的控件 —— 大标题、可选中的卡片、开关、按钮和输入框。
+ */
+package org.fcitx.fcitx5.android.ui.setup
+
+import android.content.Context
+import android.content.res.ColorStateList
+import android.graphics.Color
+import android.graphics.Typeface
+import android.graphics.drawable.GradientDrawable
+import android.graphics.drawable.RippleDrawable
+import android.text.InputType
+import android.view.Gravity
+import android.view.inputmethod.EditorInfo
+import android.widget.EditText
+import android.widget.LinearLayout
+import android.widget.TextView
+import androidx.appcompat.widget.SwitchCompat
+import org.fcitx.fcitx5.android.ui.common.WarmPaperUi
+
+class GuideUi(private val context: Context) {
+
+    class Card(val root: LinearLayout, val title: TextView, val note: TextView)
+
+    private val palette = WarmPaperUi.palette(context)
+    private fun dp(v: Float) = WarmPaperUi.dp(context, v)
+
+    private fun box(radius: Float, fill: Int, stroke: Int = Color.TRANSPARENT, width: Float = 0f) =
+        GradientDrawable().apply {
+            cornerRadius = WarmPaperUi.dpf(context, radius)
+            setColor(fill)
+            if (width > 0f) setStroke(dp(width), stroke)
+        }
+
+    private fun tappable(shape: GradientDrawable, radius: Float) =
+        RippleDrawable(ColorStateList.valueOf(palette.brandSoft), shape, box(radius, Color.WHITE))
+
+    fun heading(to: LinearLayout, title: String, note: String) {
+        to.addView(TextView(context).apply {
+            text = title
+            textSize = 24f
+            typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
+            setTextColor(palette.text)
+        })
+        to.addView(TextView(context).apply {
+            text = note
+            textSize = 14.5f
+            setTextColor(palette.textSecondary)
+            setLineSpacing(0f, 1.25f)
+            setPadding(0, dp(8f), 0, dp(16f))
+        })
+    }
+
+    fun label(to: LinearLayout, text: String): TextView = TextView(context).apply {
+        this.text = text
+        textSize = 14.5f
+        setTextColor(palette.textSecondary)
+        setLineSpacing(0f, 1.2f)
+        setPadding(dp(2f), dp(12f), dp(2f), dp(10f))
+        to.addView(this)
+    }
+
+    private fun texts(title: String, note: String): Pair<TextView, TextView> {
+        val t = TextView(context).apply {
+            text = title
+            textSize = 16.5f
+            setTextColor(palette.text)
+        }
+        val n = TextView(context).apply {
+            text = note
+            textSize = 13.5f
+            setTextColor(palette.textSecondary)
+            setLineSpacing(0f, 1.2f)
+            setPadding(0, dp(4f), 0, 0)
+        }
+        return t to n
+    }
+
+    fun card(to: LinearLayout, title: String, note: String, onClick: (() -> Unit)? = null): Card {
+        val (t, n) = texts(title, note)
+        val root = LinearLayout(context).apply {
+            orientation = LinearLayout.VERTICAL
+            gravity = Gravity.CENTER_VERTICAL
+            minimumHeight = dp(64f)
+            setPadding(dp(18f), dp(12f), dp(18f), dp(12f))
+            addView(t)
+            addView(n)
+            if (onClick != null) setOnClickListener { onClick() }
+        }
+        to.addView(root, LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = dp(10f) })
+        return Card(root, t, n).also { select(it, false) }
+    }
+
+    fun select(card: Card, on: Boolean) {
+        val shape = if (on) box(16f, palette.cardBg, palette.brand, 2f) else box(16f, palette.cardBg)
+        card.root.background = if (card.root.hasOnClickListeners()) tappable(shape, 16f) else shape
+        card.root.isSelected = on
+    }
+
+    /** 带开关的卡片，点整张卡片都能切换 */
+    fun toggle(to: LinearLayout, title: String, note: String, on: Boolean, onChange: (Boolean) -> Unit) {
+        val (t, n) = texts(title, note)
+        val sw = SwitchCompat(context).apply {
+            isChecked = on
+            contentDescription = title
+            setOnCheckedChangeListener { _, v -> onChange(v) }
+            WarmPaperUi.styleSwitch(this)
+        }
+        val col = LinearLayout(context).apply {
+            orientation = LinearLayout.VERTICAL
+            addView(t)
+            addView(n)
+        }
+        val row = LinearLayout(context).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            minimumHeight = dp(64f)
+            setPadding(dp(18f), dp(10f), dp(14f), dp(10f))
+            background = tappable(box(16f, palette.cardBg), 16f)
+            addView(col, LinearLayout.LayoutParams(0, -2, 1f).apply { marginEnd = dp(12f) })
+            addView(sw)
+            setOnClickListener { sw.toggle() }
+        }
+        to.addView(row, LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = dp(8f) })
+    }
+
+    fun button(to: LinearLayout, text: String, primary: Boolean, onClick: () -> Unit): TextView {
+        val b = TextView(context).apply {
+            this.text = text
+            textSize = 16f
+            gravity = Gravity.CENTER
+            minimumHeight = dp(48f)
+            setPadding(dp(18f), dp(10f), dp(18f), dp(10f))
+            setTextColor(if (primary) Color.WHITE else palette.brandInk)
+            background = tappable(box(24f, if (primary) palette.brandInk else palette.brandSoft), 24f)
+            setOnClickListener { onClick() }
+        }
+        to.addView(b, LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(6f); bottomMargin = dp(6f) })
+        return b
+    }
+
+    /** [secret]：密码、令牌、配对信息。声明为密码框后键盘不学词也不联想，但仍让人看得见自己输的内容 */
+    fun edit(to: LinearLayout, hint: String, value: String = "", secret: Boolean = false): EditText {
+        val e = EditText(context).apply {
+            this.hint = hint
+            isSingleLine = true
+            textSize = 15.5f
+            inputType = if (secret) {
+                InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_VISIBLE_PASSWORD or
+                    InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS
+            } else {
+                InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_URI
+            }
+            if (secret) imeOptions = EditorInfo.IME_FLAG_FORCE_ASCII or EditorInfo.IME_FLAG_NO_PERSONALIZED_LEARNING
+            setText(value)
+            setTextColor(palette.text)
+            setHintTextColor(palette.muted)
+            setPadding(dp(16f), dp(12f), dp(16f), dp(12f))
+            background = box(14f, palette.cardBg, palette.borderStrong, 1f)
+        }
+        to.addView(e, LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = dp(8f) })
+        return e
+    }
+
+    fun status(to: LinearLayout): TextView = TextView(context).apply {
+        textSize = 14f
+        setLineSpacing(0f, 1.2f)
+        setPadding(dp(2f), dp(6f), dp(2f), dp(6f))
+        setTextColor(palette.textSecondary)
+        to.addView(this)
+    }
+
+    fun show(status: TextView, text: String, error: Boolean = false) {
+        status.text = text
+        status.setTextColor(if (error) palette.error else palette.textSecondary)
+    }
+}

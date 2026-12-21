@@ -25,8 +25,8 @@ class PrivacyFragment : PaddingPreferenceFragment() {
             }
             addCategory("仅按需发起的网络请求") {
                 addPreference(
-                    title = "WebDAV 词库同步",
-                    summary = "仅在您主动配置 Koofr / 坚果云或其它 WebDAV 账号并点击同步时，加密（HTTPS）连接您自己指定的网盘同步个人 Rime 词频与配置。"
+                    title = "词库、设置和剪贴板同步",
+                    summary = "只有您自己设置了同步才会联网，连的是您自己的 Cloudflare、WebDAV 服务器或 OneDrive。剪贴板和文件在发出前就已加密，别人看不到内容。"
                 )
                 addPreference(
                     title = "键盘内置翻译与语音输入",
@@ -39,8 +39,8 @@ class PrivacyFragment : PaddingPreferenceFragment() {
             }
             addCategory("开源透明与许可") {
                 addPreference(
-                    title = "公开源代码可审计",
-                    summary = "Ifboard 基于 GNU LGPL-2.1 开源的 fcitx5-android 与 GPL 雾凇拼音词库构建，全部定制源码公开托管于 GitHub（Wlaina/Ifboard）。"
+                    title = "源代码公开",
+                    summary = "Ifboard 的全部源代码都公开在 GitHub（Wlaina/Ifboard），使用 LGPL-2.1 协议，任何人都能检查它做了什么。安卓版最初从开源的 fcitx5-android 分出，词库来自雾凇拼音（GPL-3.0）。"
                 )
             }
         }

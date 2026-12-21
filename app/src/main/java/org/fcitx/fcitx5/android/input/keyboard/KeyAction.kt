@@ -63,4 +63,7 @@ sealed class KeyAction {
 
     /** Ifboard: 长按回车 → 悬浮键盘 / 停靠键盘切换 */
     data object FloatingKeyboardToggleAction : KeyAction()
+
+    /** 字母键下滑的自定义动作（见 [KeySwipeActions]） */
+    data class KeySwipeCommandAction(val command: KeySwipeCommand) : KeyAction()
 }

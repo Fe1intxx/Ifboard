@@ -145,16 +145,17 @@ internal class CloudStore(private val access: ClipSync.CloudAccess) : SettingsSy
         when (code) {
             401 -> "云中转拒绝访问：这个房间已被别的口令占用（请重新生成配对码）"
             413 -> "云端空间已满或文件过大"
-            429 -> "云中转请求过多，请稍后再试"
+            429, 502, 503, 504 -> "云中转太忙，请稍后再试"
             else -> "$what（$code）"
         }
     )
 
     /** 拉一次完整列表（几十条），解开每条的 meta；解不开的（别的钥匙写的）忽略 */
     fun refresh(): Map<String, Entry> {
-        IfboardSync.executeFriendly(IfboardSync.http, req(root).get().build()).use { resp ->
+        IfboardSync.executePatient(IfboardSync.http, req(root).get().build()).use { resp ->
             if (!resp.isSuccessful) fail(resp.code, "读取云端列表失败")
-            val j = Json.parseToJsonElement(resp.body?.string().orEmpty()) as JsonObject
+            val j = runCatching { Json.parseToJsonElement(resp.body?.string().orEmpty()) as JsonObject }
+                .getOrElse { error("返回的内容不对，可能要先在浏览器里登录这个 Wi-Fi") }
             used = j.num("used") ?: 0
             quota = j.num("quota") ?: 0
             val out = HashMap<String, Entry>()
@@ -189,7 +190,7 @@ internal class CloudStore(private val access: ClipSync.CloudAccess) : SettingsSy
 
     override fun getWithMeta(path: String): SettingsSync.RemoteBlob? {
         val e = entry(path) ?: return null
-        IfboardSync.executeFriendly(IfboardSync.http, req("$root/${e.id}").get().build()).use { resp ->
+        IfboardSync.executePatient(IfboardSync.http, req("$root/${e.id}").get().build()).use { resp ->
             if (resp.code == 404) return null
             if (!resp.isSuccessful) fail(resp.code, "下载失败")
             val sealed = resp.body?.bytes() ?: return null
@@ -209,7 +210,7 @@ internal class CloudStore(private val access: ClipSync.CloudAccess) : SettingsSy
         val sha = sha256Hex(bytes)
         val meta = sealMeta(access.store, p, sha, System.currentTimeMillis(), access.dev, bytes.size)
         val body = sealContent(access.store, bytes).toRequestBody(OCTET)
-        IfboardSync.executeFriendly(IfboardSync.http, req("$root/$id").header("X-Ifb-Meta", meta).put(body).build()).use { resp ->
+        IfboardSync.executePatient(IfboardSync.http, req("$root/$id").header("X-Ifb-Meta", meta).put(body).build()).use { resp ->
             if (!resp.isSuccessful) fail(resp.code, "上传失败")
             val j = runCatching { Json.parseToJsonElement(resp.body?.string().orEmpty()) as JsonObject }.getOrNull()
             listing = listing?.toMutableMap()?.apply {
@@ -218,9 +219,9 @@ internal class CloudStore(private val access: ClipSync.CloudAccess) : SettingsSy
         }
     }
 
-    fun delete(path: String) {
+    override fun delete(path: String) {
         val p = normPath(path)
-        IfboardSync.executeFriendly(IfboardSync.http, req("$root/${fileId(access.store, p)}").delete().build()).use { resp ->
+        IfboardSync.executePatient(IfboardSync.http, req("$root/${fileId(access.store, p)}").delete().build()).use { resp ->
             if (!resp.isSuccessful && resp.code != 404) fail(resp.code, "删除失败")
         }
         listing = listing?.toMutableMap()?.apply { remove(p) }

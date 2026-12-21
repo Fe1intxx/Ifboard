@@ -3,6 +3,7 @@
  */
 package org.fcitx.fcitx5.android.input.dialog
 
+import org.fcitx.fcitx5.android.ifboard.WanxiangDict
 import android.content.Intent
 import android.content.res.ColorStateList
 import android.graphics.Typeface
@@ -26,6 +27,7 @@ import org.fcitx.fcitx5.android.input.dependency.fcitx
 import org.fcitx.fcitx5.android.input.dependency.inputMethodService
 import org.fcitx.fcitx5.android.input.dependency.theme
 import org.fcitx.fcitx5.android.input.keyboard.GboardFont
+import org.fcitx.fcitx5.android.input.keyboard.KeyboardCatalog
 import org.fcitx.fcitx5.android.input.keyboard.KeyboardWindow
 import org.fcitx.fcitx5.android.input.wm.InputWindow
 import org.fcitx.fcitx5.android.input.wm.InputWindowManager
@@ -153,7 +155,7 @@ class InputMethodSwitchWindow : InputWindow.ExtendedInputWindow<InputMethodSwitc
         schemas.forEachIndexed { idx, schema ->
             val selected = currentIme == "rime" && schema.name == activeSchema
             val itemView = row(
-                name = schema.name,
+                name = WanxiangDict.schemaName(context, schema.name),
                 subtitle = null,
                 selected = selected,
                 icon = R.drawable.ic_baseline_language_24
@@ -228,23 +230,25 @@ class InputMethodSwitchWindow : InputWindow.ExtendedInputWindow<InputMethodSwitc
         val others = entries.filter { it.ime }
         list.addView(sectionTitle("Ifboard"))
         own.forEach { e ->
-            val isEnglish = e.uniqueName.startsWith("keyboard-")
+            val isKeyboard = e.uniqueName.startsWith("keyboard-")
             val isRime = e.uniqueName == "rime"
             if (isRime && rimeSchemas.size > 1) {
                 addRow(rimeSchemaGroup(rimeSchemas, current, activeRimeSchema))
             } else {
                 addRow(
                     row(
-                        if (isRime) "中文" else e.name,
+                        if (isRime) "中文" else KeyboardCatalog.displayNameOf(e.uniqueName, e.name),
                         when {
-                            isEnglish -> "英文键盘"
-                            isRime -> activeRimeSchema.ifBlank {
-                                lastRimeSchema.ifBlank { rimeSchemas.firstOrNull()?.name ?: "拼音" }
+                            isKeyboard -> KeyboardCatalog.findLanguageByUniqueName(e.uniqueName)?.let { lang ->
+                                if (KeyboardCatalog.isEnglish(e.uniqueName)) "英文键盘" else lang.nativeName
                             }
+                            isRime -> WanxiangDict.schemaName(context, activeRimeSchema.ifBlank {
+                                lastRimeSchema.ifBlank { rimeSchemas.firstOrNull()?.name ?: "拼音" }
+                            })
                             else -> null
                         },
                         e.uniqueName == current,
-                        if (isEnglish) R.drawable.ic_baseline_keyboard_24 else R.drawable.ic_baseline_language_24
+                        if (isKeyboard) R.drawable.ic_baseline_keyboard_24 else R.drawable.ic_baseline_language_24
                     ) {
                         fcitx.launchOnReady { it.activateIme(e.uniqueName) }
                         windowManager.attachWindow(KeyboardWindow)
@@ -340,6 +344,13 @@ class InputMethodSwitchWindow : InputWindow.ExtendedInputWindow<InputMethodSwitc
         /** 最近一次的 Rime 方案名（雾凇拼音 / 小鹤双拼），由键盘在切换输入法时记下 */
         @Volatile
         var lastRimeSchema: String = ""
+
+        /** 引擎还没报出方案名时该显示哪个：刚才在用的；刚启动还不知道时取已启用的第一个 */
+        fun knownRimeSchema(ctx: android.content.Context): String? =
+            lastRimeSchema.ifBlank {
+                runCatching { fallbackRimeSchemasFromDisk(WordLearner.rimeDir(ctx)).firstOrNull()?.name }
+                    .getOrNull().orEmpty()
+            }.ifBlank { null }
 
         /** 最近一次从 Rime 状态栏动作里读到的方案列表（切到英文键盘后打开面板仍可列出） */
         @Volatile

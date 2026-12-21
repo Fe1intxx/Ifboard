@@ -16,8 +16,6 @@ namespace IfboardWin;
 
 public partial class MainWindow : Window
 {
-    [DllImport("dwmapi.dll")]
-    private static extern int DwmSetWindowAttribute(nint hwnd, int attr, ref int attrValue, int attrSize);
 
     private static readonly string[] SampleCandidates = ["输入法", "输入", "书", "数", "舒", "树", "输", "属", "术"];
 
@@ -31,9 +29,12 @@ public partial class MainWindow : Window
 
     private bool _isBindingUi;
     private bool _isSyncingProvider;
+    private bool _isSyncingBakProvider;
     private bool _passwordVisible;
     private bool _isOperationBusy;
     private int _fontPoint = 12;
+    private string _selectedPrimarySchema = RimeSchemaCatalog.RimeIce;
+    private readonly List<RadioButton> _schemaRadios = [];
 
     // 自动保存：改动后停顿一会儿再写配置并部署，连续拨动只部署一次
     private readonly DispatcherTimer _rimeApplyTimer = new() { Interval = TimeSpan.FromMilliseconds(900) };
@@ -45,8 +46,10 @@ public partial class MainWindow : Window
     private Storyboard? _glowStoryboard;
     private Storyboard? _statusPulse;
     private readonly HashSet<StackPanel> _visitedPages = [];
+    private readonly HashSet<SettingRow> _hiddenRows = [];
     private StackPanel? _currentPage;
     private int _currentNavIndex;
+    private bool _wizardPromptChecked;
 
     public bool IsOperationBusy => _isOperationBusy || _rimePending || _skinPending;
 
@@ -76,6 +79,10 @@ public partial class MainWindow : Window
                 {
                     _pendingAutoDownloadGrammar = false;
                     NavigateToDictAndDownloadGrammar();
+                }
+                else
+                {
+                    MaybePromptFirstInstallSyncWizard();
                 }
             }, DispatcherPriority.Background);
         };
@@ -136,18 +143,51 @@ public partial class MainWindow : Window
             DeviceBadgeText.ToolTip = DeviceBadgeText.Text;
             AboutVersionText.Text = $"公开版 v{Paths.AppVersion}";
 
-            // 同步
+            // 同步与剪贴板总开关
+            SyncFeatureCheck.IsChecked = _settings.SyncFeatureEnabled;
+            ClipboardFeatureCheck.IsChecked = _settings.ClipboardFeatureEnabled;
+
+            // 自动同步间隔下拉选项（仅首次填充）
+            if (AutoSyncIntervalCombo.Items.Count == 0)
+            {
+                foreach (var mins in SyncPolicy.AllowedIntervalMinutes)
+                    AutoSyncIntervalCombo.Items.Add(new ComboBoxItem { Content = SyncPolicy.IntervalDisplayName(mins), Tag = mins });
+            }
+            var normInterval = SyncPolicy.NormalizeIntervalMin(_settings.AutoSyncIntervalMin);
+            AutoSyncIntervalCombo.SelectedItem = AutoSyncIntervalCombo.Items.OfType<ComboBoxItem>()
+                .FirstOrDefault(i => i.Tag is int m && m == normInterval) ?? AutoSyncIntervalCombo.Items[0];
+
+            var isTimesMode = string.Equals(_settings.AutoSyncMode, SyncPolicy.AutoModeTimes, StringComparison.OrdinalIgnoreCase);
+            AutoSyncModeIntervalRadio.IsChecked = !isTimesMode;
+            AutoSyncModeTimesRadio.IsChecked = isTimesMode;
+            if (!AutoSyncTimesBox.IsKeyboardFocused) AutoSyncTimesBox.Text = _settings.AutoSyncTimes ?? "";
+            AutoSyncWifiOnlyCheck.IsChecked = _settings.AutoSyncWifiOnly;
+
+            // WebDAV（主表单与备用表单同步填充）
             DavUrlBox.Text = _webDav.Url;
             DavDirBox.Text = _webDav.Dir;
             DavUserBox.Text = _webDav.User;
             DavPassBox.Password = _webDav.Password;
             DavPassVisibleBox.Text = _webDav.Password;
             SyncProviderRadioFromUrl(_webDav.Url);
-            LastSyncText.Text = _webDav.LastSyncUnixMs > 0
-                ? $"上次同步 {DateTimeOffset.FromUnixTimeMilliseconds(_webDav.LastSyncUnixMs).LocalDateTime:MM-dd HH:mm}"
+            UpdateWebDavUrlWarning(_webDav.Url, DavUrlWarningText);
+
+            BakDavUrlBox.Text = _webDav.Url;
+            BakDavDirBox.Text = _webDav.Dir;
+            BakDavUserBox.Text = _webDav.User;
+            BakDavPassBox.Password = _webDav.Password;
+            SyncBakProviderRadioFromUrl(_webDav.Url);
+            UpdateWebDavUrlWarning(_webDav.Url, BakDavWarnText);
+
+            var lastSyncMs = Math.Max(_settings.LastSyncUnixMs, _webDav.LastSyncUnixMs);
+            LastSyncText.Text = lastSyncMs > 0
+                ? $"上次同步 {DateTimeOffset.FromUnixTimeMilliseconds(lastSyncMs).LocalDateTime:MM-dd HH:mm} · {WebDavService.LastSyncVia(_settings)}"
                 : "尚未同步";
             DailyAutoSyncCheck.IsChecked = _settings.AutoSyncDaily;
+            FileTransferEnabledCheck.IsChecked = _settings.FileTransferEnabled;
             RefreshClipboardSyncUi();
+            RefreshSyncFeatureUi();
+            RefreshClipboardFeatureUi();
             AutoCheckUpdateCheck.IsChecked = _settings.AutoCheckUpdate;
 
             var hasSavedPass = !string.IsNullOrWhiteSpace(_webDav.User) && !string.IsNullOrWhiteSpace(_webDav.Password);
@@ -155,20 +195,42 @@ public partial class MainWindow : Window
             LegacyImportBanner.Visibility = showLegacy ? Visibility.Visible : Visibility.Collapsed;
             LegacyImportBanner.Tag = showLegacy;
 
-            // 输入方案
-            SchemaRimeIceRadio.IsChecked = _rimePrefs.PrimarySchema != "double_pinyin_flypy";
-            SchemaFlypyRadio.IsChecked = _rimePrefs.PrimarySchema == "double_pinyin_flypy";
+            // 输入方案（五类折叠分组）
+            _selectedPrimarySchema = _rimePrefs.PrimarySchema;
+            BuildSchemaChoices(_rimePrefs.PrimarySchema);
+            RefreshPinyinDictUi();
             KeepBothSchemasCheck.IsChecked = _rimePrefs.KeepBothSchemas;
             PageSize5Radio.IsChecked = _rimePrefs.PageSize <= 5;
             PageSize7Radio.IsChecked = _rimePrefs.PageSize is > 5 and <= 7;
             PageSize9Radio.IsChecked = _rimePrefs.PageSize > 7;
             GrammarEnabledCheck.IsChecked = _rimePrefs.GrammarEnabled;
+
+            // 11 组模糊音
+            FuzzyZZhCheck.IsChecked = _rimePrefs.FuzzyZZh;
+            FuzzyCChCheck.IsChecked = _rimePrefs.FuzzyCCh;
+            FuzzySShCheck.IsChecked = _rimePrefs.FuzzySSh;
+            FuzzyNLCheck.IsChecked = _rimePrefs.FuzzyNL;
+            FuzzyFHCheck.IsChecked = _rimePrefs.FuzzyFH;
+            FuzzyRLCheck.IsChecked = _rimePrefs.FuzzyRL;
+            FuzzyAnAngCheck.IsChecked = _rimePrefs.FuzzyAnAng;
             FuzzyEnEngCheck.IsChecked = _rimePrefs.FuzzyEnEng;
             FuzzyInIngCheck.IsChecked = _rimePrefs.FuzzyInIng;
-            FuzzyZhChShCheck.IsChecked = _rimePrefs.FuzzyZhChSh;
+            FuzzyIanIangCheck.IsChecked = _rimePrefs.FuzzyIanIang;
+            FuzzyUanUangCheck.IsChecked = _rimePrefs.FuzzyUanUang;
+
             KeepRawFlypyCheck.IsChecked = _rimePrefs.KeepRawFlypyPreedit;
             CtrlSpaceOnlyCheck.IsChecked = _rimePrefs.CtrlSpaceOnlySwitch;
             TabPageFlipCheck.IsChecked = _rimePrefs.TabPageFlip;
+            MinusEqualPageCheck.IsChecked = _rimePrefs.MinusEqualPageFlip;
+            CommaPeriodPageCheck.IsChecked = _rimePrefs.CommaPeriodPageFlip;
+            BracketPageCheck.IsChecked = _rimePrefs.BracketPageFlip;
+            ArrowsHorizontalRadio.IsChecked = _rimePrefs.ArrowsSelectHorizontally;
+            ArrowsVerticalRadio.IsChecked = !_rimePrefs.ArrowsSelectHorizontally;
+            SemicolonSelectCheck.IsChecked = _rimePrefs.SemicolonQuoteSelect;
+            KeepHighlightCheck.IsChecked = _rimePrefs.KeepHighlightOnBack;
+            ForgetKeyDRadio.IsChecked = _rimePrefs.ForgetKey == "Control+d";
+            ForgetKeyKRadio.IsChecked = _rimePrefs.ForgetKey == "Control+k";
+            ForgetKeyDeleteRadio.IsChecked = _rimePrefs.ForgetKey.Length == 0;
             EnableCorrectionCheck.IsChecked = _rimePrefs.EnableCorrection;
             AsciiAutoSpaceCheck.IsChecked = _rimePrefs.AsciiAutoSpace;
             AsciiPunctDefaultCheck.IsChecked = _rimePrefs.AsciiPunctDefault;
@@ -191,6 +253,7 @@ public partial class MainWindow : Window
             CornerValueText.Text = $"{(int)CornerSlider.Value} px";
 
             AutoAccentTrayCheck.IsChecked = _settings.AutoFollowSystemAccentTray;
+            AutoStartCheck.IsChecked = AppSettingsService.IsAutoStartEnabled();
             DisableForcedAsciiCheck.IsChecked = _settings.DisableAppForcedAscii;
             RefreshImeIconChecksFromSettings(_settings);
 
@@ -223,8 +286,8 @@ public partial class MainWindow : Window
 
     #region 导航、搜索、动效
 
-    private StackPanel[] Pages => [PageCommon, PageKeys, PageCandidates, PageLook, PageSync, PageDict, PageAdvanced, PageAbout];
-    private RadioButton[] NavItems => [NavCommon, NavKeys, NavCandidates, NavLook, NavSync, NavDict, NavAdvanced, NavAbout];
+    private StackPanel[] Pages => [PageCommon, PageKeys, PageCandidates, PageLook, PageClipboard, PageSync, PageDict, PageAdvanced, PageAbout];
+    private RadioButton[] NavItems => [NavCommon, NavKeys, NavCandidates, NavLook, NavClipboard, NavSync, NavDict, NavAdvanced, NavAbout];
 
     private void NavTab_Checked(object sender, RoutedEventArgs e)
     {
@@ -377,12 +440,21 @@ public partial class MainWindow : Window
                 yield return r;
     }
 
+    private static IEnumerable<Border> DescendCards(DependencyObject node)
+    {
+        if (node is Border b && b.Child is Panel)
+            yield return b;
+        foreach (var child in LogicalTreeHelper.GetChildren(node).OfType<DependencyObject>())
+            foreach (var c in DescendCards(child))
+                yield return c;
+    }
+
     /// <summary>每张卡片里最后一个可见的行不画分隔线</summary>
     private void UpdateRowSeparators()
     {
         foreach (var page in Pages)
         {
-            foreach (var card in LogicalTreeHelper.GetChildren(page).OfType<Border>())
+            foreach (var card in DescendCards(page))
             {
                 if (card.Child is not Panel panel) continue;
                 var rows = panel.Children.OfType<SettingRow>().ToList();
@@ -392,6 +464,32 @@ public partial class MainWindow : Window
                     r.ShowSeparator = !ReferenceEquals(r, lastVisible);
             }
         }
+    }
+
+    private void SetRowAvailable(SettingRow row, bool available)
+    {
+        if (available) _hiddenRows.Remove(row);
+        else _hiddenRows.Add(row);
+        if (string.IsNullOrEmpty(SearchBox.Text))
+            row.Visibility = available ? Visibility.Visible : Visibility.Collapsed;
+    }
+
+    private bool IsRowInInactiveFeatureContainer(SettingRow row)
+    {
+        DependencyObject? cur = row;
+        while (cur != null)
+        {
+            if (ReferenceEquals(cur, SyncBodyPanel) && !_settings.SyncFeatureEnabled) return true;
+            if (ReferenceEquals(cur, ClipboardBodyPanel) && !_settings.ClipboardFeatureEnabled) return true;
+            if (ReferenceEquals(cur, ClipboardSyncSectionOnClipPage) && !_settings.SyncFeatureEnabled) return true;
+            var primary = SyncPolicy.ResolvePrimaryMethod(_settings, _webDav, ClipboardSyncService.IsPaired, OneDriveService.Current != null);
+            if (ReferenceEquals(cur, SyncCardCloudflare) && primary != SyncPolicy.MethodCloudflare) return true;
+            if (ReferenceEquals(cur, SyncCardWebDav) && primary != SyncPolicy.MethodWebDav) return true;
+            if (ReferenceEquals(cur, SyncCardOneDrive) && primary != SyncPolicy.MethodOneDrive) return true;
+            if (ReferenceEquals(cur, SyncCardLan) && primary != SyncPolicy.MethodLan) return true;
+            cur = LogicalTreeHelper.GetParent(cur);
+        }
+        return false;
     }
 
     private void SearchBox_TextChanged(object sender, TextChangedEventArgs e)
@@ -405,12 +503,14 @@ public partial class MainWindow : Window
             foreach (var page in pages)
             {
                 foreach (var child in page.Children.OfType<UIElement>()) child.Visibility = Visibility.Visible;
-                foreach (var row in AllRows(page)) row.Visibility = Visibility.Visible;
+                foreach (var row in AllRows(page))
+                    row.Visibility = _hiddenRows.Contains(row) ? Visibility.Collapsed : Visibility.Visible;
                 page.Visibility = ReferenceEquals(page, _currentPage) ? Visibility.Visible : Visibility.Collapsed;
             }
-            LegacyImportBanner.Visibility = Visibility.Collapsed;
-            if (LegacyImportBanner.Tag is true) LegacyImportBanner.Visibility = Visibility.Visible;
+            LegacyImportBanner.Visibility = LegacyImportBanner.Tag is true ? Visibility.Visible : Visibility.Collapsed;
             GrammarOptionalBanner.Visibility = GrammarOptionalBanner.Tag is true ? Visibility.Visible : Visibility.Collapsed;
+            RefreshSyncFeatureUi();
+            RefreshClipboardFeatureUi();
             SearchEmptyText.Visibility = Visibility.Collapsed;
             NavIndicator.Opacity = 1;
             UpdateRowSeparators();
@@ -426,20 +526,26 @@ public partial class MainWindow : Window
             for (var i = 0; i < children.Count; i++)
             {
                 var child = children[i];
-                if (child is TextBlock) { child.Visibility = Visibility.Collapsed; continue; } // 页标题、卡片标题
+                if (child is TextBlock) { child.Visibility = Visibility.Collapsed; continue; }
                 var rows = Descend(child).ToList();
                 if (rows.Count == 0) { child.Visibility = Visibility.Collapsed; continue; }
                 var hit = false;
                 foreach (var row in rows)
                 {
-                    var match = row.SearchText.Contains(q, StringComparison.Ordinal);
+                    var match = !_hiddenRows.Contains(row) &&
+                                !IsRowInInactiveFeatureContainer(row) &&
+                                row.SearchText.Contains(q, StringComparison.Ordinal);
                     row.Visibility = match ? Visibility.Visible : Visibility.Collapsed;
                     hit |= match;
                 }
                 child.Visibility = hit ? Visibility.Visible : Visibility.Collapsed;
-                // 命中卡片的标题跟着显示
-                if (hit && i > 0 && children[i - 1] is TextBlock title && title.Style == (Style)FindResource("CardTitleStyle"))
-                    title.Visibility = Visibility.Visible;
+                if (hit && i > 0)
+                {
+                    if (children[i - 1] is TextBlock title && title.Style == (Style)FindResource("CardTitleStyle"))
+                        title.Visibility = Visibility.Visible;
+                    else if (children[i - 1] is Grid headerGrid && Descend(headerGrid).FirstOrDefault() == null)
+                        headerGrid.Visibility = Visibility.Visible;
+                }
                 pageHit |= hit;
             }
             page.Visibility = pageHit ? Visibility.Visible : Visibility.Collapsed;
@@ -586,11 +692,23 @@ public partial class MainWindow : Window
     {
         var enabled = !busy;
         QuickDeployBtn.IsEnabled = enabled;
+        ImportSchemaBtn.IsEnabled = enabled;
         SyncNowBtn.IsEnabled = enabled;
         TestDavBtn.IsEnabled = enabled;
-        RestoreProfileBtn.IsEnabled = enabled;
-        BackupProfileBtn.IsEnabled = enabled;
+        TestOneDriveBtn.IsEnabled = enabled;
+        BakDavSaveBtn.IsEnabled = enabled;
+        BakOneDriveTestBtn.IsEnabled = enabled;
+        ExportLocalBackupBtn.IsEnabled = enabled;
+        ImportLocalBackupBtn.IsEnabled = enabled;
+        BackupCloudBtn.IsEnabled = enabled;
+        RestoreCloudBtn.IsEnabled = enabled;
+        CheckAllUpdatesBtn.IsEnabled = enabled;
+        AboutCheckAllBtn.IsEnabled = enabled;
+        CheckDictUpdateBtn.IsEnabled = enabled;
         CheckGrammarBtn.IsEnabled = enabled;
+        DictRimeIceRadio.IsEnabled = enabled;
+        DictWanxiangRadio.IsEnabled = enabled;
+        DeleteWanxiangBtn.IsEnabled = enabled;
         DownloadGrammarBtn.IsEnabled = enabled;
         BannerDownloadGrammarBtn.IsEnabled = enabled;
         DeleteGrammarBtn.IsEnabled = enabled && (GrammarModelService.IsLocalModelValid() || GrammarModelService.GetPendingPartSizeBytes() > 0);
@@ -625,17 +743,230 @@ public partial class MainWindow : Window
 
     #region 输入方案（自动保存）
 
+    /// <summary>按五类折叠分组列出输入方案：全拼 / 双拼（含小鹤）/ 形码 / 注音与方言 / 自己导入的（已自动过滤触屏专用方案）</summary>
+    private void BuildSchemaChoices(string primary)
+    {
+        _selectedPrimarySchema = primary;
+        var wanxiang = WanxiangDictService.IsActive();
+        SchemaCategoriesPanel.Children.Clear();
+        _schemaRadios.Clear();
+
+        var groups = SchemaCatalogService.BuildCategorizedSchemas(primary, wanxiang);
+        SchemaCategory[] order =
+        [
+            SchemaCategory.FullPinyin,
+            SchemaCategory.DoublePinyin,
+            SchemaCategory.ShapeCode,
+            SchemaCategory.BopomofoDialect,
+            SchemaCategory.CustomImported
+        ];
+
+        foreach (var cat in order)
+        {
+            var items = groups[cat];
+            var containsActive = items.Any(x => x.Id == primary);
+            var installedCount = items.Count(x => x.Installed);
+            var downloadableCount = items.Count(x => !x.Installed && x.Downloadable);
+
+            var headerPanel = new StackPanel { Orientation = Orientation.Horizontal };
+            headerPanel.Children.Add(new TextBlock
+            {
+                Text = RimeSchemaCatalog.CategoryTitle(cat),
+                FontSize = 13.5,
+                FontWeight = FontWeights.SemiBold,
+                VerticalAlignment = VerticalAlignment.Center
+            });
+            var countSummary = downloadableCount > 0
+                ? $"（已装 {installedCount} · 可下载 {downloadableCount}）"
+                : $"（{installedCount}）";
+            headerPanel.Children.Add(new TextBlock
+            {
+                Text = countSummary,
+                FontSize = 12,
+                Foreground = (Brush)FindResource("WpMutedBrush"),
+                Margin = new Thickness(6, 0, 0, 0),
+                VerticalAlignment = VerticalAlignment.Center
+            });
+            if (containsActive)
+            {
+                var activeName = items.First(x => x.Id == primary).Name;
+                headerPanel.Children.Add(new Border
+                {
+                    Style = (Style)FindResource("BadgeStyle"),
+                    Margin = new Thickness(8, 0, 0, 0),
+                    Padding = new Thickness(8, 2, 8, 2),
+                    Child = new TextBlock
+                    {
+                        Text = $"当前：{activeName}",
+                        FontSize = 11.5,
+                        Foreground = (Brush)FindResource("WpBrandInkBrush")
+                    }
+                });
+            }
+
+            var contentStack = new StackPanel { Margin = new Thickness(4, 8, 0, 4) };
+            var installedWrap = new WrapPanel();
+            foreach (var item in items.Where(x => x.Installed))
+            {
+                var radio = new RadioButton
+                {
+                    Style = (Style)FindResource("ChipRadioStyle"),
+                    GroupName = "PrimarySchema",
+                    Content = item.Name,
+                    ToolTip = string.IsNullOrWhiteSpace(item.Note) ? item.Id : item.Note,
+                    Tag = item.Id,
+                    IsChecked = item.Id == primary
+                };
+                radio.Checked += (s, ev) =>
+                {
+                    if (s is RadioButton { Tag: string id }) _selectedPrimarySchema = id;
+                    RimeControl_Changed(s, ev);
+                };
+                _schemaRadios.Add(radio);
+                installedWrap.Children.Add(radio);
+            }
+            if (installedWrap.Children.Count > 0)
+                contentStack.Children.Add(installedWrap);
+
+            // 可下载的方案（来自 schemas.json，已过滤触屏专用）
+            var pendingDownloads = items.Where(x => !x.Installed && x.Downloadable && x.CatalogEntry != null).ToList();
+            foreach (var item in pendingDownloads)
+            {
+                var row = new Grid { Margin = new Thickness(0, 4, 0, 4) };
+                row.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+                row.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+
+                var info = new StackPanel { Margin = new Thickness(0, 0, 10, 0), VerticalAlignment = VerticalAlignment.Center };
+                var sizeText = item.TotalSizeBytes > 0 ? $" · {item.TotalSizeBytes / 1024d / 1024d:F1} MB" : "";
+                var licText = string.IsNullOrWhiteSpace(item.License) ? "" : $" · {item.License}";
+                info.Children.Add(new TextBlock { Text = item.Name, FontSize = 13, FontWeight = FontWeights.SemiBold });
+                info.Children.Add(new TextBlock
+                {
+                    Text = $"{item.Note}{sizeText}{licText}".Trim(' ', '·'),
+                    Style = (Style)FindResource("HintTextStyle"),
+                    FontSize = 11.5
+                });
+
+                var dlBtn = new Button
+                {
+                    Style = (Style)FindResource("GhostButtonStyle"),
+                    Content = "下载安装",
+                    MinHeight = 30,
+                    Padding = new Thickness(12, 0, 12, 0),
+                    FontSize = 12,
+                    VerticalAlignment = VerticalAlignment.Center
+                };
+                var entry = item.CatalogEntry!;
+                dlBtn.Click += async (_, _) => await DownloadCatalogSchemaAsync(entry);
+
+                Grid.SetColumn(info, 0);
+                Grid.SetColumn(dlBtn, 1);
+                row.Children.Add(info);
+                row.Children.Add(dlBtn);
+                contentStack.Children.Add(row);
+            }
+
+            if (items.Count == 0)
+            {
+                contentStack.Children.Add(new TextBlock
+                {
+                    Text = cat == SchemaCategory.CustomImported
+                        ? "暂未导入自定义方案，可点击下方「导入方案…」添加 .zip 或 .schema.yaml。"
+                        : "当前暂无可下载或已安装的方案。",
+                    Style = (Style)FindResource("HintTextStyle"),
+                    FontSize = 12
+                });
+            }
+
+            var expander = new Expander
+            {
+                Header = headerPanel,
+                Content = contentStack,
+                IsExpanded = containsActive,
+                Foreground = (Brush)FindResource("WpTextBrush"),
+                Margin = new Thickness(0, 2, 0, 6)
+            };
+            SchemaCategoriesPanel.Children.Add(expander);
+        }
+    }
+
+    private async Task DownloadCatalogSchemaAsync(SchemaCatalogService.CatalogSchemaEntry entry)
+    {
+        await RunExclusiveAsync(async () =>
+        {
+            try
+            {
+                var prog = new Progress<string>(msg => SetStatus(msg, isBusy: true, progressPercent: -1));
+                await SchemaCatalogService.DownloadAndInstallAsync(entry, progress: prog);
+                SetStatus($"正在部署方案「{entry.Name}」…", isBusy: true, progressPercent: -1);
+                await RimeProcessService.DeployOrThrowAsync();
+                BuildSchemaChoices(_selectedPrimarySchema);
+                SetStatus($"已安装方案「{entry.Name}」", detail: DateTime.Now.ToString("HH:mm:ss"));
+                ShowToast($"已安装「{entry.Name}」");
+            }
+            catch (Exception ex)
+            {
+                SetStatus($"安装方案失败：{ex.Message}", isError: true);
+                ShowToast("安装方案失败，已自动回滚", isError: true);
+            }
+        });
+    }
+
+    private async void ImportSchema_Click(object sender, RoutedEventArgs e)
+    {
+        var dlg = new Microsoft.Win32.OpenFileDialog
+        {
+            Title = "导入自定义输入方案",
+            Filter = "Rime 方案包或配置 (*.zip;*.yaml)|*.zip;*.yaml|所有文件 (*.*)|*.*"
+        };
+        if (dlg.ShowDialog(this) != true) return;
+
+        await RunExclusiveAsync(async () =>
+        {
+            try
+            {
+                SetStatus("正在导入方案文件…", isBusy: true, progressPercent: -1);
+                var res = await Task.Run(() => SchemaCatalogService.ImportFromFile(dlg.FileName));
+                await RimeProcessService.DeployOrThrowAsync();
+                BuildSchemaChoices(_selectedPrimarySchema);
+                SetStatus($"已导入 {res.SchemaIds.Count} 套方案（{res.FileCount} 个文件）", detail: string.Join("、", res.SchemaIds));
+                ShowToast($"已导入 {res.SchemaIds.Count} 套方案");
+            }
+            catch (Exception ex)
+            {
+                SetStatus($"导入方案失败：{ex.Message}", isError: true);
+                ShowToast("导入失败", isError: true);
+            }
+        });
+    }
+
     private RimePreferences CollectRimePrefsFromUi() => new()
     {
-        PrimarySchema = SchemaFlypyRadio.IsChecked == true ? "double_pinyin_flypy" : "rime_ice",
+        PrimarySchema = _schemaRadios.FirstOrDefault(r => r.IsChecked == true)?.Tag as string ?? _selectedPrimarySchema,
+        ExtraSchemas = _rimePrefs.ExtraSchemas,
         KeepBothSchemas = KeepBothSchemasCheck.IsChecked == true,
         PageSize = PageSize9Radio.IsChecked == true ? 9 : (PageSize7Radio.IsChecked == true ? 7 : 5),
+        FuzzyZZh = FuzzyZZhCheck.IsChecked == true,
+        FuzzyCCh = FuzzyCChCheck.IsChecked == true,
+        FuzzySSh = FuzzySShCheck.IsChecked == true,
+        FuzzyNL = FuzzyNLCheck.IsChecked == true,
+        FuzzyFH = FuzzyFHCheck.IsChecked == true,
+        FuzzyRL = FuzzyRLCheck.IsChecked == true,
+        FuzzyAnAng = FuzzyAnAngCheck.IsChecked == true,
         FuzzyEnEng = FuzzyEnEngCheck.IsChecked == true,
         FuzzyInIng = FuzzyInIngCheck.IsChecked == true,
-        FuzzyZhChSh = FuzzyZhChShCheck.IsChecked == true,
+        FuzzyIanIang = FuzzyIanIangCheck.IsChecked == true,
+        FuzzyUanUang = FuzzyUanUangCheck.IsChecked == true,
         KeepRawFlypyPreedit = KeepRawFlypyCheck.IsChecked == true,
         CtrlSpaceOnlySwitch = CtrlSpaceOnlyCheck.IsChecked == true,
         TabPageFlip = TabPageFlipCheck.IsChecked == true,
+        MinusEqualPageFlip = MinusEqualPageCheck.IsChecked == true,
+        CommaPeriodPageFlip = CommaPeriodPageCheck.IsChecked == true,
+        BracketPageFlip = BracketPageCheck.IsChecked == true,
+        ArrowsSelectHorizontally = ArrowsVerticalRadio.IsChecked != true,
+        SemicolonQuoteSelect = SemicolonSelectCheck.IsChecked == true,
+        KeepHighlightOnBack = KeepHighlightCheck.IsChecked == true,
+        ForgetKey = ForgetKeyDRadio.IsChecked == true ? "Control+d" : ForgetKeyKRadio.IsChecked == true ? "Control+k" : "",
         GrammarEnabled = GrammarEnabledCheck.IsChecked == true,
         EnableCorrection = EnableCorrectionCheck.IsChecked == true,
         AsciiAutoSpace = AsciiAutoSpaceCheck.IsChecked == true,
@@ -773,23 +1104,7 @@ public partial class MainWindow : Window
         ShowToast("已保存");
     }
 
-    private void ApplyNativeTitleBarTheme()
-    {
-        try
-        {
-            var hwnd = new WindowInteropHelper(this).Handle;
-            if (hwnd == nint.Zero) return;
-            var dark = WarmPaperPalette.IsDarkActive(_settings.UiMode);
-            int useDark = dark ? 1 : 0;
-            _ = DwmSetWindowAttribute(hwnd, 20, ref useDark, sizeof(int)); // DWMWA_USE_IMMERSIVE_DARK_MODE
-            int captionColor = dark ? 0x00131414 : 0x00EDF4F5; // COLORREF 0x00BBGGRR
-            _ = DwmSetWindowAttribute(hwnd, 35, ref captionColor, sizeof(int));
-        }
-        catch
-        {
-            // 非 Win11 自动忽略
-        }
-    }
+    private void ApplyNativeTitleBarTheme() => TitleBarTheme.ApplyAll(_settings.UiMode);
 
     private void ScheduleSkinApply()
     {
@@ -856,6 +1171,19 @@ public partial class MainWindow : Window
         });
         if (!ran) { _skinPending = true; _skinApplyTimer.Interval = TimeSpan.FromMilliseconds(1500); _skinApplyTimer.Start(); }
         else _skinApplyTimer.Interval = TimeSpan.FromMilliseconds(700);
+    }
+
+    private void AutoStartCheck_Click(object sender, RoutedEventArgs e)
+    {
+        if (_isBindingUi || !IsLoaded) return;
+        var on = AutoStartCheck.IsChecked == true;
+        if (AppSettingsService.SetAutoStart(on))
+        {
+            ShowToast(on ? "开机会自动启动" : "开机不再自动启动");
+            return;
+        }
+        AutoStartCheck.IsChecked = AppSettingsService.IsAutoStartEnabled();
+        ShowToast("没能改动开机启动，可能被系统或安全软件拦住了", isError: true);
     }
 
     private void RefreshSystemColor_Click(object sender, RoutedEventArgs e)
@@ -1010,7 +1338,68 @@ public partial class MainWindow : Window
 
     #endregion
 
-    #region 同步
+    #region 剪贴板总开关与同步
+
+    private void RefreshClipboardFeatureUi()
+    {
+        var s = AppSettingsService.Load();
+        ClipboardFeatureCheck.IsChecked = s.ClipboardFeatureEnabled;
+        ClipboardBodyPanel.Visibility = s.ClipboardFeatureEnabled ? Visibility.Visible : Visibility.Collapsed;
+        ClipboardSyncSectionOnClipPage.Visibility = s.SyncFeatureEnabled ? Visibility.Visible : Visibility.Collapsed;
+        ClipboardPageSyncCheck.IsChecked = s.ClipboardSyncEnabled;
+        ClipboardPageStatusText.Text = Features.ClipSyncActive(s) ? ClipboardSyncService.Status : "未开启";
+        UpdateRowSeparators();
+    }
+
+    private void ClipboardFeatureCheck_Click(object sender, RoutedEventArgs e)
+    {
+        if (_isBindingUi || !IsLoaded) return;
+        var s = AppSettingsService.Load();
+        s.ClipboardFeatureEnabled = ClipboardFeatureCheck.IsChecked == true;
+        AppSettingsService.Save(s);
+        _settings.ClipboardFeatureEnabled = s.ClipboardFeatureEnabled;
+        RefreshClipboardFeatureUi();
+        RefreshSyncFeatureUi();
+        (System.Windows.Application.Current as App)?.RefreshFeatureEntries();
+        ShowToast(s.ClipboardFeatureEnabled ? "已开启剪贴板功能" : "已关闭剪贴板功能");
+    }
+
+    private void OpenClipPanel_Click(object sender, RoutedEventArgs e) =>
+        (System.Windows.Application.Current as App)?.ShowClipPanel();
+
+    private void SyncFeatureCheck_Click(object sender, RoutedEventArgs e)
+    {
+        if (_isBindingUi || !IsLoaded) return;
+        var s = AppSettingsService.Load();
+        s.SyncFeatureEnabled = SyncFeatureCheck.IsChecked == true;
+        AppSettingsService.Save(s);
+        _settings.SyncFeatureEnabled = s.SyncFeatureEnabled;
+        RefreshSyncFeatureUi();
+        RefreshClipboardFeatureUi();
+        (System.Windows.Application.Current as App)?.RefreshFeatureEntries();
+        ShowToast(s.SyncFeatureEnabled ? "已开启同步功能" : "已关闭同步功能（配置已保留）");
+    }
+
+    private void UpdateWebDavUrlWarning(string? url, TextBlock warnText)
+    {
+        var check = SyncPolicy.ValidateWebDavUrl(url);
+        if (check.IsPlaintextLanWarning)
+        {
+            warnText.Text = "提醒：局域网 http:// 地址会以明文传输账号密码，请仅在可信局域网内使用，建议改用 https://。";
+            warnText.SetResourceReference(TextBlock.ForegroundProperty, "WpAmberBrush");
+            warnText.Visibility = Visibility.Visible;
+        }
+        else if (!check.IsValid && !string.IsNullOrWhiteSpace(url))
+        {
+            warnText.Text = check.ErrorMessage ?? "";
+            warnText.SetResourceReference(TextBlock.ForegroundProperty, "WpErrorBrush");
+            warnText.Visibility = Visibility.Visible;
+        }
+        else
+        {
+            warnText.Visibility = Visibility.Collapsed;
+        }
+    }
 
     private void SyncProviderRadioFromUrl(string url)
     {
@@ -1046,12 +1435,115 @@ public partial class MainWindow : Window
         {
             _isSyncingProvider = false;
         }
+        UpdateWebDavUrlWarning(DavUrlBox.Text, DavUrlWarningText);
     }
 
     private void DavField_TextChanged(object sender, TextChangedEventArgs e)
     {
         if (_isBindingUi || _isSyncingProvider || !IsLoaded) return;
         SyncProviderRadioFromUrl(DavUrlBox.Text);
+        UpdateWebDavUrlWarning(DavUrlBox.Text, DavUrlWarningText);
+    }
+
+    private void SyncBakProviderRadioFromUrl(string url)
+    {
+        _isSyncingBakProvider = true;
+        try
+        {
+            var trimmed = url.Trim().TrimEnd('/');
+            if (trimmed.Equals(WebDavConfig.KoofrUrl.TrimEnd('/'), StringComparison.OrdinalIgnoreCase))
+                BakDavKoofrRadio.IsChecked = true;
+            else if (trimmed.Equals(WebDavConfig.JianguoyunUrl.TrimEnd('/'), StringComparison.OrdinalIgnoreCase))
+                BakDavJgyRadio.IsChecked = true;
+            else
+                BakDavCustomRadio.IsChecked = true;
+        }
+        finally
+        {
+            _isSyncingBakProvider = false;
+        }
+    }
+
+    private void BakDavProvider_Checked(object sender, RoutedEventArgs e)
+    {
+        if (_isBindingUi || _isSyncingBakProvider || !IsLoaded) return;
+        _isSyncingBakProvider = true;
+        try
+        {
+            if (BakDavKoofrRadio.IsChecked == true)
+                BakDavUrlBox.Text = WebDavConfig.KoofrUrl;
+            else if (BakDavJgyRadio.IsChecked == true)
+                BakDavUrlBox.Text = WebDavConfig.JianguoyunUrl;
+        }
+        finally
+        {
+            _isSyncingBakProvider = false;
+        }
+        UpdateWebDavUrlWarning(BakDavUrlBox.Text, BakDavWarnText);
+    }
+
+    private void BakDavUrlBox_TextChanged(object sender, TextChangedEventArgs e)
+    {
+        if (_isBindingUi || _isSyncingBakProvider || !IsLoaded) return;
+        SyncBakProviderRadioFromUrl(BakDavUrlBox.Text);
+        UpdateWebDavUrlWarning(BakDavUrlBox.Text, BakDavWarnText);
+    }
+
+    private void BackupMethodRadio_Checked(object sender, RoutedEventArgs e)
+    {
+        if (_isBindingUi || !IsLoaded) return;
+        var chosen = BackupWebDavRadio.IsChecked == true ? SyncPolicy.BackupWebDav
+            : BackupOneDriveRadio.IsChecked == true ? SyncPolicy.BackupOneDrive
+            : SyncPolicy.BackupNone;
+
+        var s = AppSettingsService.Load();
+        s.SyncBackup = chosen;
+        AppSettingsService.Save(s);
+        _settings.SyncBackup = chosen;
+        RefreshSyncFeatureUi();
+        (System.Windows.Application.Current as App)?.RefreshFeatureEntries();
+        ShowToast(chosen == SyncPolicy.BackupNone ? "已关闭备用同步" : $"备用同步已设为 {SyncPolicy.BackupDisplayName(chosen)}");
+    }
+
+    private async void SaveBackupWebDav_Click(object sender, RoutedEventArgs e)
+    {
+        await RunExclusiveAsync(async () =>
+        {
+            try
+            {
+                var cfg = new WebDavConfig
+                {
+                    Url = BakDavUrlBox.Text.Trim(),
+                    Dir = string.IsNullOrWhiteSpace(BakDavDirBox.Text) ? "Ifboard" : BakDavDirBox.Text.Trim(),
+                    User = BakDavUserBox.Text.Trim(),
+                    Password = BakDavPassBox.Password,
+                    LastSyncUnixMs = _webDav.LastSyncUnixMs
+                };
+                var urlCheck = SyncPolicy.ValidateWebDavUrl(cfg.Url);
+                if (!urlCheck.IsValid)
+                    throw new InvalidOperationException(urlCheck.ErrorMessage);
+
+                SetStatus("正在测试备用 WebDAV 连接…", isBusy: true, progressPercent: -1);
+                var msg = await WebDavService.TestConnectionAsync(cfg);
+                WebDavService.SaveConfig(cfg);
+                _webDav = cfg;
+
+                var s = AppSettingsService.Load();
+                s.SyncBackup = SyncPolicy.BackupWebDav;
+                AppSettingsService.Save(s);
+                _settings = s;
+
+                LoadAllStateIntoUi();
+                (System.Windows.Application.Current as App)?.RefreshFeatureEntries();
+                SetStatus(msg, detail: DateTime.Now.ToString("HH:mm:ss"));
+                ShowToast("备用 WebDAV 已保存并测试通过");
+            }
+            catch (Exception ex)
+            {
+                SetStatus($"备用 WebDAV 测试失败：{ex.Message}", isError: true);
+                ShowToast("连接失败", isError: true);
+            }
+        });
     }
 
     private void TogglePassword_Click(object sender, RoutedEventArgs e)
@@ -1104,6 +1596,8 @@ public partial class MainWindow : Window
             _webDav = legacy;
             LegacyImportBanner.Visibility = Visibility.Collapsed;
             LegacyImportBanner.Tag = false;
+            RefreshSyncFeatureUi();
+            (System.Windows.Application.Current as App)?.RefreshFeatureEntries();
             ShowToast("已填入并加密保存");
         }
         finally
@@ -1119,41 +1613,156 @@ public partial class MainWindow : Window
             try
             {
                 var cfg = CollectWebDavFromUi();
-                WebDavService.SaveConfig(cfg);
-                SetStatus("正在连接网盘…", isBusy: true, progressPercent: -1);
+                var urlCheck = SyncPolicy.ValidateWebDavUrl(cfg.Url);
+                if (!urlCheck.IsValid)
+                    throw new InvalidOperationException(urlCheck.ErrorMessage);
+                SetStatus("正在连接 WebDAV…", isBusy: true, progressPercent: -1);
                 var msg = await WebDavService.TestConnectionAsync(cfg);
+                WebDavService.SaveConfig(cfg);
+                RefreshSyncFeatureUi();
+                (System.Windows.Application.Current as App)?.RefreshFeatureEntries();
                 SetStatus(msg, detail: DateTime.Now.ToString("HH:mm:ss"));
-                ShowToast("已保存，连接正常");
+                ShowToast("已保存，WebDAV 连接正常");
             }
             catch (Exception ex)
             {
-                SetStatus($"连接失败：{ex.Message}", isError: true);
+                SetStatus($"WebDAV 连接失败：{ex.Message}", isError: true);
                 ShowToast("连接失败", isError: true);
             }
         });
     }
 
-    private async void SyncNow_Click(object sender, RoutedEventArgs e)
+    private async void TestOneDrive_Click(object sender, RoutedEventArgs e)
     {
         await RunExclusiveAsync(async () =>
         {
             try
             {
-                var cfg = CollectWebDavFromUi();
-                WebDavService.SaveConfig(cfg);
+                SetStatus("正在测试 OneDrive 连接…", isBusy: true, progressPercent: -1);
+                var msg = await WebDavService.TestOneDriveSyncAsync();
+                RefreshSyncFeatureUi();
+                (System.Windows.Application.Current as App)?.RefreshFeatureEntries();
+                SetStatus(msg, detail: DateTime.Now.ToString("HH:mm:ss"));
+                ShowToast("OneDrive 连接正常");
+            }
+            catch (Exception ex)
+            {
+                SetStatus($"OneDrive 测试失败：{ex.Message}", isError: true);
+                ShowToast("连接失败", isError: true);
+            }
+        });
+    }
+
+    /// <summary>导入备份后第一次同步前的冲突询问对话框：以云端为准（推荐） / 以备份为准 / 取消</summary>
+    private SettingsSyncEngine.ConflictStrategy? AskRestoreConflictChoice()
+    {
+        SettingsSyncEngine.ConflictStrategy? chosen = null;
+        var dlg = new Window
+        {
+            Title = "导入备份后的首次同步",
+            Owner = this,
+            Width = 460,
+            SizeToContent = SizeToContent.Height,
+            ResizeMode = ResizeMode.NoResize,
+            WindowStartupLocation = WindowStartupLocation.CenterOwner,
+            Background = (Brush)FindResource("WpCanvasBrush"),
+            Foreground = (Brush)FindResource("WpTextBrush"),
+            FontFamily = (FontFamily)FindResource("WpUiFont"),
+            ShowInTaskbar = false
+        };
+        var panel = new StackPanel { Margin = new Thickness(24, 20, 24, 20) };
+        panel.Children.Add(new TextBlock
+        {
+            Text = "首次同步以哪边为准？",
+            FontFamily = (FontFamily)FindResource("WpSerifFont"),
+            FontSize = 19,
+            FontWeight = FontWeights.Medium,
+            Margin = new Thickness(0, 0, 0, 8)
+        });
+        panel.Children.Add(new TextBlock
+        {
+            Text = "本机刚从备份恢复。为防止较旧的备份覆盖云端最新修改，请选择本次同步冲突时的优先方向：",
+            Style = (Style)FindResource("HintTextStyle"),
+            Margin = new Thickness(0, 0, 0, 16)
+        });
+
+        var remoteBtn = new Button
+        {
+            Content = "以云端为准（推荐）",
+            Style = (Style)FindResource("BrandButtonStyle"),
+            HorizontalAlignment = HorizontalAlignment.Stretch,
+            Margin = new Thickness(0, 0, 0, 8),
+            IsDefault = true
+        };
+        var localBtn = new Button
+        {
+            Content = "以备份为准（用本机备份覆盖云端）",
+            Style = (Style)FindResource("GhostButtonStyle"),
+            HorizontalAlignment = HorizontalAlignment.Stretch,
+            Margin = new Thickness(0, 0, 0, 8)
+        };
+        var cancelBtn = new Button
+        {
+            Content = "先不同步",
+            Style = (Style)FindResource("TextButtonStyle"),
+            HorizontalAlignment = HorizontalAlignment.Right,
+            IsCancel = true
+        };
+        remoteBtn.Click += (_, _) => { chosen = SettingsSyncEngine.ConflictStrategy.PreferRemote; dlg.DialogResult = true; };
+        localBtn.Click += (_, _) => { chosen = SettingsSyncEngine.ConflictStrategy.PreferLocal; dlg.DialogResult = true; };
+
+        panel.Children.Add(remoteBtn);
+        panel.Children.Add(localBtn);
+        panel.Children.Add(cancelBtn);
+        dlg.Content = panel;
+        return dlg.ShowDialog() == true ? chosen : null;
+    }
+
+    private async void SyncNow_Click(object sender, RoutedEventArgs e)
+    {
+        var curSettings = AppSettingsService.Load();
+        var strategy = SettingsSyncEngine.ConflictStrategy.Default;
+        if (curSettings.PendingRestoreSyncChoice)
+        {
+            var picked = AskRestoreConflictChoice();
+            if (picked == null) return;
+            strategy = picked.Value;
+        }
+
+        await RunExclusiveAsync(async () =>
+        {
+            try
+            {
+                var cfg = WebDavService.LoadConfig();
+                if (SyncPolicy.ResolvePrimaryMethod(curSettings, cfg, ClipboardSyncService.IsPaired, OneDriveService.Current != null) == SyncPolicy.MethodWebDav)
+                {
+                    cfg = CollectWebDavFromUi();
+                    WebDavService.SaveConfig(cfg);
+                }
                 var prog = new Progress<string>(msg => SetStatus(msg, isBusy: true, progressPercent: -1));
-                var res = await WebDavService.SyncUserDbAsync(cfg, prog);
-                if (res.SettingsDownloaded > 0)
+                var res = await WebDavService.SyncUserDbAsync(cfg, prog, CancellationToken.None, strategy);
+
+                if (curSettings.PendingRestoreSyncChoice)
+                {
+                    var latest = AppSettingsService.Load();
+                    latest.PendingRestoreSyncChoice = false;
+                    AppSettingsService.Save(latest);
+                }
+
+                if (res.SettingsDownloaded > 0 || curSettings.PendingRestoreSyncChoice)
                     LoadAllStateIntoUi();
-                LastSyncText.Text = $"上次同步 {DateTime.Now:MM-dd HH:mm}";
+                else
+                    _settings = AppSettingsService.Load();
+
+                LastSyncText.Text = $"上次同步 {DateTime.Now:MM-dd HH:mm} · {res.Via}";
                 var others = res.OtherDevices.Count > 0 ? string.Join("、", res.OtherDevices) : "无";
                 var settingsSummary = (res.SettingsUploaded > 0 || res.SettingsDownloaded > 0)
                     ? $" · 设置 +{res.SettingsUploaded}/↓{res.SettingsDownloaded}"
                     : "";
                 if (res.CompletionsSynced) settingsSummary += " · 补全词条已同步";
-                var via = CloudStore.Available ? "（云中转）" : "（WebDAV）";
-                SetStatus($"同步完成{via}：词库上传 {res.Uploaded} 份，合并 {res.Downloaded} 份{settingsSummary}", detail: $"其他设备：{others}");
-                ShowToast($"同步完成 · 词库 +{res.Uploaded}/↓{res.Downloaded}{settingsSummary}");
+                SetStatus($"同步完成（{res.Via}）：词库上传 {res.Uploaded} 份，合并 {res.Downloaded} 份{settingsSummary}", detail: $"其他设备：{others}");
+                ShowToast($"同步完成（{res.Via}）· 词库 +{res.Uploaded}/↓{res.Downloaded}{settingsSummary}");
+                RefreshSyncFeatureUi();
             }
             catch (Exception ex)
             {
@@ -1163,84 +1772,442 @@ public partial class MainWindow : Window
         });
     }
 
-    private async void BackupProfile_Click(object sender, RoutedEventArgs e)
+    // ---------------------------------------------------------------- 自动同步时间（规格 C）
+
+    private void AutoSyncControl_Changed(object sender, RoutedEventArgs e)
     {
+        if (_isBindingUi || !IsLoaded) return;
+        var s = AppSettingsService.Load();
+        s.AutoSyncDaily = DailyAutoSyncCheck.IsChecked == true;
+        s.AutoSyncMode = AutoSyncModeTimesRadio.IsChecked == true ? SyncPolicy.AutoModeTimes : SyncPolicy.AutoModeInterval;
+        s.AutoSyncWifiOnly = AutoSyncWifiOnlyCheck.IsChecked == true;
+        AppSettingsService.Save(s);
+        _settings = s;
+        RefreshAutoSyncSubRows();
+        ShowToast("已保存");
+    }
+
+    private void AutoSyncIntervalCombo_SelectionChanged(object sender, SelectionChangedEventArgs e)
+    {
+        if (_isBindingUi || !IsLoaded) return;
+        if (AutoSyncIntervalCombo.SelectedItem is not ComboBoxItem { Tag: int mins }) return;
+        var s = AppSettingsService.Load();
+        s.AutoSyncIntervalMin = SyncPolicy.NormalizeIntervalMin(mins);
+        AppSettingsService.Save(s);
+        _settings = s;
+        ShowToast($"已设为{SyncPolicy.IntervalDisplayName(s.AutoSyncIntervalMin)}");
+    }
+
+    private void AutoSyncTimesBox_LostFocus(object sender, RoutedEventArgs e) => SaveAutoSyncTimes(showToastOnOk: false);
+
+    private void SaveAutoSyncTimes_Click(object sender, RoutedEventArgs e) => SaveAutoSyncTimes(showToastOnOk: true);
+
+    private void SaveAutoSyncTimes(bool showToastOnOk)
+    {
+        if (_isBindingUi || !IsLoaded) return;
+        var raw = AutoSyncTimesBox.Text.Trim();
+        if (raw.Length == 0)
+        {
+            var sEmpty = AppSettingsService.Load();
+            sEmpty.AutoSyncTimes = "";
+            AppSettingsService.Save(sEmpty);
+            _settings = sEmpty;
+            if (showToastOnOk) ShowToast("已清空固定时间");
+            return;
+        }
+        var (ok, _, norm, err) = SyncPolicy.ParseAndValidateTimes(raw);
+        if (!ok)
+        {
+            SetStatus(err ?? "固定时间格式不对", isError: true);
+            if (showToastOnOk) ShowToast(err ?? "格式不对", isError: true);
+            return;
+        }
+        var s = AppSettingsService.Load();
+        s.AutoSyncTimes = norm;
+        AppSettingsService.Save(s);
+        _settings = s;
+        AutoSyncTimesBox.Text = norm;
+        if (showToastOnOk) ShowToast($"已保存固定时间：{norm}");
+    }
+
+    private void RefreshAutoSyncSubRows()
+    {
+        var on = DailyAutoSyncCheck.IsChecked == true;
+        var isTimes = AutoSyncModeTimesRadio.IsChecked == true;
+        SetRowAvailable(AutoSyncModeRow, on);
+        SetRowAvailable(AutoSyncIntervalRow, on && !isTimes);
+        SetRowAvailable(AutoSyncTimesRow, on && isTimes);
+        SetRowAvailable(AutoSyncWifiOnlyRow, on);
+        UpdateRowSeparators();
+    }
+
+    // ---------------------------------------------------------------- 本地与云端备份恢复（规格 D）
+
+    private async void ExportLocalBackup_Click(object sender, RoutedEventArgs e)
+    {
+        var dlg = new Microsoft.Win32.SaveFileDialog
+        {
+            Title = "导出本地备份",
+            Filter = "Ifboard 备份包 (*.zip)|*.zip",
+            FileName = BackupService.BuildBackupFileName()
+        };
+        if (dlg.ShowDialog(this) != true) return;
+
         await RunExclusiveAsync(async () =>
         {
             try
             {
-                var cfg = CollectWebDavFromUi();
-                WebDavService.SaveConfig(cfg);
                 var prog = new Progress<string>(msg => SetStatus(msg, isBusy: true, progressPercent: -1));
-                var res = await WebDavService.BackupProfileAsync(cfg, prog);
-                LastSyncText.Text = $"上次同步 {DateTime.Now:MM-dd HH:mm}";
-                SetStatus($"备份完成：{res.Summary}", detail: DateTime.Now.ToString("HH:mm:ss"));
-                ShowToast("已备份到网盘");
+                var summary = await BackupService.ExportLocalFileAsync(dlg.FileName, prog);
+                SetStatus($"本地备份完成：共 {summary.FileCount} 项（{summary.ZipBytes / 1024d:F0} KB）", detail: dlg.FileName);
+                ShowToast("已导出本地备份");
             }
             catch (Exception ex)
             {
-                SetStatus($"备份失败：{ex.Message}", isError: true);
-                ShowToast("备份失败", isError: true);
+                SetStatus($"导出失败：{ex.Message}", isError: true);
+                ShowToast("导出失败", isError: true);
             }
         });
     }
 
-    private async void RestoreProfile_Click(object sender, RoutedEventArgs e)
+    private async void ImportLocalBackup_Click(object sender, RoutedEventArgs e)
     {
-        var answer = System.Windows.MessageBox.Show(
+        var dlg = new Microsoft.Win32.OpenFileDialog
+        {
+            Title = "选择要导入的备份文件",
+            Filter = "Ifboard 备份包 (*.zip)|*.zip"
+        };
+        if (dlg.ShowDialog(this) != true) return;
+
+        var confirm = MessageBox.Show(
             this,
-            "将从网盘取回电脑的方案、模糊音、皮肤和自定义短语，并合并所有设备的词频。\n覆盖前会在本机 Rime 目录留一份 _backup_before_restore 备份。",
-            "从网盘恢复配置",
+            "将从备份恢复方案、模糊音、皮肤、自定义短语与词频。\n本机的设备号、配对密钥和同步账号密码都会保留，同步进度会清空并在下次同步前询问以哪边为准。\n覆盖前会在本机自动留一份备份，确定继续？",
+            "从本地文件导入",
             MessageBoxButton.YesNo,
             MessageBoxImage.Question);
-        if (answer != MessageBoxResult.Yes) return;
+        if (confirm != MessageBoxResult.Yes) return;
 
         await RunExclusiveAsync(async () =>
         {
             try
             {
-                var cfg = CollectWebDavFromUi();
-                WebDavService.SaveConfig(cfg);
                 var prog = new Progress<string>(msg => SetStatus(msg, isBusy: true, progressPercent: -1));
-                var res = await WebDavService.RestoreProfileAsync(cfg, prog);
+                var res = await BackupService.ImportLocalFileAsync(dlg.FileName, prog);
                 LoadAllStateIntoUi();
-                SetStatus($"恢复完成：{res.Summary}", detail: DateTime.Now.ToString("HH:mm:ss"));
-                ShowToast("已从网盘恢复");
+                SetStatus($"导入完成：恢复 {res.RestoredFiles} 个配置与 {res.MergedUserDbFiles} 份词库（下次同步前将询问以哪边为准）", detail: DateTime.Now.ToString("HH:mm:ss"));
+                ShowToast("已从本地备份恢复");
             }
             catch (Exception ex)
             {
-                SetStatus($"恢复失败：{ex.Message}", isError: true);
+                SetStatus($"导入失败：{ex.Message}", isError: true);
+                ShowToast("导入失败", isError: true);
+            }
+        });
+    }
+
+    private async void BackupToCloud_Click(object sender, RoutedEventArgs e)
+    {
+        await RunExclusiveAsync(async () =>
+        {
+            try
+            {
+                var prog = new Progress<string>(msg => SetStatus(msg, isBusy: true, progressPercent: -1));
+                var (summary, channel) = await BackupService.BackupToCloudAsync(prog);
+                SetStatus($"已备份到 {channel}：{summary.FileName}（{summary.ZipBytes / 1024d:F0} KB，单设备最多保留 3 份）", detail: DateTime.Now.ToString("HH:mm:ss"));
+                ShowToast($"已备份到 {channel}");
+            }
+            catch (BackupService.BackupTooLargeException ex)
+            {
+                SetStatus(ex.Message, isError: true);
+                MessageBox.Show(this, ex.Message, "备份包超过 20 MB", MessageBoxButton.OK, MessageBoxImage.Warning);
+            }
+            catch (Exception ex)
+            {
+                SetStatus($"云端备份失败：{ex.Message}", isError: true);
+                ShowToast("云端备份失败", isError: true);
+            }
+        });
+    }
+
+    private async void RestoreFromCloud_Click(object sender, RoutedEventArgs e)
+    {
+        List<BackupService.CloudBackupItem>? items = null;
+        var channel = "";
+        await RunExclusiveAsync(async () =>
+        {
+            try
+            {
+                SetStatus("正在读取云端备份列表…", isBusy: true, progressPercent: -1);
+                var listed = await BackupService.ListCloudBackupsAsync();
+                items = listed.Items;
+                channel = listed.Channel;
+                SetStatus($"已读取 {channel} 上的 {items.Count} 份云端备份");
+            }
+            catch (Exception ex)
+            {
+                SetStatus($"读取云端备份失败：{ex.Message}", isError: true);
+                ShowToast("读取失败", isError: true);
+            }
+        });
+
+        if (items == null) return;
+        if (items.Count == 0)
+        {
+            MessageBox.Show(this, $"云端（{channel}）的 _backups/ 目录下还没有任何备份。", "从云端恢复", MessageBoxButton.OK, MessageBoxImage.Information);
+            return;
+        }
+
+        var chosen = ShowCloudBackupPicker(items, channel);
+        if (chosen == null) return;
+
+        await RunExclusiveAsync(async () =>
+        {
+            try
+            {
+                var prog = new Progress<string>(msg => SetStatus(msg, isBusy: true, progressPercent: -1));
+                var res = await BackupService.RestoreFromCloudAsync(chosen.FileName, prog);
+                LoadAllStateIntoUi();
+                SetStatus($"已从 {channel} 恢复 {res.RestoredFiles} 个配置与 {res.MergedUserDbFiles} 份词库", detail: DateTime.Now.ToString("HH:mm:ss"));
+                ShowToast("已从云端备份恢复");
+            }
+            catch (Exception ex)
+            {
+                SetStatus($"云端恢复失败：{ex.Message}", isError: true);
                 ShowToast("恢复失败", isError: true);
             }
         });
+    }
+
+    private BackupService.CloudBackupItem? ShowCloudBackupPicker(List<BackupService.CloudBackupItem> items, string channel)
+    {
+        BackupService.CloudBackupItem? picked = null;
+        var dlg = new Window
+        {
+            Title = $"从云端恢复（{channel}）",
+            Owner = this,
+            Width = 480,
+            Height = 400,
+            ResizeMode = ResizeMode.NoResize,
+            WindowStartupLocation = WindowStartupLocation.CenterOwner,
+            Background = (Brush)FindResource("WpCanvasBrush"),
+            Foreground = (Brush)FindResource("WpTextBrush"),
+            FontFamily = (FontFamily)FindResource("WpUiFont"),
+            ShowInTaskbar = false
+        };
+        var root = new DockPanel { Margin = new Thickness(22, 18, 22, 18) };
+        var top = new StackPanel { Margin = new Thickness(0, 0, 0, 12) };
+        top.Children.Add(new TextBlock { Text = "选择一份云端备份", FontFamily = (FontFamily)FindResource("WpSerifFont"), FontSize = 19, FontWeight = FontWeights.Medium });
+        top.Children.Add(new TextBlock
+        {
+            Text = "恢复时会保留本机设备号与配对密钥，覆盖前自动留一份本机备份，下次同步前会先询问以哪边为准。",
+            Style = (Style)FindResource("HintTextStyle"),
+            Margin = new Thickness(0, 4, 0, 0)
+        });
+        DockPanel.SetDock(top, Dock.Top);
+
+        var footer = new StackPanel { Orientation = Orientation.Horizontal, HorizontalAlignment = HorizontalAlignment.Right, Margin = new Thickness(0, 14, 0, 0) };
+        var cancelBtn = new Button { Content = "取消", Style = (Style)FindResource("GhostButtonStyle"), IsCancel = true, Margin = new Thickness(0, 0, 8, 0) };
+        var okBtn = new Button { Content = "恢复所选备份", Style = (Style)FindResource("BrandButtonStyle"), IsDefault = true };
+        footer.Children.Add(cancelBtn);
+        footer.Children.Add(okBtn);
+        DockPanel.SetDock(footer, Dock.Bottom);
+
+        var listBox = new ListBox
+        {
+            ItemsSource = items,
+            DisplayMemberPath = nameof(BackupService.CloudBackupItem.DisplayLabel),
+            SelectedIndex = 0,
+            Background = (Brush)FindResource("WpCardBgBrush"),
+            BorderBrush = (Brush)FindResource("WpGlassBorderBrush"),
+            BorderThickness = new Thickness(1),
+            Padding = new Thickness(6)
+        };
+        okBtn.Click += (_, _) =>
+        {
+            if (listBox.SelectedItem is BackupService.CloudBackupItem item)
+            {
+                picked = item;
+                dlg.DialogResult = true;
+            }
+        };
+
+        root.Children.Add(top);
+        root.Children.Add(footer);
+        root.Children.Add(listBox);
+        dlg.Content = root;
+        return dlg.ShowDialog() == true ? picked : null;
     }
 
     private bool _clipStatusHooked;
 
     public void RefreshClipboardSyncUi()
     {
-        var on = AppSettingsService.Load().ClipboardSyncEnabled;
+        var s = AppSettingsService.Load();
+        var on = s.ClipboardSyncEnabled;
         ClipboardSyncCheck.IsChecked = on;
-        UpdateClipStatus(on ? ClipboardSyncService.Status : "未开启", on);
+        ClipboardPageSyncCheck.IsChecked = on;
+        FileTransferEnabledCheck.IsChecked = s.FileTransferEnabled;
+        UpdateClipStatus(Features.ClipSyncActive(s) ? ClipboardSyncService.Status : "未开启", Features.ClipSyncActive(s));
         RefreshOneDriveUi();
         RefreshPairingUi();
         RefreshRelayUi();
+        RefreshSyncFeatureUi();
+        RefreshClipboardFeatureUi();
         if (!_clipStatusHooked)
         {
             _clipStatusHooked = true;
-            ClipboardSyncService.StatusChanged += s => Dispatcher.BeginInvoke(() =>
-            {
-                UpdateClipStatus(s, ClipboardSyncCheck.IsChecked == true);
-                RefreshRelayUi();
-            });
+            ClipboardSyncService.StatusChanged += OnClipStatusChanged;
+            Closed += (_, _) => ClipboardSyncService.StatusChanged -= OnClipStatusChanged;
         }
+    }
+
+    private void OnClipStatusChanged(string status) => Dispatcher.BeginInvoke(() =>
+    {
+        var latest = AppSettingsService.Load();
+        var active = Features.ClipSyncActive(latest);
+        UpdateClipStatus(active ? status : "未开启", active);
+        ClipboardPageStatusText.Text = active ? status : "未开启";
+        RefreshRelayUi();
+        RefreshSyncFeatureUi();
+    });
+
+    private void RefreshSyncFeatureUi()
+    {
+        var s = AppSettingsService.Load();
+        var cfg = WebDavService.LoadConfig();
+        _settings = s;
+        _webDav = cfg;
+
+        SyncFeatureCheck.IsChecked = s.SyncFeatureEnabled;
+        SyncBodyPanel.Visibility = s.SyncFeatureEnabled ? Visibility.Visible : Visibility.Collapsed;
+        PendingRestoreBanner.Visibility = s.SyncFeatureEnabled && s.PendingRestoreSyncChoice ? Visibility.Visible : Visibility.Collapsed;
+
+        var isPaired = ClipboardSyncService.IsPaired;
+        var odReady = OneDriveService.Current != null;
+        var primary = SyncPolicy.ResolvePrimaryMethod(s, cfg, isPaired, odReady);
+        var backup = SyncPolicy.ResolveBackupMethod(s, cfg, isPaired, odReady);
+        var primaryConfigured = primary == SyncPolicy.MethodLan
+            ? isPaired
+            : SyncPolicy.IsMethodConfigured(primary, s, cfg, isPaired, odReady);
+
+        // 主同步状态胶囊
+        var primaryTitle = SyncPolicy.MethodDisplayName(primary);
+        if (primaryConfigured)
+        {
+            PrimarySyncStatusText.Text = primary == SyncPolicy.MethodCloudflare && ClipboardSyncService.RelayConnected
+                ? $"{primaryTitle} · 已连接"
+                : $"{primaryTitle} · 已配好";
+            PrimarySyncBadge.SetResourceReference(Border.BackgroundProperty, "WpSageSoftBrush");
+            PrimarySyncStatusText.SetResourceReference(TextBlock.ForegroundProperty, "WpSageBrush");
+        }
+        else
+        {
+            PrimarySyncStatusText.Text = $"{primaryTitle} · 未配置";
+            PrimarySyncBadge.SetResourceReference(Border.BackgroundProperty, "WpGlassBgBrush");
+            PrimarySyncStatusText.SetResourceReference(TextBlock.ForegroundProperty, "WpTextSecondaryBrush");
+        }
+
+        // 只显示当前主同步的卡片，其余方式隐藏（规格 A8）
+        SyncCardCloudflare.Visibility = primary == SyncPolicy.MethodCloudflare ? Visibility.Visible : Visibility.Collapsed;
+        SyncCardWebDav.Visibility = primary == SyncPolicy.MethodWebDav ? Visibility.Visible : Visibility.Collapsed;
+        SyncCardOneDrive.Visibility = primary == SyncPolicy.MethodOneDrive ? Visibility.Visible : Visibility.Collapsed;
+        SyncCardLan.Visibility = primary == SyncPolicy.MethodLan ? Visibility.Visible : Visibility.Collapsed;
+
+        // 备用同步折叠行（排除与主同步相同的方式）
+        var prevBind = _isBindingUi;
+        _isBindingUi = true;
+        try
+        {
+            BackupWebDavRadio.Visibility = primary == SyncPolicy.MethodWebDav ? Visibility.Collapsed : Visibility.Visible;
+            BackupOneDriveRadio.Visibility = primary == SyncPolicy.MethodOneDrive ? Visibility.Collapsed : Visibility.Visible;
+            BackupNoneRadio.IsChecked = backup == SyncPolicy.BackupNone;
+            BackupWebDavRadio.IsChecked = backup == SyncPolicy.BackupWebDav;
+            BackupOneDriveRadio.IsChecked = backup == SyncPolicy.BackupOneDrive;
+            BackupWebDavPanel.Visibility = backup == SyncPolicy.BackupWebDav ? Visibility.Visible : Visibility.Collapsed;
+            BackupOneDrivePanel.Visibility = backup == SyncPolicy.BackupOneDrive ? Visibility.Visible : Visibility.Collapsed;
+
+            var bakConfigured = backup != SyncPolicy.BackupNone && SyncPolicy.IsMethodConfigured(backup, s, cfg, isPaired, odReady);
+            BackupSyncHeaderText.Text = backup == SyncPolicy.BackupNone
+                ? "备用同步：未设置"
+                : $"备用同步：{SyncPolicy.BackupDisplayName(backup)}（{(bakConfigured ? "已配好" : "待填写")}）";
+        }
+        finally
+        {
+            _isBindingUi = prevBind;
+        }
+
+        var canCloudBackup = primary != SyncPolicy.MethodLan && primaryConfigured;
+        SetRowAvailable(SyncNowRow, Features.DictSyncAvailable(s, cfg));
+        SetRowAvailable(SyncPageClipRow, Features.ClipboardEnabled(s));
+        SetRowAvailable(TransferEntryRow, Features.TransferAvailable(s));
+        SetRowAvailable(ClipSyncStatusRow, Features.ClipSyncActive(s) || isPaired);
+        SetRowAvailable(CloudBackupRow, canCloudBackup);
+        SetRowAvailable(CloudRestoreRow, canCloudBackup);
+        RefreshAutoSyncSubRows();
+        UpdateRowSeparators();
+    }
+
+    private void MaybePromptFirstInstallSyncWizard()
+    {
+        if (_wizardPromptChecked) return;
+        _wizardPromptChecked = true;
+
+        var s = AppSettingsService.Load();
+        if (s.SyncWizardPrompted) return;
+
+        var alreadyConfigured = ClipboardSyncService.IsPaired
+            || !string.IsNullOrWhiteSpace(s.RelayUrl)
+            || WebDavService.IsBackupConfigured()
+            || OneDriveService.Current != null
+            || s.ClipboardSyncEnabled;
+
+        s.SyncWizardPrompted = true;
+        AppSettingsService.Save(s);
+        if (alreadyConfigured) return;
+
+        var answer = MessageBox.Show(
+            this,
+            "要现在配置多设备同步吗？\n\n配置后可以在电脑和手机之间加密同步词库、个人设置、剪贴板和文件。以后随时也可以在「同步」页打开向导。",
+            "欢迎使用 Ifboard",
+            MessageBoxButton.YesNo,
+            MessageBoxImage.Information);
+        if (answer == MessageBoxResult.Yes)
+            RunSyncWizard(startAtMethodSelect: false);
+    }
+
+    private void RunSyncWizard(bool startAtMethodSelect, string? directMethod = null)
+    {
+        if (!SyncWizardWindow.Run(this, startAtMethodSelect, directMethod)) return;
+        LoadAllStateIntoUi();
+        (System.Windows.Application.Current as App)?.RefreshFeatureEntries();
+        ShowToast("同步配置已更新");
+    }
+
+    private void OpenSyncWizard_Click(object sender, RoutedEventArgs e) => RunSyncWizard(startAtMethodSelect: true);
+
+    private void QuickDeployRelay_Click(object sender, RoutedEventArgs e) => RunSyncWizard(startAtMethodSelect: false, directMethod: SyncPolicy.MethodCloudflare);
+
+    private void FileTransferEnabled_Click(object sender, RoutedEventArgs e)
+    {
+        if (_isBindingUi || !IsLoaded) return;
+        var s = AppSettingsService.Load();
+        s.FileTransferEnabled = FileTransferEnabledCheck.IsChecked == true;
+        AppSettingsService.Save(s);
+        _settings.FileTransferEnabled = s.FileTransferEnabled;
+        RefreshSyncFeatureUi();
+        (System.Windows.Application.Current as App)?.RefreshFeatureEntries();
+        ShowToast(s.FileTransferEnabled ? "已开启文件传输" : "已关闭文件传输");
     }
 
     private void RefreshOneDriveUi()
     {
         var od = OneDriveService.Current;
-        OneDriveStatusText.Text = od != null ? "已登录 " + od.Account : "未登录";
-        OneDriveButton.Content = od != null ? "退出登录" : "登录";
+        var statusTxt = od != null ? "已登录 " + od.Account : "未登录";
+        var btnTxt = od != null ? "退出登录" : "登录";
+        OneDriveStatusText.Text = statusTxt;
+        OneDriveButton.Content = btnTxt;
+        BakOneDriveStatusText.Text = statusTxt;
+        BakOneDriveBtn.Content = btnTxt;
         var cid = AppSettingsService.Load().OneDriveClientId ?? "";
         if (!OneDriveClientIdBox.IsKeyboardFocused) OneDriveClientIdBox.Text = cid;
     }
@@ -1249,7 +2216,7 @@ public partial class MainWindow : Window
     {
         if (OneDriveService.Current != null)
         {
-            if (MessageBox.Show(this, "退出后，不在同一网络时剪贴板和文件将改回 WebDAV 中转（文件不能跨网络发送）。确定退出？", "退出 OneDrive",
+            if (MessageBox.Show(this, "退出 OneDrive 后，使用 OneDrive 的同步功能将暂停，但其他同步方式不受影响。确定退出？", "退出 OneDrive",
                     MessageBoxButton.OKCancel, MessageBoxImage.Question) == MessageBoxResult.OK)
                 OneDriveService.Logout();
         }
@@ -1264,6 +2231,8 @@ public partial class MainWindow : Window
             OneDriveLoginWindow.Run(this);
         }
         RefreshOneDriveUi();
+        RefreshSyncFeatureUi();
+        (System.Windows.Application.Current as App)?.RefreshFeatureEntries();
     }
 
     private void SaveOneDriveClientId()
@@ -1294,9 +2263,9 @@ public partial class MainWindow : Window
         if ((settings.RelayUrl ?? "") == v) return;
         settings.RelayUrl = v.Length == 0 ? null : v;
         AppSettingsService.Save(settings);
-        // 地址变了：重启同步，用新地址重连
-        if (settings.ClipboardSyncEnabled) await ClipboardSyncService.StartAsync(Dispatcher);
+        if (Features.ConnectionNeeded(settings)) await ClipboardSyncService.StartAsync(Dispatcher);
         RefreshClipboardSyncUi();
+        (System.Windows.Application.Current as App)?.RefreshFeatureEntries();
     }
 
     private void UpdateClipStatus(string text, bool on)
@@ -1313,24 +2282,41 @@ public partial class MainWindow : Window
     private void RefreshPairingUi()
     {
         var fp = ClipboardSyncService.PairingFingerprint();
-        PairStatusText.Text = fp != null ? $"已配对 · 指纹 {fp}" : "未配对";
+        var txt = fp != null ? $"已配对 · 指纹 {fp}" : "未配对";
+        PairStatusText.Text = txt;
+        PairStatusTextDav.Text = txt;
+        PairStatusTextOd.Text = txt;
+        PairStatusTextLan.Text = txt;
         PairShowButton.IsEnabled = fp != null;
     }
 
     private void PairShow_Click(object sender, RoutedEventArgs e)
     {
         var code = ClipboardSyncService.CurrentPairingCode();
-        if (code != null) PairingWindow.ShowCode(this, code, ClipboardSyncService.PairingFingerprint());
+        if (code == null) return;
+        var s = AppSettingsService.Load();
+        var relay = SyncPolicy.ResolvePrimaryMethod(s) == SyncPolicy.MethodCloudflare ? s.RelayUrl : null;
+        PairingWindow.ShowCode(this, code, ClipboardSyncService.PairingFingerprint(), relay);
     }
 
     private async void PairInput_Click(object sender, RoutedEventArgs e)
     {
-        var input = PairingWindow.AskCode(this);
-        if (input == null) return;
-        var fp = ClipboardSyncService.SetPairing(input);
+        var parsed = PairingWindow.AskInvite(this);
+        if (parsed == null) return;
+        var fp = ClipboardSyncService.SetPairing(parsed.Code);
         if (fp == null) return;
+        var savedRelay = false;
+        if (!string.IsNullOrWhiteSpace(parsed.Relay))
+        {
+            var settings = AppSettingsService.Load();
+            settings.RelayUrl = parsed.Relay;
+            settings.SyncMethod = SyncPolicy.MethodCloudflare;
+            AppSettingsService.Save(settings);
+            savedRelay = true;
+        }
         await RestartClipSyncAfterPairingAsync();
-        ShowToast($"已配对，钥匙指纹 {fp}");
+        (System.Windows.Application.Current as App)?.RefreshFeatureEntries();
+        ShowToast(savedRelay ? $"已配对并保存中转地址，钥匙指纹 {fp}" : $"已配对，钥匙指纹 {fp}");
     }
 
     private async void PairGenerate_Click(object sender, RoutedEventArgs e)
@@ -1341,13 +2327,16 @@ public partial class MainWindow : Window
             return;
         var code = ClipboardSyncService.GeneratePairing();
         await RestartClipSyncAfterPairingAsync();
-        PairingWindow.ShowCode(this, code, ClipboardSyncService.PairingFingerprint());
+        (System.Windows.Application.Current as App)?.RefreshFeatureEntries();
+        var s = AppSettingsService.Load();
+        var relay = SyncPolicy.ResolvePrimaryMethod(s) == SyncPolicy.MethodCloudflare ? s.RelayUrl : null;
+        PairingWindow.ShowCode(this, code, ClipboardSyncService.PairingFingerprint(), relay);
     }
 
     /// <summary>换了配对码：正在运行的同步用的是旧钥匙，重启一次</summary>
     private async Task RestartClipSyncAfterPairingAsync()
     {
-        if (AppSettingsService.Load().ClipboardSyncEnabled)
+        if (Features.ConnectionNeeded())
             await ClipboardSyncService.StartAsync(Dispatcher);
         RefreshClipboardSyncUi();
     }
@@ -1408,10 +2397,10 @@ public partial class MainWindow : Window
         else
         {
             SetGrammarBadge("未安装（可选）", "WpGlassBgBrush", "WpTextSecondaryBrush");
-            GrammarDetailText.Text = "尚未安装 wanxiang-lts-zh-hans.gram。不安装也可正常使用输入法；下载完成后会自动启用并重新部署。";
+            GrammarDetailText.Text = "尚未安装万象语法模型。不安装也可正常打字；下载完成后会自动启用并重新部署。";
             DeleteGrammarBtn.IsEnabled = false;
-            DownloadGrammarBtn.Content = "下载语法模型（约 400 MB，可提升长句准确度）";
-            BannerDownloadGrammarBtn.Content = "下载语法模型（约 400 MB，可提升长句准确度）";
+            DownloadGrammarBtn.Content = "下载语法模型（约 400 MB，推荐）";
+            BannerDownloadGrammarBtn.Content = "下载语法模型（约 400 MB，推荐）";
         }
     }
 
@@ -1453,7 +2442,7 @@ public partial class MainWindow : Window
                     GrammarDetailText.Text = $"有新版本：{sizeMb:F0} MB，更新于 {_cachedRemoteGrammar.UpdatedAt}（{_cachedRemoteGrammar.Source}）。";
                     DownloadGrammarBtn.Content = GrammarModelService.IsLocalModelValid()
                         ? "更新到最新版"
-                        : "下载语法模型（约 400 MB，可提升长句准确度）";
+                        : "下载语法模型（约 400 MB，推荐）";
                     SetStatus("语法模型有新版本", detail: _cachedRemoteGrammar.UpdatedAt);
                     ShowToast("有新版本");
                 }
@@ -1569,17 +2558,155 @@ public partial class MainWindow : Window
         });
     }
 
+    /// <summary>按磁盘上的真实状态显示当前词库，并同步更新「关于」与方案文案</summary>
+    private void RefreshPinyinDictUi()
+    {
+        var prev = _isBindingUi;
+        _isBindingUi = true;
+        try
+        {
+            var wanxiang = WanxiangDictService.IsActive();
+            DictWanxiangRadio.IsChecked = wanxiang;
+            DictRimeIceRadio.IsChecked = !wanxiang;
+            SetRowAvailable(DeleteWanxiangRow, !wanxiang && WanxiangDictService.IsDownloaded());
+            PinyinDictRow.Hint = wanxiang
+                ? "正在用万象词库：人名、地名更全，建议配语法模型一起用（由 amzxyz 制作，CC BY 4.0，已去掉声调）。学过的词换回雾凇也保留。"
+                : "正在用自带的雾凇词库，不确定就选它。万象的人名、地名更全，建议配语法模型一起用，要下载约 26 MB。学过的词换了也保留。";
+            LicenseDictRun.Text = wanxiang
+                ? "词库与方案：万象拼音词库（amzxyz，CC BY 4.0）与全拼、多种双拼方案"
+                : "词库与方案：雾凇拼音 rime-ice（全拼、多种双拼、英文混输）";
+            if (AppUpdateInfoText.Text.StartsWith("内置小狼毫", StringComparison.Ordinal))
+            {
+                AppUpdateInfoText.Text = wanxiang
+                    ? "内置小狼毫 0.17.4、全拼与多种双拼方案（当前使用万象词库），可选下载万象语法模型。"
+                    : "内置小狼毫 0.17.4、雾凇词库与多种双拼方案，可选下载万象词库与语法模型。";
+            }
+            BuildSchemaChoices(_rimePrefs.PrimarySchema);
+            UpdateRowSeparators();
+        }
+        finally { _isBindingUi = prev; }
+    }
+
+    private async void PinyinDict_Changed(object sender, RoutedEventArgs e)
+    {
+        if (_isBindingUi || !IsLoaded) return;
+        var toWanxiang = DictWanxiangRadio.IsChecked == true;
+        if (toWanxiang == WanxiangDictService.IsActive()) return;
+        await RunExclusiveAsync(async () =>
+        {
+            try
+            {
+                SetStatus(toWanxiang ? "正在换成万象词库…" : "正在换回雾凇词库…", isBusy: true, progressPercent: -1);
+                if (toWanxiang)
+                {
+                    var progress = new Progress<(long Done, string Stage)>(p =>
+                        SetStatus(p.Stage, isBusy: true,
+                            progressPercent: p.Done < WanxiangDictService.DownloadSize ? p.Done * 100.0 / WanxiangDictService.DownloadSize : -1,
+                            detail: $"{p.Done / 1024d / 1024d:F0} / {WanxiangDictService.DownloadSize / 1024d / 1024d:F0} MB"));
+                    await WanxiangDictService.EnableAsync(progress, CancellationToken.None);
+                }
+                else await WanxiangDictService.DisableAsync(delete: false);
+                var name = toWanxiang ? "万象" : "雾凇";
+                SetStatus($"已换成{name}词库", detail: DateTime.Now.ToString("HH:mm:ss"));
+                ShowToast($"已换成{name}词库");
+            }
+            catch (Exception ex)
+            {
+                SetStatus($"切换词库失败：{ex.Message}", isError: true);
+                ShowToast("切换词库失败，仍用原来的词库", isError: true);
+            }
+        });
+        // 有别的任务占着或失败时，按钮回到真实状态
+        RefreshPinyinDictUi();
+    }
+
+    private async void DeleteWanxiang_Click(object sender, RoutedEventArgs e)
+    {
+        await RunExclusiveAsync(async () =>
+        {
+            try
+            {
+                await WanxiangDictService.DisableAsync(delete: true);
+                ShowToast("已删除万象词库文件");
+            }
+            catch (Exception ex) { SetStatus($"删除失败：{ex.Message}", isError: true); }
+        });
+        RefreshPinyinDictUi();
+    }
+
+    private void CheckAllUpdates_Click(object sender, RoutedEventArgs e)
+    {
+        if (CheckAllUpdatesWindow.Run(this))
+            LoadAllStateIntoUi();
+    }
+
+    private async void CheckDictUpdate_Click(object sender, RoutedEventArgs e)
+    {
+        var isWanxiang = WanxiangDictService.IsActive();
+        await RunExclusiveAsync(async () =>
+        {
+            try
+            {
+                if (isWanxiang)
+                {
+                    SetStatus("正在检查万象词库更新…", isBusy: true, progressPercent: -1);
+                    var remote = await WanxiangDictService.CheckUpdateAsync();
+                    if (!WanxiangDictService.HasUpdateAvailable(remote))
+                    {
+                        SetStatus($"万象词库已是最新（v{remote.Version}）");
+                        ShowToast("万象词库已是最新");
+                        return;
+                    }
+                    var ask = MessageBox.Show(this, $"发现新版万象词库 v{remote.Version}，现在下载并更新吗？（校验摘要，失败会自动回滚）",
+                        "更新万象词库", MessageBoxButton.YesNo, MessageBoxImage.Question);
+                    if (ask != MessageBoxResult.Yes) return;
+                    var prog = new Progress<(long Done, string Stage)>(p => SetStatus(p.Stage, isBusy: true, progressPercent: -1));
+                    await WanxiangDictService.UpdateFromReleaseAsync(remote, prog);
+                    SetStatus($"万象词库已更新到 v{remote.Version}", detail: DateTime.Now.ToString("HH:mm:ss"));
+                    ShowToast($"万象词库已更新到 v{remote.Version}");
+                }
+                else
+                {
+                    SetStatus("正在检查雾凇词库更新…", isBusy: true, progressPercent: -1);
+                    var remote = await RimeIceDictUpdater.CheckUpdateAsync();
+                    if (!RimeIceDictUpdater.HasUpdateAvailable(remote))
+                    {
+                        SetStatus($"雾凇词库已是最新（{remote.TagName}）");
+                        ShowToast("雾凇词库已是最新");
+                        return;
+                    }
+                    var ask = MessageBox.Show(this, $"雾凇词库有新版（{remote.TagName}），要下载 {remote.TotalBytes / 1048576.0:0.#} MB。现在更新吗？\n\n只换官方词典，你的设置和学过的词都不动。",
+                        "更新雾凇词库", MessageBoxButton.YesNo, MessageBoxImage.Question);
+                    if (ask != MessageBoxResult.Yes) return;
+                    var prog = new Progress<string>(msg => SetStatus(msg, isBusy: true, progressPercent: -1));
+                    await RimeIceDictUpdater.UpdateFromReleaseAsync(remote, prog);
+                    SetStatus($"雾凇词库已更新（{remote.TagName}）", detail: DateTime.Now.ToString("HH:mm:ss"));
+                    ShowToast("雾凇词库已更新");
+                }
+            }
+            catch (Exception ex)
+            {
+                SetStatus($"检查/更新词库失败：{ex.Message}", isError: true);
+                ShowToast("词库更新失败", isError: true);
+            }
+        });
+    }
+
     private void OpenRimeFolder_Click(object sender, RoutedEventArgs e)
     {
         Directory.CreateDirectory(Paths.RimeUserDir);
-        Process.Start(new ProcessStartInfo("explorer.exe", $"\"{Paths.RimeUserDir}\"") { UseShellExecute = true });
+        OpenExternal("explorer.exe", $"\"{Paths.RimeUserDir}\"");
     }
 
     private void EditFullPhrase_Click(object sender, RoutedEventArgs e) => OpenPhraseFile("custom_phrase.txt");
 
     private void EditDoublePhrase_Click(object sender, RoutedEventArgs e) => OpenPhraseFile("custom_phrase_double.txt");
 
-    private void EditCompletions_Click(object sender, RoutedEventArgs e) => OpenPhraseFile(LearnLua.CompletionsFile);
+    private void EditCompletions_Click(object sender, RoutedEventArgs e)
+    {
+        var win = new CompletionsWindow { Owner = this };
+        win.ShowDialog();
+    }
 
     private void ManageLearnedWords_Click(object sender, RoutedEventArgs e)
     {
@@ -1587,11 +2714,24 @@ public partial class MainWindow : Window
         win.ShowDialog();
     }
 
-    private static void OpenPhraseFile(string fileName)
+    /// <summary>用系统默认程序打开；没有关联程序或被拦住时提示一句</summary>
+    private void OpenExternal(string target, string? arguments = null)
+    {
+        try
+        {
+            Process.Start(new ProcessStartInfo(target, arguments ?? "") { UseShellExecute = true });
+        }
+        catch (Exception ex)
+        {
+            ShowToast("打不开：" + ex.Message, isError: true);
+        }
+    }
+
+    private void OpenPhraseFile(string fileName)
     {
         RimeConfigService.EnsureCustomPhrasePlaceholders();
         var path = Path.Combine(Paths.RimeUserDir, fileName);
-        Process.Start(new ProcessStartInfo(path) { UseShellExecute = true });
+        OpenExternal(path);
     }
 
     #endregion
@@ -1607,8 +2747,14 @@ public partial class MainWindow : Window
                 SetStatus("正在移除微软拼音…", isBusy: true, progressPercent: -1);
                 var removed = await RimeProcessService.RemoveMicrosoftPinyinAsync();
                 await RefreshSystemAsyncState();
-                SetStatus(removed ? "已移除微软拼音" : "没有检测到微软拼音");
-                ShowToast(removed ? "已移除微软拼音" : "没有检测到微软拼音");
+                var msg = removed switch
+                {
+                    RimeProcessService.MsPinyinRemoval.Removed => "已移除微软拼音",
+                    RimeProcessService.MsPinyinRemoval.OnlyOne => "中文下只有微软拼音一个输入法，没有移除。先在 Windows 设置里添加小狼毫",
+                    _ => "没有检测到微软拼音"
+                };
+                SetStatus(msg);
+                ShowToast(msg);
             }
             catch (Exception ex)
             {
@@ -1667,12 +2813,12 @@ public partial class MainWindow : Window
             var open = System.Windows.MessageBox.Show(this, $"{pendingMsg}\n\n要打开 GitHub 发布页看看吗？", "Ifboard 新版本",
                 MessageBoxButton.YesNo, MessageBoxImage.Information);
             if (open == MessageBoxResult.Yes)
-                Process.Start(new ProcessStartInfo(pendingUrl) { UseShellExecute = true });
+                OpenExternal(pendingUrl);
         }
     }
 
     private void OpenGithub_Click(object sender, RoutedEventArgs e) =>
-        Process.Start(new ProcessStartInfo(WebDavService.ProjectHomeUrl) { UseShellExecute = true });
+        OpenExternal(WebDavService.ProjectHomeUrl);
 
     #endregion
 

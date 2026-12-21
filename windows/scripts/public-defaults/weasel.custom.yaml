@@ -27,7 +27,7 @@ patch:
   style/layout/round_corner: 5
 
   preset_color_schemes/claude_terracotta:
-    name: "Claude 陶土橙／Anthropic Terracotta"
+    name: "陶土橙／Terracotta"
     author: "Ifboard"
     color_format: rgba
     # 羊皮暖白底色 + 陶土橙高亮
@@ -47,7 +47,7 @@ patch:
     hilited_comment_text_color: 0xFFE8DFFF
 
   preset_color_schemes/claude_terracotta_dark:
-    name: "Claude 陶土橙·暗色／Anthropic Terracotta Dark"
+    name: "陶土橙·暗色／Terracotta Dark"
     author: "Ifboard"
     color_format: rgba
     # 暖炭黑底色 + 陶土橙高亮
@@ -129,10 +129,10 @@ patch:
     color_format: rgba
     back_color: 0x221E19FF
     border_color: 0x3D352BFF
-    text_color: 0xF3ECDIFF
+    text_color: 0xF3ECDFFF
     label_color: 0x9B8F7EFF
     comment_text_color: 0x9B8F7EFF
-    candidate_text_color: 0xF3ECDIFF
+    candidate_text_color: 0xF3ECDFFF
     hilited_text_color: 0xD9822BFF
     hilited_back_color: 0x221E1900
     hilited_mark_color: 0x00000000

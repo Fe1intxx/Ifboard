@@ -50,6 +50,8 @@ import kotlinx.coroutines.withContext
 import org.fcitx.fcitx5.android.R
 import org.fcitx.fcitx5.android.data.theme.Theme
 import org.fcitx.fcitx5.android.input.FcitxInputMethodService
+import org.fcitx.fcitx5.android.input.KeyboardPopupMenu
+import org.fcitx.fcitx5.android.input.keyboardMenuContext
 import org.fcitx.fcitx5.android.utils.DeviceUtil
 import org.fcitx.fcitx5.android.utils.item
 import org.fcitx.fcitx5.android.utils.styledColorCompat
@@ -62,7 +64,6 @@ data class ClipboardImage(val uri: Uri, val mime: String, val fromClipboard: Boo
 object ClipboardImages {
 
     private const val MAX_SCREENSHOTS = 20
-    private const val MAX_AGE_SECONDS = 24L * 60 * 60
     private const val PREF_CLEARED_AT = "ifb_clip_img_cleared_at"
     private const val PREF_CLEARED_URI = "ifb_clip_img_cleared_uri"
     private const val PREF_DISMISSED_URIS = "ifb_clip_img_dismissed_uris"
@@ -201,7 +202,9 @@ object ClipboardImages {
                 MediaStore.Images.Media.MIME_TYPE,
                 MediaStore.Images.Media.DATE_ADDED
             )
-            val since = System.currentTimeMillis() / 1000 - MAX_AGE_SECONDS
+            // 和文字记录用同一个「保留多久」；一直保留时只看最近 MAX_SCREENSHOTS 张
+            val since = (org.fcitx.fcitx5.android.data.prefs.AppPrefs.getInstance().clipboard.clipboardKeep.getValue()
+                .cutoff(System.currentTimeMillis()) ?: 0L) / 1000
             val selection =
                 "(${MediaStore.Images.Media.RELATIVE_PATH} LIKE ? OR ${MediaStore.Images.Media.RELATIVE_PATH} LIKE ?) AND ${MediaStore.Images.Media.DATE_ADDED} >= ?"
             val args = arrayOf("%Screenshots%", "%截屏%", since.toString())
@@ -435,8 +438,9 @@ class ClipboardImageAdapter(
 
     private fun showDeletePopup(view: View, item: ClipboardImage) {
         val ctx = view.context
-        val popup = PopupMenu(ctx, view)
-        val iconTint = ctx.styledColorCompat(android.R.attr.colorControlNormal)
+        val menuContext = ctx.keyboardMenuContext()
+        val popup = KeyboardPopupMenu(ctx, view)
+        val iconTint = menuContext.styledColorCompat(android.R.attr.colorControlNormal)
         popup.menu.item(R.string.delete, R.drawable.ic_baseline_delete_24, iconTint) {
             onDelete(item)
         }

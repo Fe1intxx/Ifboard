@@ -36,6 +36,7 @@ class ClipboardEditActivity : Activity() {
     private var finishing = false
 
     override fun onCreate(savedInstanceState: Bundle?) {
+        org.fcitx.fcitx5.android.utils.UiLanguage.legacyApply(resources)
         super.onCreate(savedInstanceState)
         window.attributes.gravity = Gravity.TOP
         val binding = ActivityClipboardEditBinding.inflate(layoutInflater).apply {

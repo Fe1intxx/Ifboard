@@ -1,6 +1,6 @@
 /*
  * SPDX-License-Identifier: LGPL-2.1-or-later
- * Ifboard: 「按键」分类页 —— 英文辅助、按键手势、滑行输入、键盘行为、触感音效与实体键盘快捷键。
+ * Ifboard: 「按键与手势」分类页 —— 滑行、长按、下滑、键盘行为与实体键盘快捷键。
  */
 package org.fcitx.fcitx5.android.ui.main.settings.category
 
@@ -19,54 +19,45 @@ class CategoryKeysFragment : CategoryPreferenceFragment(AppPrefs.getInstance().k
     override fun buildPreferenceScreen(screen: PreferenceScreen) {
         val kb = AppPrefs.getInstance().keyboard
 
-        screen.addSection("英文与智能空格") {
-            addManaged(
-                kb,
-                "auto_space_after_period",
-                "gb_auto_correct",
-                "gb_auto_capitalize",
-                "gb_double_space_period"
-            )
+        screen.addSection("盲打与误触") {
+            addManaged(kb, "ifb_smart_target", "ifb_touch_model")
         }
 
-        screen.addSection("按键与手势") {
+        screen.addSection("滑动与长按") {
             addManaged(
                 kb,
-                "show_lang_switch_key",
-                "lang_switch_key_behavior",
-                "space_swipe_move_cursor",
-                "space_long_press_behavior",
-                "swipe_symbol_behavior",
-                "keyboard_long_press_delay",
-                "expand_keypress_area",
                 "glide_typing",
-                "glide_typing_trail"
+                "glide_sensitivity",
+                "glide_typing_trail",
+                "space_long_press_behavior",
+                "space_swipe_move_cursor",
+                "swipe_symbol_behavior"
+            )
+            addKeyedPreference(
+                key = "ifb_keys_swipe_actions",
+                title = "按键下滑动作",
+                summary = "下滑要滑多远，以及给字母键指定下滑时做什么：全选、复制、粘贴、语音、单手模式，或输入一段自定义文字（默认关闭）"
+            ) {
+                navigateWithAnim(SettingsRoute.KeySwipe)
+            }
+            addManaged(
+                kb,
+                "keyboard_long_press_delay",
+                "expand_keypress_area"
             )
         }
 
         screen.addSection("键盘行为") {
             addManaged(
                 kb,
+                "floating_keyboard",
                 "expand_toolbar_by_default",
                 "toolbar_num_row_on_password",
                 "inline_suggestions",
+                "ifb_inline_suggestions_compact",
+                "ifb_inline_suggestions_place",
                 "reset_keyboard_on_focus_change",
-                "popup_on_key_press",
-                "keep_keyboard_letters_uppercase",
-                "floating_keyboard"
-            )
-        }
-
-        screen.addSection("触感与音效") {
-            addManaged(
-                kb,
-                "haptic_on_keypress",
-                "haptic_on_keyup",
-                "haptic_on_repeat",
-                "button_vibration_press_milliseconds",
-                "button_vibration_press_amplitude",
-                "sound_on_keypress",
-                "button_sound_volume"
+                "keep_keyboard_letters_uppercase"
             )
         }
 

@@ -1,7 +1,7 @@
 /*
  * SPDX-License-Identifier: LGPL-2.1-or-later
  * SPDX-FileCopyrightText: Copyright 2021-2023 Fcitx5 for Android Contributors
- * Ifboard: 暖纸 · 液态玻璃 —— 半透明圆角卡片、暖棕轻阴影、衬线分类标题与设置注释
+ * Ifboard: 圆角白卡片、小号分组标题与设置注释
  */
 package org.fcitx.fcitx5.android.ui.common
 
@@ -34,11 +34,11 @@ import androidx.preference.PreferenceGroup
 import androidx.preference.PreferenceGroupAdapter
 import androidx.recyclerview.widget.LinearLayoutManager
 import androidx.recyclerview.widget.RecyclerView
+import kotlin.math.max
 import org.fcitx.fcitx5.android.R
 import org.fcitx.fcitx5.android.ui.main.modified.MyPreferenceFragment
 import splitties.views.bottomPadding
 import splitties.views.topPadding
-import kotlin.math.max
 
 abstract class PaddingPreferenceFragment : MyPreferenceFragment() {
 
@@ -108,22 +108,16 @@ abstract class PaddingPreferenceFragment : MyPreferenceFragment() {
             rv.topPadding = WarmPaperUi.dp(rv.context, 8f)
         }
 
-        rv.addOnScrollListener(object : RecyclerView.OnScrollListener() {
-            override fun onScrollStateChanged(recyclerView: RecyclerView, newState: Int) {
-                if (newState != RecyclerView.SCROLL_STATE_IDLE) {
-                    activity?.findViewById<MonetBackgroundView>(R.id.monet_bg)?.pauseTemporarily()
-                }
-            }
-        })
-
-        rv.addOnChildAttachStateChangeListener(object : RecyclerView.OnChildAttachStateChangeListener {
-            override fun onChildViewAttachedToWindow(view: View) {
-                styleAttachedRow(rv, view)
-            }
-
-            override fun onChildViewDetachedFromWindow(view: View) = Unit
-        })
     }
+
+    /** 样式跟着每次绑定走：开关、摘要变化会重新绑定整行，只在进屏时设一次的话颜色会被系统默认值盖掉 */
+    override fun onCreateAdapter(preferenceScreen: androidx.preference.PreferenceScreen): RecyclerView.Adapter<*> =
+        object : PreferenceGroupAdapter(preferenceScreen) {
+            override fun onBindViewHolder(holder: androidx.preference.PreferenceViewHolder, position: Int) {
+                super.onBindViewHolder(holder, position)
+                styleRow(holder.itemView, getItem(position))
+            }
+        }
 
     @CallSuper
     override fun onViewCreated(view: View, savedInstanceState: Bundle?) {
@@ -190,31 +184,34 @@ abstract class PaddingPreferenceFragment : MyPreferenceFragment() {
         preferenceScreen?.let { applyNotes(it) }
     }
 
-    private fun styleAttachedRow(rv: RecyclerView, view: View) {
+    private fun styleRow(view: View, item: Preference?) {
         val ctx = view.context
         val p = WarmPaperUi.palette(ctx)
-        val adapter = rv.adapter as? PreferenceGroupAdapter
-        val pos = rv.getChildAdapterPosition(view)
-        val item = if (adapter != null && pos in 0 until adapter.itemCount) adapter.getItem(pos) else null
+
+        // 行会复用，先复原再决定要不要变灰
+        view.alpha = if (item == null || item.isEnabled) 1f else 0.45f
 
         if (item is PreferenceCategory) {
             view.background = null
             view.minimumHeight = WarmPaperUi.dp(ctx, 28f)
+            // 系统分类标题自带一段外边距，和卡片间距叠在一起会空出一大块
+            (view.layoutParams as? ViewGroup.MarginLayoutParams)?.let { it.topMargin = 0; it.bottomMargin = 0 }
             view.setPaddingRelative(
                 WarmPaperUi.dp(ctx, 6f),
                 WarmPaperUi.dp(ctx, 8f),
                 WarmPaperUi.dp(ctx, 18f),
-                WarmPaperUi.dp(ctx, 4f)
+                WarmPaperUi.dp(ctx, 8f)
             )
             // 分类标题不给图标留位置，和下方卡片左边对齐
             hideIconFrame(view)
             (view.findViewById<TextView>(android.R.id.title)?.parent as? View)?.let {
-                it.setPaddingRelative(0, it.paddingTop, it.paddingEnd, it.paddingBottom)
+                it.setPaddingRelative(0, 0, it.paddingEnd, 0)
                 (it.layoutParams as? ViewGroup.MarginLayoutParams)?.marginStart = 0
             }
-            // 卡片上方的衬线体小标题：17sp、字重 500、正文色（Readly 规范）
             view.findViewById<TextView>(android.R.id.title)?.apply {
-                WarmPaperUi.applySerifTitle(this, sizeSp = 17f, useBrandInk = false)
+                typeface = Typeface.DEFAULT
+                setTextSize(TypedValue.COMPLEX_UNIT_SP, 13.5f)
+                setTextColor(p.muted)
                 isSingleLine = false
             }
             return
@@ -245,7 +242,7 @@ abstract class PaddingPreferenceFragment : MyPreferenceFragment() {
         (titleView.parent as? View)?.let { it.setPadding(it.paddingLeft, 0, it.paddingRight, 0) }
         titleView.apply {
             setTextColor(p.text)
-            setTextSize(TypedValue.COMPLEX_UNIT_SP, 15f)
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 16f)
             typeface = Typeface.DEFAULT
             isSingleLine = false
             maxLines = 3
@@ -257,6 +254,7 @@ abstract class PaddingPreferenceFragment : MyPreferenceFragment() {
             setTextSize(TypedValue.COMPLEX_UNIT_SP, 12.5f)
             setLineSpacing(WarmPaperUi.dpf(ctx, 1.5f), 1.06f)
             maxLines = 6
+            isVerticalScrollBarEnabled = false
         }
         view.findViewById<View>(android.R.id.widget_frame)?.let { styleSwitchesRecursively(it) }
     }
@@ -310,7 +308,7 @@ abstract class PaddingPreferenceFragment : MyPreferenceFragment() {
         }
     }
 
-    /** 将相邻设置项合并成 18dp 圆角暖纸卡片，单层轻描边 + 极简阴影减少重绘开销，并支持搜索高亮叠加 */
+    /** 将相邻设置项合并成圆角卡片，并支持搜索高亮叠加 */
     private class WarmCardDecoration(
         list: RecyclerView,
         private val highlightKeyProvider: () -> String?,
@@ -320,8 +318,8 @@ abstract class PaddingPreferenceFragment : MyPreferenceFragment() {
         private val p = WarmPaperUi.palette(ctx)
         private val dark = WarmPaperUi.isDark(ctx)
         private val density = list.resources.displayMetrics.density
-        private val side = (14f * density).toInt()
-        private val radius = 20f * density
+        private val side = (16f * density).toInt()
+        private val radius = 16f * density
         private val dividerInset = 16f * density
         private val highlightFillPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
             style = Paint.Style.FILL
@@ -336,22 +334,11 @@ abstract class PaddingPreferenceFragment : MyPreferenceFragment() {
             style = Paint.Style.FILL
             color = p.cardBg
         }
-        private val strokePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            style = Paint.Style.STROKE
-            strokeWidth = maxOf(1f, 0.85f * density)
-            color = p.borderStrong
-        }
-        private val shadowLight = if (dark) null else Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            style = Paint.Style.STROKE
-            strokeWidth = 2.2f * density
-            color = 0x0C3C2814
-        }
         private val dividerPaint = Paint().apply {
             strokeWidth = maxOf(1f, 0.75f * density)
             color = p.divider
         }
         private val rect = RectF()
-        private val shadowRect = RectF()
 
         private fun isCategory(parent: RecyclerView, pos: Int): Boolean {
             val adapter = parent.adapter as? PreferenceGroupAdapter ?: return false
@@ -371,7 +358,7 @@ abstract class PaddingPreferenceFragment : MyPreferenceFragment() {
             outRect.right = side
             if (isCategory(parent, pos)) {
                 outRect.top = (6 * density).toInt()
-                outRect.bottom = (2 * density).toInt()
+                outRect.bottom = 0
             } else {
                 if (pos == 0) outRect.top = (4 * density).toInt()
                 if (isCategory(parent, pos + 1)) outRect.bottom = (8 * density).toInt()
@@ -418,13 +405,8 @@ abstract class PaddingPreferenceFragment : MyPreferenceFragment() {
         ) {
             val left = side.toFloat()
             val right = (parent.width - side).toFloat()
-            if (shadowLight != null) {
-                shadowRect.set(left, top + 1.2f * density, right, bottom + 1.2f * density)
-                c.drawRoundRect(shadowRect, radius, radius, shadowLight)
-            }
             rect.set(left, top, right, bottom)
             c.drawRoundRect(rect, radius, radius, fillPaint)
-            c.drawRoundRect(rect, radius, radius, strokePaint)
 
             val x1 = left + dividerInset
             val x2 = right - dividerInset

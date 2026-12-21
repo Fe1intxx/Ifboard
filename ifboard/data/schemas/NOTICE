@@ -1,0 +1,7 @@
+double_pinyin*.schema.yaml: 来自雾凇拼音 rime-ice (https://github.com/iDvel/rime-ice)，GPL-3.0，
+提交 a324536f15d62f0f46315c4ee93f58d01d294342，未修改。
+
+moqi/：墨奇音形，来自 rime-shuangpin-fuzhuma (https://github.com/gaboolic/rime-shuangpin-fuzhuma)，MIT，
+提交 5e74ce398ed36bdae63820ec7bca79473a0863fe，许可证见 moqi/LICENSE.moqi。改动：方案精简为 ifb_moqi_xh，
+词典改名为 ifb_moqi，只保留单字、二字、三字、四字与多字词表；lua/sbxlm/popping.lua 增加空编码判断。
+lua/sbxlm/ 源自声笔输入法 (https://github.com/sbsrf/sbsrf)，BSD-3-Clause。

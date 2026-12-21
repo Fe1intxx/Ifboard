@@ -44,6 +44,9 @@ class AutoScaleTextView @JvmOverloads constructor(
 
     var scaleMode = Mode.None
 
+    /** 大小固定、只换字（按键气泡）：不去惊动外层重新布局，自己重画就行 */
+    var fixedSize = false
+
     private var needsMeasureText = true
     private val fontMetrics = Paint.FontMetrics()
     private val textBounds = Rect()
@@ -62,6 +65,13 @@ class AutoScaleTextView @JvmOverloads constructor(
             requestLayout()
             invalidate()
         }
+    }
+
+    override fun requestLayout() {
+        if (fixedSize && isAttachedToWindow && isLaidOut && width > 0 && !isLayoutRequested) {
+            needsCalculateTransform = true
+            invalidate()
+        } else super.requestLayout()
     }
 
     override fun onMeasure(widthMeasureSpec: Int, heightMeasureSpec: Int) {

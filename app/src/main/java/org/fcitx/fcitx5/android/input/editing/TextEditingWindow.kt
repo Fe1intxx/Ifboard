@@ -92,6 +92,8 @@ class TextEditingWindow : InputWindow.ExtendedInputWindow<TextEditingWindow>(),
                 userSelection = false
                 service.sendDownUpKeyEvents(KeyEvent.KEYCODE_DEL)
             }
+            clipboardButton.visibility =
+                if (org.fcitx.fcitx5.android.ifboard.Features.clipboardAvailable) View.VISIBLE else View.GONE
             clipboardButton.setOnClickListener {
                 windowManager.attachWindow(ClipboardWindow())
             }

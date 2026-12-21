@@ -18,6 +18,8 @@ import android.widget.ViewAnimator
 import org.fcitx.fcitx5.android.R
 import org.fcitx.fcitx5.android.data.prefs.AppPrefs
 import org.fcitx.fcitx5.android.data.theme.Theme
+import org.fcitx.fcitx5.android.input.bar.AutofillApp
+import org.fcitx.fcitx5.android.input.bar.AutofillPlace
 import org.fcitx.fcitx5.android.input.bar.KawaiiBarComponent
 import org.fcitx.fcitx5.android.input.bar.ui.idle.ButtonsBarUi
 import org.fcitx.fcitx5.android.input.bar.ui.idle.ClipboardSuggestionUi
@@ -74,6 +76,37 @@ class IdleUi(
 
     val hideKeyboardButton = ToolButton(ctx, R.drawable.ic_baseline_arrow_drop_down_24, theme)
 
+    /** 自动填充建议被划走后留下的按钮：临时顶替菜单栏最右边的按钮 */
+    val autofillSlot = ToolButton(ctx, R.drawable.ic_gb_key, theme).apply {
+        contentDescription = "显示自动填充"
+    }
+
+    /** 顶替语音键，或菜单栏收起、里面一个按钮都没有时放在语音键旁边 */
+    val autofillKey = ToolButton(ctx, R.drawable.ic_gb_key, theme).apply {
+        contentDescription = "显示自动填充"
+        visibility = View.GONE
+    }
+
+    fun setAutofillApp(app: AutofillApp) {
+        for (b in listOf(autofillSlot, autofillKey)) {
+            b.setAppIcon(app.newIcon(), R.drawable.ic_gb_key, theme)
+            b.contentDescription = app.label?.let { "显示 $it 的建议" } ?: "显示自动填充"
+        }
+    }
+
+    fun setAutofillKeyVisible(visible: Boolean, state: State = currentState) {
+        val onVoice = visible && autofillPlace == AutofillPlace.VoiceKey
+        val key = if (visible && !onVoice && state == State.Toolbar) buttonsUi.lastKey() else null
+        val beside = !buttonsUi.setStandIn(key, autofillSlot) && visible
+        // 语音键让出位置后，它旁边的图标会自己补到最右边
+        hideKeyboardButton.visibility = if (onVoice) View.GONE else View.VISIBLE
+        if (beside == (autofillKey.visibility == View.VISIBLE)) return
+        autofillKey.visibility = if (beside) View.VISIBLE else View.GONE
+        if (beside) autofillKey.popIn()
+    }
+
+    private val autofillPlace by AppPrefs.getInstance().keyboard.inlineSuggestionsPlace
+
     val emptyBar = Space(ctx)
 
     val buttonsUi = ButtonsBarUi(ctx, theme)
@@ -85,6 +118,12 @@ class IdleUi(
     }
 
     val inlineSuggestionsBar = InlineSuggestionsUi(ctx)
+
+    /** 语音条盖在工具栏上时调用：自动填充建议画在系统的独立图层上，工具栏变透明也盖不住，要直接藏起来 */
+    fun setCoveredByVoice(covered: Boolean) {
+        val v = if (covered) View.INVISIBLE else View.VISIBLE
+        inlineSuggestionsBar.root.visibility = v
+    }
 
     private val animator = ViewAnimator(ctx).apply {
         add(emptyBar, lParams(matchParent, matchParent))
@@ -120,9 +159,13 @@ class IdleUi(
             endOfParent()
             centerVertically()
         })
+        add(autofillKey, lParams(size, size) {
+            before(hideKeyboardButton)
+            centerVertically()
+        })
         add(animator, lParams(matchConstraints, matchParent) {
             after(menuButton)
-            before(hideKeyboardButton)
+            before(autofillKey)
             centerVertically()
         })
     }

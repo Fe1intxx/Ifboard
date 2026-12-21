@@ -483,6 +483,45 @@
                 </Setter>
             </Style>
 
+            <!-- 单选胶囊：选项多、一行放不下时代替分段控件 -->
+            <Style x:Key="ChipRadioStyle" TargetType="RadioButton">
+                <Setter Property="Foreground" Value="{DynamicResource WpTextSecondaryBrush}" />
+                <Setter Property="FontSize" Value="13" />
+                <Setter Property="MinHeight" Value="32" />
+                <Setter Property="Padding" Value="14,0" />
+                <Setter Property="Margin" Value="0,0,8,8" />
+                <Setter Property="Cursor" Value="Hand" />
+                <Setter Property="FocusVisualStyle" Value="{StaticResource WpPillFocusVisual}" />
+                <Setter Property="Template">
+                    <Setter.Value>
+                        <ControlTemplate TargetType="RadioButton">
+                            <Border x:Name="Bd" CornerRadius="{Binding ActualHeight, RelativeSource={RelativeSource Self}, Converter={StaticResource PillRadius}}" BorderThickness="1" Padding="{TemplateBinding Padding}"
+                                    Background="{DynamicResource WpSurfaceBrush}"
+                                    BorderBrush="{DynamicResource WpBorderStrongBrush}">
+                                <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                                    <Path x:Name="Tick" Data="M 0,4.2 L 3.3,7.5 L 9.2,1.0" Width="10" Height="9"
+                                          Stroke="{DynamicResource WpBrandInkBrush}" StrokeThickness="1.7"
+                                          StrokeStartLineCap="Round" StrokeEndLineCap="Round" StrokeLineJoin="Round"
+                                          VerticalAlignment="Center" Margin="0,0,6,0" Visibility="Collapsed" />
+                                    <ContentPresenter VerticalAlignment="Center" />
+                                </StackPanel>
+                            </Border>
+                            <ControlTemplate.Triggers>
+                                <Trigger Property="IsMouseOver" Value="True">
+                                    <Setter TargetName="Bd" Property="BorderBrush" Value="{DynamicResource WpBrandBrush}" />
+                                </Trigger>
+                                <Trigger Property="IsChecked" Value="True">
+                                    <Setter TargetName="Bd" Property="Background" Value="{DynamicResource WpBrandSoftBrush}" />
+                                    <Setter TargetName="Bd" Property="BorderBrush" Value="{DynamicResource WpBrandBrush}" />
+                                    <Setter TargetName="Tick" Property="Visibility" Value="Visible" />
+                                    <Setter Property="Foreground" Value="{DynamicResource WpBrandInkBrush}" />
+                                </Trigger>
+                            </ControlTemplate.Triggers>
+                        </ControlTemplate>
+                    </Setter.Value>
+                </Setter>
+            </Style>
+
             <!-- 开关：46×28 胶囊，打开时填主题色，白色圆钮带小阴影，0.2s 滑动 -->
             <Style x:Key="PillSwitchStyle" TargetType="CheckBox">
                 <Setter Property="Cursor" Value="Hand" />
@@ -600,6 +639,85 @@
             </Style>
 
             <!-- 顶部设置搜索框：胶囊形，左侧放大镜，Tag 为占位文字 -->
+            <!-- 下拉框：系统默认样式在深色模式下是一块浅灰，整个换掉 -->
+            <Style TargetType="ComboBox">
+                <Setter Property="Foreground" Value="{DynamicResource WpTextBrush}" />
+                <Setter Property="Background" Value="{DynamicResource WpInputBgBrush}" />
+                <Setter Property="BorderBrush" Value="{DynamicResource WpBorderStrongBrush}" />
+                <Setter Property="MinHeight" Value="34" />
+                <Setter Property="FocusVisualStyle" Value="{StaticResource WpPillFocusVisual}" />
+                <Setter Property="Template">
+                    <Setter.Value>
+                        <ControlTemplate TargetType="ComboBox">
+                            <Grid>
+                                <ToggleButton Focusable="False" ClickMode="Press"
+                                              IsChecked="{Binding IsDropDownOpen, Mode=TwoWay, RelativeSource={RelativeSource TemplatedParent}}">
+                                    <ToggleButton.Template>
+                                        <ControlTemplate TargetType="ToggleButton">
+                                            <Border x:Name="Bd" CornerRadius="17" BorderThickness="1"
+                                                    Background="{Binding Background, RelativeSource={RelativeSource AncestorType=ComboBox}}"
+                                                    BorderBrush="{Binding BorderBrush, RelativeSource={RelativeSource AncestorType=ComboBox}}">
+                                                <Path Data="M0,0 L4.5,4.5 L9,0" Stroke="{DynamicResource WpTextSecondaryBrush}" StrokeThickness="1.6"
+                                                      StrokeStartLineCap="Round" StrokeEndLineCap="Round" StrokeLineJoin="Round"
+                                                      HorizontalAlignment="Right" VerticalAlignment="Center" Margin="0,1,14,0" />
+                                            </Border>
+                                            <ControlTemplate.Triggers>
+                                                <Trigger Property="IsMouseOver" Value="True">
+                                                    <Setter TargetName="Bd" Property="BorderBrush" Value="{DynamicResource WpBrandBrush}" />
+                                                </Trigger>
+                                                <Trigger Property="IsChecked" Value="True">
+                                                    <Setter TargetName="Bd" Property="BorderBrush" Value="{DynamicResource WpBrandBrush}" />
+                                                </Trigger>
+                                            </ControlTemplate.Triggers>
+                                        </ControlTemplate>
+                                    </ToggleButton.Template>
+                                </ToggleButton>
+                                <ContentPresenter IsHitTestVisible="False" Margin="15,0,32,0" VerticalAlignment="Center" HorizontalAlignment="Left"
+                                                  Content="{TemplateBinding SelectionBoxItem}"
+                                                  ContentTemplate="{TemplateBinding SelectionBoxItemTemplate}"
+                                                  ContentTemplateSelector="{TemplateBinding ItemTemplateSelector}" />
+                                <Popup x:Name="PART_Popup" Placement="Bottom" VerticalOffset="4" AllowsTransparency="True" Focusable="False"
+                                       IsOpen="{TemplateBinding IsDropDownOpen}" PopupAnimation="Fade">
+                                    <Border MinWidth="{TemplateBinding ActualWidth}" MaxHeight="{TemplateBinding MaxDropDownHeight}"
+                                            CornerRadius="14" Padding="5" BorderThickness="1"
+                                            Background="{DynamicResource WpSurfaceBrush}" BorderBrush="{DynamicResource WpBorderStrongBrush}">
+                                        <ScrollViewer VerticalScrollBarVisibility="Auto">
+                                            <ItemsPresenter KeyboardNavigation.DirectionalNavigation="Contained" />
+                                        </ScrollViewer>
+                                    </Border>
+                                </Popup>
+                            </Grid>
+                            <ControlTemplate.Triggers>
+                                <Trigger Property="IsEnabled" Value="False">
+                                    <Setter Property="Opacity" Value="0.5" />
+                                </Trigger>
+                            </ControlTemplate.Triggers>
+                        </ControlTemplate>
+                    </Setter.Value>
+                </Setter>
+            </Style>
+            <Style TargetType="ComboBoxItem">
+                <Setter Property="Foreground" Value="{DynamicResource WpTextBrush}" />
+                <Setter Property="Padding" Value="11,7" />
+                <Setter Property="Template">
+                    <Setter.Value>
+                        <ControlTemplate TargetType="ComboBoxItem">
+                            <Border x:Name="Bd" CornerRadius="10" Background="Transparent" Padding="{TemplateBinding Padding}">
+                                <ContentPresenter VerticalAlignment="Center" />
+                            </Border>
+                            <ControlTemplate.Triggers>
+                                <Trigger Property="IsSelected" Value="True">
+                                    <Setter Property="Foreground" Value="{DynamicResource WpBrandInkBrush}" />
+                                </Trigger>
+                                <Trigger Property="IsHighlighted" Value="True">
+                                    <Setter TargetName="Bd" Property="Background" Value="{DynamicResource WpBrandSoftBrush}" />
+                                </Trigger>
+                            </ControlTemplate.Triggers>
+                        </ControlTemplate>
+                    </Setter.Value>
+                </Setter>
+            </Style>
+
             <Style x:Key="SearchBoxStyle" TargetType="TextBox">
                 <Setter Property="Background" Value="Transparent" />
                 <Setter Property="Foreground" Value="{DynamicResource WpTextBrush}" />
@@ -770,6 +888,11 @@
                     </Setter.Value>
                 </Setter>
             </Style>
+
+            <!-- 其它窗口里的右键菜单也用同一套：系统默认模板在深色下是白底白字 -->
+            <Style TargetType="ContextMenu" BasedOn="{StaticResource WpTrayContextMenuStyle}" />
+            <Style TargetType="MenuItem" BasedOn="{StaticResource WpTrayMenuItemStyle}" />
+            <Style x:Key="{x:Static MenuItem.SeparatorStyleKey}" TargetType="Separator" BasedOn="{StaticResource WpTraySeparatorStyle}" />
 
         </ResourceDictionary>
     </Application.Resources>

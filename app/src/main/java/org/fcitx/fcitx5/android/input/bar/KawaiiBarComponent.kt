@@ -41,6 +41,7 @@ import org.fcitx.fcitx5.android.data.clipboard.db.ClipboardEntry
 import org.fcitx.fcitx5.android.data.prefs.AppPrefs
 import org.fcitx.fcitx5.android.data.prefs.ManagedPreference
 import org.fcitx.fcitx5.android.data.theme.ThemeManager
+import org.fcitx.fcitx5.android.ifboard.Features
 import org.fcitx.fcitx5.android.input.bar.ExpandButtonStateMachine.State.ClickToAttachWindow
 import org.fcitx.fcitx5.android.input.bar.ExpandButtonStateMachine.State.ClickToDetachWindow
 import org.fcitx.fcitx5.android.input.bar.ExpandButtonStateMachine.State.Hidden
@@ -134,6 +135,37 @@ class KawaiiBarComponent : UniqueViewComponent<KawaiiBarComponent, FrameLayout>(
     private var lastShownScreenshotUri: String? = null
     private var lastShownClipboardImgUri: String? = null
     private var isInlineSuggestionPresent: Boolean = false
+
+    /** 设置里选了「把自动填充缩成一个图标」：先只显示图标，点了才展开 */
+    private val inlineCompact by prefs.keyboard.inlineSuggestionsCompact
+
+    /** 在当前这个输入框里点开（true）或划走（false）过；null 表示还没动过，按设置来 */
+    private var inlineChoice: Boolean? = null
+    private var inlineField: String? = null
+
+    private fun inlineShown(): Boolean = isInlineSuggestionPresent &&
+        (inlineChoice ?: !inlineCompact)
+
+    /** 图标要问系统要，放后台；第一次还没拿到时先显示小钥匙 */
+    private fun loadAutofillApp() {
+        service.lifecycleScope.launch(kotlinx.coroutines.Dispatchers.Default) {
+            val app = AutofillApp.load(context)
+            if (app === shownAutofillApp) return@launch
+            kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Main) {
+                shownAutofillApp = app
+                idleUi.setAutofillApp(app)
+            }
+        }
+    }
+
+    @Volatile
+    private var shownAutofillApp: AutofillApp? = null
+
+    private fun setInlineShown(shown: Boolean) {
+        inlineChoice = shown
+        evalIdleUiState()
+    }
+
     private var isCapabilityFlagsPassword: Boolean = false
     private var isKeyboardLayoutNumber: Boolean = false
     private var isToolbarManuallyToggled: Boolean = false
@@ -178,7 +210,7 @@ class KawaiiBarComponent : UniqueViewComponent<KawaiiBarComponent, FrameLayout>(
     @Keep
     private val onClipboardImageListener =
         ClipboardManager.OnClipboardImageListener { uri, mime, ts ->
-            if (!clipboardSuggestion.getValue()) return@OnClipboardImageListener
+            if (!clipboardSuggestion.getValue() || !Features.clipboardAvailable) return@OnClipboardImageListener
             val uriStr = uri.toString()
             if (uriStr == lastShownClipboardImgUri && isClipboardFresh && quickPasteImage?.uri == uri) {
                 return@OnClipboardImageListener
@@ -191,7 +223,7 @@ class KawaiiBarComponent : UniqueViewComponent<KawaiiBarComponent, FrameLayout>(
     @Keep
     private val onScreenshotListener =
         org.fcitx.fcitx5.android.input.clipboard.ClipboardImages.OnScreenshotListener { img ->
-            if (!clipboardSuggestion.getValue()) return@OnScreenshotListener
+            if (!clipboardSuggestion.getValue() || !Features.clipboardAvailable) return@OnScreenshotListener
             val uriStr = img.uri.toString()
             if (uriStr == lastShownScreenshotUri) return@OnScreenshotListener
             lastShownScreenshotUri = uriStr
@@ -269,7 +301,7 @@ class KawaiiBarComponent : UniqueViewComponent<KawaiiBarComponent, FrameLayout>(
         val newState = when {
             numberRowState == NumberRowState.ForceShow -> IdleUi.State.NumberRow
             isClipboardFresh -> IdleUi.State.Clipboard
-            isInlineSuggestionPresent -> IdleUi.State.InlineSuggestion
+            inlineShown() -> IdleUi.State.InlineSuggestion
             isCapabilityFlagsPassword && !isKeyboardLayoutNumber && numberRowState != NumberRowState.ForceHide -> IdleUi.State.NumberRow
             /**
              * state matrix:
@@ -281,6 +313,7 @@ class KawaiiBarComponent : UniqueViewComponent<KawaiiBarComponent, FrameLayout>(
             expandToolbarByDefault == isToolbarManuallyToggled -> IdleUi.State.Empty
             else -> IdleUi.State.Toolbar
         }
+        idleUi.setAutofillKeyVisible(isInlineSuggestionPresent && newState != IdleUi.State.InlineSuggestion, newState)
         if (newState == idleUi.currentState) return
         idleUi.updateState(newState, fromUser)
     }
@@ -400,6 +433,8 @@ class KawaiiBarComponent : UniqueViewComponent<KawaiiBarComponent, FrameLayout>(
                 }
             }
         }
+        // 菜单栏最右边的按钮可能变了，图标要换地方
+        idleUi.setAutofillKeyVisible(isInlineSuggestionPresent && idleUi.currentState != IdleUi.State.InlineSuggestion)
     }
 
     private val onQuickLayoutChanged: () -> Unit = { refreshToolbar() }
@@ -470,6 +505,9 @@ class KawaiiBarComponent : UniqueViewComponent<KawaiiBarComponent, FrameLayout>(
         }
     }
 
+    /** 语音条盖住工具栏时，连自动填充建议（系统图层）一起藏起来 */
+    fun setCoveredByVoice(covered: Boolean) = idleUi.setCoveredByVoice(covered)
+
     private val idleUi: IdleUi by lazy {
         IdleUi(context, theme, popup, commonKeyActionListener).apply {
             menuButton.setOnClickListener {
@@ -483,6 +521,22 @@ class KawaiiBarComponent : UniqueViewComponent<KawaiiBarComponent, FrameLayout>(
                 swipeThresholdY = dp(HEIGHT.toFloat())
                 swipeThresholdX = swipeThresholdY
                 onGestureListener = swipeHideKeyboardCallback
+            }
+            inlineSuggestionsBar.onSwipedAway = { setInlineShown(false) }
+            for (b in listOf(autofillKey, autofillSlot)) b.setOnClickListener {
+                // 刚复制的内容提示排在前面，点了就让位
+                isClipboardFresh = false
+                setInlineShown(true)
+            }
+            // 它占着别的按钮的位置，长按仍然是那个按钮的功能
+            autofillSlot.setOnLongClickListener { v ->
+                buttonsUi.standInKey?.let { quickActions.allEntries(lastStatusActions)[it] }
+                    ?.let { quickActions.perform(it, v) }
+                true
+            }
+            autofillKey.setOnLongClickListener {
+                if (hideKeyboardButton.visibility != View.VISIBLE) hideKeyboardButton.performClick()
+                true
             }
             // 中间的功能按钮按用户编辑的布局生成，见 refreshToolbar()
             clipboardUi.suggestionView.apply {
@@ -668,6 +722,17 @@ class KawaiiBarComponent : UniqueViewComponent<KawaiiBarComponent, FrameLayout>(
         glidePreviewRow.getChildAt(0)?.setOnClickListener { clearGlideCandidates() }
     }
 
+    /** 词条补全：每一项都可以点，点了替换光标前正在打的那一串 */
+    fun showCompletions(words: List<String>, onPick: (String) -> Unit) {
+        showGlideCandidates(words)
+        words.forEachIndexed { i, word ->
+            glidePreviewRow.getChildAt(i)?.apply {
+                isClickable = true
+                setOnClickListener { onPick(word) }
+            }
+        }
+    }
+
     fun clearGlideCandidates() {
         glidePreviewBar.visibility = View.GONE
         animator.visibility = View.VISIBLE
@@ -750,7 +815,7 @@ class KawaiiBarComponent : UniqueViewComponent<KawaiiBarComponent, FrameLayout>(
     override fun onStartInput(info: EditorInfo, capFlags: CapabilityFlags) {
         // Ifboard: inline tools never carry over to another input field
         inputView.translatePanel.setActive(false)
-        inputView.voiceBar.stop()
+        inputView.stopInlineVoice() // 没用过语音就不创建语音条
         inputView.translatePanel.onActiveChanged = { _ ->
             quickActions.notifyEntriesChanged()
         }
@@ -769,6 +834,11 @@ class KawaiiBarComponent : UniqueViewComponent<KawaiiBarComponent, FrameLayout>(
         }
         isCapabilityFlagsPassword = toolbarNumRowOnPassword && capFlags.has(CapabilityFlag.Password)
         isInlineSuggestionPresent = false
+        // 同一个输入框被应用重启输入时，划走的不再弹回来
+        val field = "${info.packageName}/${info.fieldId}/${info.inputType}"
+        if (field != inlineField) inlineChoice = null
+        inlineField = field
+        idleUi.setAutofillKeyVisible(false)
         numberRowState = NumberRowState.Auto
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
             idleUi.inlineSuggestionsBar.clear()
@@ -849,6 +919,7 @@ class KawaiiBarComponent : UniqueViewComponent<KawaiiBarComponent, FrameLayout>(
             is InputWindow.ExtendedInputWindow<*> -> {
                 titleUi.setTitle(window.title)
                 window.onCreateBarExtension()?.let { titleUi.addExtension(it, window.showTitle) }
+                window.onCreateTitleBadge()?.let { titleUi.addBadge(it) }
                 titleUi.setReturnButtonOnClickListener {
                     windowManager.attachWindow(KeyboardWindow)
                 }
@@ -912,6 +983,7 @@ class KawaiiBarComponent : UniqueViewComponent<KawaiiBarComponent, FrameLayout>(
             idleUi.inlineSuggestionsBar.setScrollableViews(views)
         }
         isInlineSuggestionPresent = true
+        loadAutofillApp()
         evalIdleUiState()
         return true
     }

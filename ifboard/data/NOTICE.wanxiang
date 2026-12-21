@@ -1,0 +1,5 @@
+万象拼音词库 (https://github.com/amzxyz/rime-wanxiang)，作者 amzxyz，许可 CC BY 4.0
+(https://creativecommons.org/licenses/by/4.0/)。
+
+安装包不内置。用户在「词库 → 拼音词库」里选择后，从官方发布页下载 v18.4.1 的 rime-wanxiang-base.zip，
+只取 zi、jichu、cuoyin、duoyin、diming、mingren、yiren 七个词典，去掉声调并合并仅声调不同的重复条目。

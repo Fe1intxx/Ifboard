@@ -13,13 +13,15 @@ import android.os.Bundle
 import android.view.View
 import android.view.ViewGroup
 import android.widget.Button
-import androidx.activity.viewModels
+import androidx.activity.addCallback
 import androidx.core.app.NotificationCompat
+import androidx.core.content.edit
 import androidx.core.view.ViewCompat
 import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.updateLayoutParams
 import androidx.fragment.app.Fragment
 import androidx.fragment.app.FragmentActivity
+import androidx.preference.PreferenceManager
 import androidx.viewpager2.adapter.FragmentStateAdapter
 import androidx.viewpager2.widget.ViewPager2
 import org.fcitx.fcitx5.android.R
@@ -34,13 +36,12 @@ class SetupActivity : FragmentActivity() {
 
     private lateinit var viewPager: ViewPager2
 
-    private val viewModel: SetupViewModel by viewModels()
-
     private lateinit var skipButton: Button
     private lateinit var prevButton: Button
     private lateinit var nextButton: Button
 
     override fun onCreate(savedInstanceState: Bundle?) {
+        org.fcitx.fcitx5.android.utils.UiLanguage.legacyApply(resources)
         super.onCreate(savedInstanceState)
         WarmPaperUi.enableEdgeToEdge(this)
         val binding = ActivitySetupBinding.inflate(layoutInflater)
@@ -67,54 +68,71 @@ class SetupActivity : FragmentActivity() {
         setContentView(binding.root)
         skipButton = binding.skipButton.apply {
             text = getString(R.string.skip)
-            setOnClickListener { finish() }
+            setOnClickListener { finishGuide() }
         }
         prevButton = binding.prevButton.apply {
             text = getString(R.string.prev)
             setOnClickListener { viewPager.currentItem -= 1 }
         }
         nextButton = binding.nextButton.apply {
+            // 主要操作做成实心胶囊，和「上一步 / 跳过」区分开
+            val p = WarmPaperUi.palette(context)
+            val side = WarmPaperUi.dp(context, 12f)
+            background = android.graphics.drawable.InsetDrawable(
+                android.graphics.drawable.GradientDrawable().apply {
+                    setColor(p.brandInk)
+                    cornerRadius = WarmPaperUi.dpf(context, 24f)
+                }, side, WarmPaperUi.dp(context, 4f), side, WarmPaperUi.dp(context, 4f)
+            )
+            setTextColor(android.graphics.Color.WHITE)
+            setPadding(side + WarmPaperUi.dp(context, 22f), 0, side + WarmPaperUi.dp(context, 22f), 0)
             setOnClickListener {
                 if (viewPager.currentItem != SetupPage.entries.size - 1)
                     viewPager.currentItem += 1
-                else finish()
+                else finishGuide()
             }
         }
+        // 只有第一次自动弹出的引导才记进度；自己点开重看的中途退出，下次不会再弹
+        val prefs = PreferenceManager.getDefaultSharedPreferences(this)
+        tracking = SetupPage.hasUndonePage() || prefs.contains(PREF_PROGRESS)
         viewPager = binding.viewpager.apply {
             adapter = Adapter()
             registerOnPageChangeCallback(object : ViewPager2.OnPageChangeCallback() {
                 override fun onPageSelected(position: Int) {
-                    // manually call following observer when page changed
-                    // intentionally before changing the text of nextButton
-                    viewModel.isAllDone.value = viewModel.isAllDone.value
                     // hide prev button for the first page
                     prevButton.visibility = if (position != 0) View.VISIBLE else View.GONE
                     nextButton.text =
                         getString(if (position.isLastPage()) R.string.done else R.string.next)
+                    skipButton.visibility = if (position.isLastPage()) View.GONE else View.VISIBLE
+                    if (tracking) prefs.edit { putInt(PREF_PROGRESS, position) }
                 }
             })
         }
-        viewModel.isAllDone.observe(this) { allDone ->
-            skipButton.apply {
-                visibility = if (allDone) View.GONE else View.VISIBLE
-            }
-            nextButton.apply {
-                // hide next button for the last page when allDone == false
-                (allDone || !viewPager.currentItem.isLastPage()).let {
-                    visibility = if (it) View.VISIBLE else View.GONE
-                }
-            }
-        }
         // skip to undone page
-        firstUndonePage()?.let { viewPager.currentItem = it.ordinal }
+        val resume = prefs.getInt(PREF_PROGRESS, -1)
+            .takeIf { it in SetupPage.Typing.ordinal until SetupPage.entries.size }
+        val start = firstUndonePage()?.ordinal
+            ?: (resume ?: SetupPage.Typing.ordinal).takeIf { savedInstanceState == null }
+        start?.let { viewPager.setCurrentItem(it, false) }
+        onBackPressedDispatcher.addCallback(this) {
+            if (viewPager.currentItem > 0) viewPager.currentItem -= 1 else finishGuide()
+        }
         shown = true
         createNotificationChannel()
+    }
+
+    private var tracking = false
+
+    private fun finishGuide() {
+        // 自己跳过或退出的就不再接着弹；还没启用键盘的，下次仍会因为没启用而弹
+        PreferenceManager.getDefaultSharedPreferences(this).edit { remove(PREF_PROGRESS) }
+        finish()
     }
 
     override fun onWindowFocusChanged(hasFocus: Boolean) {
         super.onWindowFocusChanged(hasFocus)
         supportFragmentManager.fragments.forEach {
-            if (it.isVisible) (it as SetupFragment).sync()
+            if (it.isVisible) (it as? SetupFragment)?.sync()
         }
     }
 
@@ -130,7 +148,7 @@ class SetupActivity : FragmentActivity() {
     }
 
     override fun onPause() {
-        if (SetupPage.hasUndonePage())
+        if (!isFinishing && !isChangingConfigurations && SetupPage.hasUndonePage())
             NotificationCompat.Builder(this, CHANNEL_ID)
                 .setSmallIcon(R.drawable.ic_baseline_keyboard_24)
                 .setContentTitle(getText(R.string.app_name))
@@ -158,18 +176,21 @@ class SetupActivity : FragmentActivity() {
     private inner class Adapter : FragmentStateAdapter(this) {
         override fun getItemCount(): Int = SetupPage.entries.size
 
-        override fun createFragment(position: Int): Fragment =
-            SetupFragment().apply {
-                arguments = Bundle().apply {
-                    putSerializable(SetupFragment.PAGE, SetupPage.valueOf(position))
-                }
+        override fun createFragment(position: Int): Fragment {
+            val page = SetupPage.valueOf(position)
+            return (if (page.required) SetupFragment() else SetupGuideFragment()).apply {
+                arguments = Bundle().apply { putSerializable(SetupFragment.PAGE, page) }
             }
+        }
     }
 
     companion object {
         private var shown = false
         private const val CHANNEL_ID = "setup"
         private const val NOTIFY_ID = 233
-        fun shouldShowUp() = !shown && SetupPage.hasUndonePage()
+        private const val PREF_PROGRESS = "ifb_setup_progress"
+
+        fun shouldShowUp(ctx: android.content.Context) = !shown && (SetupPage.hasUndonePage() ||
+            PreferenceManager.getDefaultSharedPreferences(ctx).contains(PREF_PROGRESS))
     }
 }

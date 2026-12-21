@@ -51,6 +51,8 @@ data class ClipboardEntry(
             }
             // TODO: handle multiple items (when does this happen?)
             val item = clipData.getItemAt(0) ?: return null
+            // 复制的是文件：coerceToText 会把整个文本文件读进来，历史里只留得下一大段或一串链接
+            if (item.text == null && item.uri?.scheme == "content") return null
             val str = item.text?.toString()
                 ?: (if (!hasImage && context != null) item.coerceToText(context)?.toString() else null)
                 ?: return null

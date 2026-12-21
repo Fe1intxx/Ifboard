@@ -1,42 +1,34 @@
 /*
  * SPDX-License-Identifier: LGPL-2.1-or-later
- * Ifboard: 「同步」分类页 —— 跨设备剪贴板与文件传输、WebDAV 网盘同步与本地剪贴板历史。
+ * Ifboard: 「同步与传输」分类页 —— 总开关、向导、同步内容、正在用的主同步方式与备用。
  */
 package org.fcitx.fcitx5.android.ui.main.settings.category
 
+import android.app.TimePickerDialog
 import android.content.ClipData
 import android.content.ClipboardManager as SystemClipboardManager
 import android.content.Context
-import android.content.Intent
-import android.graphics.Color
-import android.graphics.Typeface
 import android.net.Uri
 import android.os.Handler
 import android.os.Looper
-import android.text.InputFilter
 import android.text.InputType
-import android.view.Gravity
-import android.view.inputmethod.EditorInfo
-import android.widget.EditText
-import android.widget.FrameLayout
-import android.widget.TextView
+import android.widget.LinearLayout
 import android.widget.Toast
 import androidx.appcompat.app.AlertDialog
 import androidx.lifecycle.lifecycleScope
 import androidx.preference.EditTextPreference
 import androidx.preference.Preference
+import androidx.preference.PreferenceCategory
 import androidx.preference.PreferenceManager
 import androidx.preference.PreferenceScreen
-import androidx.preference.PreferenceViewHolder
 import androidx.preference.SwitchPreferenceCompat
-import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.Job
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
 import kotlinx.coroutines.launch
-import kotlinx.coroutines.withContext
-import org.fcitx.fcitx5.android.R
-import org.fcitx.fcitx5.android.data.clipboard.ClipboardManager
-import org.fcitx.fcitx5.android.data.prefs.AppPrefs
+import org.fcitx.fcitx5.android.ifboard.Features
 import org.fcitx.fcitx5.android.ifboard.IfboardSync
+import org.fcitx.fcitx5.android.ifboard.SyncPlan
 import org.fcitx.fcitx5.android.ifboard.WebDavSecret
 import org.fcitx.fcitx5.android.ifboard.clipsync.ClipSync
 import org.fcitx.fcitx5.android.ifboard.clipsync.CloudDrive
@@ -44,49 +36,96 @@ import org.fcitx.fcitx5.android.ifboard.clipsync.TransferActivity
 import org.fcitx.fcitx5.android.ui.common.WarmPaperUi
 import org.fcitx.fcitx5.android.ui.common.showWarm
 import org.fcitx.fcitx5.android.ui.main.settings.SettingsRoute
+import org.fcitx.fcitx5.android.ui.setup.GuideUi
+import org.fcitx.fcitx5.android.ui.setup.SyncSetupActivity
 import org.fcitx.fcitx5.android.utils.lazyRoute
-import org.fcitx.fcitx5.android.utils.toast
-import java.text.SimpleDateFormat
-import java.util.Date
-import java.util.Locale
-import kotlin.math.roundToInt
+import org.fcitx.fcitx5.android.utils.navigateWithAnim
 
-class CategorySyncFragment : CategoryPreferenceFragment(AppPrefs.getInstance().clipboard) {
+class CategorySyncFragment : CategoryPreferenceFragment() {
 
     private val args by lazyRoute<SettingsRoute.CategorySync>()
 
+    private var masterPref: SwitchPreferenceCompat? = null
     private var clipTogglePref: SwitchPreferenceCompat? = null
+    private var autoTogglePref: SwitchPreferenceCompat? = null
+    private var schedulePref: Preference? = null
+    private var wifiPref: Preference? = null
     private var pairingPref: Preference? = null
+    private var relayPref: Preference? = null
+    private var webdavPref: Preference? = null
+    private var webdavTestPref: Preference? = null
     private var oneDrivePref: Preference? = null
-    private var urlPref: EditTextPreference? = null
-    private var providerPref: WebDavProviderSegmentPreference? = null
+    private var oneDriveIdPref: Preference? = null
+    private var backupPref: Preference? = null
+    private var changePref: Preference? = null
+    private var wizardPref: Preference? = null
+    private var openTransferPref: Preference? = null
+    private var statusSection: PreferenceCategory? = null
+    private var contentSection: PreferenceCategory? = null
+    private var primarySection: PreferenceCategory? = null
+    private var moreSection: PreferenceCategory? = null
     private var syncNowPref: Preference? = null
 
     private var syncing = false
     private var testing = false
-    private var oneDriveLoginJob: Job? = null
 
     override fun highlightTargetKey(): String? = args.highlightKey
+
+    private fun wizard(open: String? = null) = startActivity(SyncSetupActivity.intent(requireContext(), open))
 
     override fun buildPreferenceScreen(screen: PreferenceScreen) {
         val ctx = screen.context
         val sp = PreferenceManager.getDefaultSharedPreferences(ctx)
-        if (sp.getString("ifb_webdav_url", null).isNullOrBlank()) {
-            sp.edit().putString("ifb_webdav_url", IfboardSync.DEFAULT_WEBDAV_URL).apply()
+
+        fun switchPref(prefKey: String, t: String, note: String, default: Boolean, onChange: (() -> Unit)? = null) =
+            SwitchPreferenceCompat(ctx).apply {
+                key = prefKey
+                title = t
+                summary = note
+                isIconSpaceReserved = false
+                isSingleLineTitle = false
+                setDefaultValue(default)
+                setOnPreferenceChangeListener { _, _ ->
+                    // 等新值写进去再按它更新
+                    Handler(Looper.getMainLooper()).post { onChange?.invoke(); refresh() }
+                    true
+                }
+            }
+
+        masterPref = SwitchPreferenceCompat(ctx).apply {
+            key = Features.PREF_SYNC
+            title = "同步与传输"
+            isIconSpaceReserved = false
+            isSingleLineTitle = false
+            isPersistent = false
+            isChecked = Features.syncEnabled
+            setOnPreferenceChangeListener { _, v ->
+                Features.setSyncEnabled(v == true)
+                refresh()
+                true
+            }
+        }.also { screen.addPreference(it) }
+
+        statusSection = screen.addSection("状态") {
+            wizardPref = addKeyedPreference(key = "ifb_sync_wizard", title = "同步设置向导") { wizard() }
+            syncNowPref = addKeyedPreference(
+                key = "ifb_webdav_sync_now",
+                title = "立即同步",
+                summary = lastSyncText(ctx)
+            ) { pref -> syncNow(ctx, pref) }
         }
 
-        screen.addSection("跨设备剪贴板与文件") {
+        contentSection = screen.addSection("同步内容") {
             clipTogglePref = SwitchPreferenceCompat(ctx).apply {
                 key = "ifb_sync_clip_enabled"
-                title = "剪贴板同步（手机 ⇄ 电脑）"
+                title = "剪贴板"
                 isIconSpaceReserved = false
                 isSingleLineTitle = false
                 isPersistent = false
                 isChecked = ClipSync.isEnabled()
                 summary = clipSyncSummary()
                 setOnPreferenceChangeListener { _, newValue ->
-                    val on = newValue == true
-                    ClipSync.setEnabled(on)
+                    ClipSync.setEnabled(newValue == true)
                     summary = clipSyncSummary()
                     Handler(Looper.getMainLooper()).postDelayed({
                         clipTogglePref?.summary = clipSyncSummary()
@@ -95,54 +134,46 @@ class CategorySyncFragment : CategoryPreferenceFragment(AppPrefs.getInstance().c
                 }
             }.also { addPreference(it) }
 
-            pairingPref = addKeyedPreference(
-                key = "ifb_clip_pairing",
-                title = "配对码",
-                summary = pairingSummary()
-            ) { pref ->
+            autoTogglePref = switchPref(
+                SyncPlan.PREF_AUTO, "自动同步词库和设置", "改了补全词条会马上同步，其余的按下面的时间", true
+            ).also { addPreference(it) }
+            schedulePref = addKeyedPreference(key = SyncPlan.PREF_AUTO_INTERVAL, title = "自动同步的时间") { showSchedule(ctx) }
+            wifiPref = switchPref(
+                SyncPlan.PREF_AUTO_WIFI, "只在 Wi-Fi 下自动同步", "用流量时不自动同步词库和设置，手动同步不受影响", false
+            ).also { addPreference(it) }
+            addPreference(
+                switchPref(Features.PREF_TRANSFER, "文件传输", "关闭后不收发文件，菜单和系统分享里也不再显示", true) {
+                    Features.applyShareTarget()
+                }
+            )
+            openTransferPref = addKeyedPreference(
+                key = "ifb_open_transfer",
+                title = "发送文件与收发记录",
+                summary = "发给电脑或另一台手机，端到端加密"
+            ) { TransferActivity.open(ctx) }
+        }
+
+        primarySection = screen.addSection("主同步") {
+            pairingPref = addKeyedPreference(key = "ifb_clip_pairing", title = "配对码", summary = pairingSummary()) { pref ->
                 showPairingDialog(ctx) {
                     pref.summary = pairingSummary()
                     clipTogglePref?.summary = clipSyncSummary()
                 }
             }
+            relayPref = addKeyedPreference(key = ClipSync.PREF_RELAY_URL, title = "中转地址") { wizard(SyncSetupActivity.OPEN_ADDRESS) }
+            webdavPref = addKeyedPreference(key = "ifb_webdav_user", title = "WebDAV 服务器和账号") { wizard(SyncSetupActivity.OPEN_WEBDAV) }
+            webdavTestPref = addKeyedPreference(
+                key = "ifb_webdav_test", title = "测试连接", summary = "检查账号密码对不对"
+            ) { pref -> testWebdav(pref) }
+            oneDrivePref = addKeyedPreference(key = "ifb_sync_onedrive", title = "OneDrive 账号") { onOneDriveClick(ctx) }
+            changePref = addKeyedPreference(
+                key = SyncPlan.PREF_METHOD, title = "更换同步方式", summary = "已经填好的内容会留着，随时可以换回来"
+            ) { wizard(SyncSetupActivity.OPEN_METHOD) }
+            backupPref = addKeyedPreference(key = SyncPlan.PREF_BACKUP, title = "备用同步") { wizard(SyncSetupActivity.OPEN_BACKUP) }
+        }
 
-            addPreference(EditTextPreference(ctx).apply {
-                key = ClipSync.PREF_RELAY_URL
-                title = "云中转地址（Cloudflare）"
-                dialogTitle = "云中转地址"
-                dialogMessage = "填自己部署的 Ifboard 中转（仓库 cloudflare/relay），例如 https://xxx.workers.dev。" +
-                    "不在同一局域网时也能实时同步；内容端到端加密，中转看不到。留空则不用。"
-                isIconSpaceReserved = false
-                isSingleLineTitle = false
-                summaryProvider = Preference.SummaryProvider<EditTextPreference> {
-                    when {
-                        it.text.isNullOrBlank() -> "未设置（不在局域网时经网盘同步）"
-                        ClipSync.relayUrl() == null -> "地址格式不对：${it.text}"
-                        ClipSync.isRelayConnected() -> "已连接 · ${it.text}"
-                        else -> it.text
-                    }
-                }
-                setOnBindEditTextListener {
-                    it.inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_URI
-                    it.setSingleLine()
-                }
-                setOnPreferenceChangeListener { _, _ ->
-                    Handler(Looper.getMainLooper()).post {
-                        ClipSync.onRelayConfigChanged()
-                    }
-                    true
-                }
-            })
-
-            oneDrivePref = addKeyedPreference(
-                key = "ifb_sync_onedrive",
-                title = "OneDrive 跨网络同步",
-                summary = oneDriveSummary()
-            ) {
-                onOneDriveClick(ctx)
-            }
-
-            addPreference(EditTextPreference(ctx).apply {
+        moreSection = screen.addSection("更多") {
+            oneDriveIdPref = EditTextPreference(ctx).apply {
                 key = CloudDrive.PREF_CLIENT_ID
                 title = "OneDrive 应用 ID"
                 dialogTitle = "OneDrive 应用 ID"
@@ -156,289 +187,281 @@ class CategorySyncFragment : CategoryPreferenceFragment(AppPrefs.getInstance().c
                     it.inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS
                     it.setSingleLine()
                 }
-            })
+            }.also { addPreference(it) }
 
             addKeyedPreference(
-                key = "ifb_open_transfer",
-                title = "传输文件",
-                summary = "选择电脑或另一台手机端到端加密互传文件与照片，查看收发记录"
+                key = "ifb_sync_to_backup",
+                title = "备份与恢复",
+                summary = "存一份完整的设置和词库，到文件或云端"
+            ) { navigateWithAnim(SettingsRoute.CategoryAdvanced(highlightKey = "ifb_adv_export_data")) }
+
+            val deviceIdPref = addKeyedPreference(
+                key = "ifb_dict_device_id",
+                title = "本机设备号",
+                summary = "排查问题时才用得到，不是配对码。点这里复制"
             ) {
-                TransferActivity.open(ctx)
-            }
-        }
-
-        screen.addSection("WebDAV 同步（词库、设置与习惯）") {
-            val prov = WebDavProviderSegmentPreference(ctx).apply {
-                key = "ifb_webdav_provider"
-                title = "WebDAV 服务商"
-                isIconSpaceReserved = false
-                currentUrl = sp.getString("ifb_webdav_url", IfboardSync.DEFAULT_WEBDAV_URL).orEmpty()
-                onSelectUrl = { chosenUrl ->
-                    sp.edit().putString("ifb_webdav_url", chosenUrl).apply()
-                    urlPref?.text = chosenUrl
-                }
-            }
-            providerPref = prov
-            addPreference(prov)
-
-            fun textPref(key: String, t: String, default: String = "", password: Boolean = false) =
-                EditTextPreference(ctx).apply {
-                    this.key = key
-                    title = t
-                    isIconSpaceReserved = false
-                    isSingleLineTitle = false
-                    setDefaultValue(default)
-                    dialogTitle = t
-                    if (password) {
-                        summaryProvider = Preference.SummaryProvider<EditTextPreference> {
-                            if (it.text.isNullOrEmpty()) "未设置" else "••••••••"
-                        }
-                        setOnBindEditTextListener {
-                            it.inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_PASSWORD
-                        }
-                    } else {
-                        summaryProvider = Preference.SummaryProvider<EditTextPreference> {
-                            if (it.text.isNullOrEmpty()) "未设置" else it.text
-                        }
-                    }
-                }
-
-            val urlEdit = textPref("ifb_webdav_url", "服务器地址", IfboardSync.DEFAULT_WEBDAV_URL).apply {
-                setOnPreferenceChangeListener { _, newValue ->
-                    providerPref?.updateSelectedUrl(newValue?.toString().orEmpty())
-                    true
-                }
-            }
-            urlPref = urlEdit
-            addPreference(urlEdit)
-            addPreference(textPref("ifb_webdav_user", "账号"))
-            addPreference(textPref("ifb_webdav_password", "密码", password = true).apply {
-                preferenceDataStore = WebDavSecret.dataStore(sp)
-            })
-            addPreference(textPref("ifb_webdav_dir", "文件夹", "Ifboard"))
-
-            addKeyedPreference(
-                key = "ifb_webdav_test",
-                title = "测试连接",
-                summary = "验证 WebDAV 凭证与云端设置、触摸习惯状态"
-            ) { pref ->
-                if (testing) return@addKeyedPreference
-                testing = true
-                pref.summary = "正在测试连接…"
                 lifecycleScope.launch {
-                    try {
-                        runCatching {
-                            IfboardSync.testConnection(
-                                sp.getString("ifb_webdav_url", IfboardSync.DEFAULT_WEBDAV_URL).orEmpty(),
-                                sp.getString("ifb_webdav_user", "").orEmpty(),
-                                WebDavSecret.get(sp),
-                                sp.getString("ifb_webdav_dir", "Ifboard").orEmpty()
-                            )
-                        }.onSuccess { r ->
-                            val touchDesc = if (r.hasCloudTouchModel) {
-                                "触摸习惯 ${r.cloudTouchSamples} 条样本"
-                            } else {
-                                "暂无触摸习惯"
-                            }
-                            val settingsDesc = if (r.cloudSettingsCount > 0) {
-                                "，云端设置 ${r.cloudSettingsCount} 项"
-                            } else {
-                                ""
-                            }
-                            val msg = "连接成功 · ${r.deviceDirs.size} 台设备，$touchDesc$settingsDesc"
-                            pref.summary = msg
-                            this@CategorySyncFragment.context?.let { Toast.makeText(it, msg, Toast.LENGTH_SHORT).show() }
-                        }.onFailure {
-                            val msg = "测试失败：${it.message ?: "请检查网络或账号"}"
-                            pref.summary = msg
-                            this@CategorySyncFragment.context?.let { Toast.makeText(it, msg, Toast.LENGTH_LONG).show() }
-                        }
-                    } finally {
-                        testing = false
+                    val id = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) { IfboardSync.installationId(ctx) }
+                    if (id != null) {
+                        val cm = ctx.getSystemService(Context.CLIPBOARD_SERVICE) as? SystemClipboardManager
+                        cm?.setPrimaryClip(ClipData.newPlainText("Rime Device ID", id))
+                        Toast.makeText(ctx, "已复制设备号：$id", Toast.LENGTH_SHORT).show()
                     }
                 }
             }
-
-            syncNowPref = addKeyedPreference(
-                key = "ifb_webdav_sync_now",
-                title = "立即同步",
-                summary = lastSyncText(ctx)
-            ) { pref ->
-                if (syncing) return@addKeyedPreference
-                syncing = true
-                pref.summary = "正在同步词库、个人设置、补全词条与触摸习惯…"
-                lifecycleScope.launch {
-                    try {
-                        runCatching { IfboardSync.syncNow(ctx) }
-                            .onSuccess { r ->
-                                sp.edit().putLong("ifb_webdav_last", System.currentTimeMillis()).apply()
-                                val touchPart = if (r.touchSynced) "，触摸习惯已同步（${r.touchSamples} 条）" else ""
-                                val settingsPart = when {
-                                    r.settingsUploaded > 0 || r.settingsDownloaded > 0 -> {
-                                        val deployed = if (r.settingsDownloaded > 0) "并已重新部署" else ""
-                                        "，设置上传 ${r.settingsUploaded} 项、拉取 ${r.settingsDownloaded} 项$deployed"
-                                    }
-                                    else -> ""
-                                }
-                                val via = if (IfboardSync.usesCloud()) "经云中转" else "经 WebDAV"
-                                val compPart = if (r.completionsSynced) "，个人补全词条已同步" else ""
-                                this@CategorySyncFragment.context?.let {
-                                    Toast.makeText(
-                                        it,
-                                        "已同步（$via）：词库上传 ${r.uploaded} 个，合并 ${r.downloaded} 个（${r.devices.size} 台其他设备）$settingsPart$compPart$touchPart",
-                                        Toast.LENGTH_LONG
-                                    ).show()
-                                }
-                            }.onFailure {
-                                this@CategorySyncFragment.context?.let { c -> Toast.makeText(c, it.message ?: "同步失败", Toast.LENGTH_LONG).show() }
-                            }
-                    } finally {
-                        syncing = false
-                        this@CategorySyncFragment.context?.let { pref.summary = lastSyncText(it) }
-                    }
-                }
-            }
-
-            addPreference(SwitchPreferenceCompat(ctx).apply {
-                key = "ifb_auto_sync_daily"
-                title = "每日自动同步"
-                summary = "开启后每 24 小时在后台自动同步 Rime 词库、个人设置与触摸习惯；个人补全词条和学词屏蔽表一改就马上同步"
-                isIconSpaceReserved = false
-                isSingleLineTitle = false
-                setDefaultValue(true)
-            })
-        }
-
-        screen.addSection("本地剪贴板") {
-            addAllManaged(AppPrefs.getInstance().clipboard)
-            addKeyedPreference(
-                key = "ifb_sync_clear_clipboard",
-                titleRes = R.string.clear_clb_db,
-                summary = "永久删除本机已保存的全部剪贴板历史记录"
-            ) {
-                AlertDialog.Builder(ctx)
-                    .setTitle(R.string.clear_clb_db)
-                    .setMessage(R.string.clear_clp_db_confirm)
-                    .setPositiveButton(android.R.string.ok) { _, _ ->
-                        lifecycleScope.launch {
-                            withContext(Dispatchers.IO) { ClipboardManager.nukeTable() }
-                            this@CategorySyncFragment.context?.toast(R.string.done)
-                        }
-                    }
-                    .setNegativeButton(android.R.string.cancel, null)
-                    .create()
-                    .showWarm(destructive = true)
+            lifecycleScope.launch {
+                val id = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) { IfboardSync.installationId(ctx) }
+                deviceIdPref.summary = (id ?: "还没有，打一会儿字就会生成") + "。排查问题时才用得到，不是配对码。点这里复制"
             }
         }
+
+        refresh()
     }
 
     override fun onResume() {
         super.onResume()
+        refresh()
+    }
+
+    /** 上次在后台读到的配对与同步状态，先拿它显示，免得页面闪一下 */
+    private var lastState: Pair<Boolean, Boolean>? = null
+    private var refreshJob: kotlinx.coroutines.Job? = null
+
+    /** 配对钥匙和 WebDAV 密码要经 Keystore 解密，放到后台读，读完再刷新页面 */
+    private fun refresh() {
+        val app = context?.applicationContext ?: return
+        lastState?.let { (p, d) -> render(p, d) }
+        refreshJob?.cancel()
+        refreshJob = lifecycleScope.launch {
+            val state = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+                Features.applyShareTarget()
+                ClipSync.isPaired() to IfboardSync.configured(app)
+            }
+            lastState = state
+            render(state.first, state.second)
+        }
+    }
+
+    /** 总开关关着就只剩它自己；没设置好时只留向导；只显示正在用的那种方式 */
+    private fun render(paired: Boolean, dict: Boolean) {
+        val ctx = context ?: return
+        val on = Features.syncEnabled
+        val show = on && (paired || dict)
+        val main = SyncPlan.method()
+        val backup = SyncPlan.backup()
+
+        masterPref?.isChecked = on
+        masterPref?.summary = if (on) "关闭后停止一切同步和文件传输，键盘菜单里的相关按钮也会收起"
+        else "已关闭。设置都还留着，打开就能接着用"
+        statusSection?.isVisible = on
+        wizardPref?.summary = when {
+            !show -> "还没设置。跟着做大约 5 分钟，手机、电脑和平板就能互通"
+            main == SyncPlan.Method.Lan && backup == null -> "只在同一个 Wi-Fi 里互通。点这里修改或再加一台设备"
+            else -> "主同步 ${main.label}，备用${backup?.let { " " + it.label } ?: "未设置"}。点这里修改或再加一台设备"
+        }
+        syncNowPref?.isVisible = dict
+        if (!syncing) syncNowPref?.summary = lastSyncText(ctx)
+
+        contentSection?.isVisible = show
+        clipTogglePref?.isVisible = paired && Features.clipboardAvailable
         clipTogglePref?.isChecked = ClipSync.isEnabled()
         clipTogglePref?.summary = clipSyncSummary()
+        autoTogglePref?.isVisible = dict
+        val auto = dict && autoTogglePref?.isChecked == true
+        schedulePref?.isVisible = auto
+        schedulePref?.summary = SyncPlan.autoSummary()
+        wifiPref?.isVisible = auto
+        openTransferPref?.isVisible = Features.transferAvailable
+
+        primarySection?.isVisible = show
+        primarySection?.title = "主同步（${main.label}）"
         pairingPref?.summary = pairingSummary()
-        oneDrivePref?.summary = oneDriveSummary()
-        context?.let { if (!syncing) syncNowPref?.summary = lastSyncText(it) }
+        relayPref?.isVisible = main == SyncPlan.Method.Cloudflare
+        relayPref?.summary = when {
+            ClipSync.relayUrl() == null -> "地址格式不对，点这里重新填"
+            ClipSync.isRelayConnected() -> "已连接"
+            else -> "已填好"
+        }
+        webdavPref?.isVisible = main == SyncPlan.Method.WebDav
+        webdavPref?.summary = webdavSummary(ctx)
+        webdavTestPref?.isVisible = main == SyncPlan.Method.WebDav
+        oneDrivePref?.isVisible = main == SyncPlan.Method.OneDrive
+        oneDrivePref?.summary = if (CloudDrive.isLoggedIn()) "已登录 · ${CloudDrive.account() ?: "微软账号"}" else "登录已失效，点这里重新登录"
+        backupPref?.summary = if (backup == null) "没有设置。主同步连不上时可以自动改走它"
+        else "${backup.label}。主同步连不上时自动改走它，平时每周存一份"
+        moreSection?.isVisible = show
+        oneDriveIdPref?.isVisible = SyncPlan.uses(SyncPlan.Method.OneDrive)
     }
 
-    override fun onDestroy() {
-        oneDriveLoginJob?.cancel()
-        super.onDestroy()
+    private fun webdavSummary(ctx: Context): String {
+        val sp = PreferenceManager.getDefaultSharedPreferences(ctx)
+        val url = sp.getString("ifb_webdav_url", null)?.ifBlank { null } ?: IfboardSync.DEFAULT_WEBDAV_URL
+        val server = when {
+            "koofr" in url -> "Koofr"
+            "jianguoyun" in url -> "坚果云"
+            else -> Uri.parse(url).host ?: "自定义服务器"
+        }
+        return server + " · " + sp.getString("ifb_webdav_user", "").orEmpty()
     }
+
+    private fun syncNow(ctx: Context, pref: Preference) {
+        if (syncing) return
+        syncing = true
+        pref.summary = "正在同步词库、个人设置、补全词条与触摸习惯…"
+        val app = ctx.applicationContext
+        lifecycleScope.launch {
+            val text = try {
+                runCatching { IfboardSync.syncNow(app) }.fold({ r ->
+                    PreferenceManager.getDefaultSharedPreferences(app).edit()
+                        .putLong("ifb_webdav_last", System.currentTimeMillis()).apply()
+                    buildString {
+                        append("已同步（经 ${IfboardSync.lastVia(app)}）：词库上传 ${r.uploaded} 个，合并 ${r.downloaded} 个，${r.devices.size} 台其他设备")
+                        if (r.settingsUploaded + r.settingsDownloaded > 0) append("，设置上传 ${r.settingsUploaded} 项、取回 ${r.settingsDownloaded} 项")
+                        if (r.completionsSynced) append("，补全词条已同步")
+                    }
+                }, { it.message ?: "同步失败" })
+            } finally {
+                syncing = false
+            }
+            Toast.makeText(app, text, Toast.LENGTH_LONG).show()
+            context?.let { pref.summary = lastSyncText(it) }
+        }
+    }
+
+    private fun testWebdav(pref: Preference) {
+        if (testing) return
+        testing = true
+        pref.summary = "正在测试连接…"
+        val sp = PreferenceManager.getDefaultSharedPreferences(requireContext())
+        lifecycleScope.launch {
+            try {
+                pref.summary = runCatching {
+                    IfboardSync.testConnection(
+                        sp.getString("ifb_webdav_url", IfboardSync.DEFAULT_WEBDAV_URL).orEmpty(),
+                        sp.getString("ifb_webdav_user", "").orEmpty(),
+                        WebDavSecret.get(sp),
+                        sp.getString("ifb_webdav_dir", "Ifboard").orEmpty()
+                    )
+                }.fold(
+                    { "连接成功 · 云端有 ${it.deviceDirs.size} 台设备的词库、${it.cloudSettingsCount} 项设置" },
+                    { "测试失败：${it.message ?: "请检查网络或账号"}" }
+                )
+            } finally {
+                testing = false
+            }
+        }
+    }
+
+    // ---------------------------------------------------------------- 自动同步的时间
+
+    private fun showSchedule(ctx: Context) {
+        val sp = PreferenceManager.getDefaultSharedPreferences(ctx)
+        val fixed = sp.getString(SyncPlan.PREF_AUTO_MODE, null) == "times"
+        val min = sp.getString(SyncPlan.PREF_AUTO_INTERVAL, null)?.toIntOrNull() ?: SyncPlan.DEFAULT_INTERVAL_MIN
+        val labels = SyncPlan.INTERVALS.map { it.second } + "每天固定的几个时间…"
+        val now = if (fixed) labels.lastIndex else SyncPlan.INTERVALS.indexOfFirst { it.first == min }
+        AlertDialog.Builder(ctx)
+            .setTitle("多久自动同步一次？")
+            .setSingleChoiceItems(labels.toTypedArray(), now) { d, i ->
+                d.dismiss()
+                if (i == labels.lastIndex) showTimes(ctx)
+                else {
+                    sp.edit().putString(SyncPlan.PREF_AUTO_MODE, "interval")
+                        .putString(SyncPlan.PREF_AUTO_INTERVAL, SyncPlan.INTERVALS[i].first.toString()).apply()
+                    refresh()
+                }
+            }
+            .setNegativeButton("取消", null)
+            .create()
+            .showWarm()
+    }
+
+    private fun showTimes(ctx: Context) {
+        val sp = PreferenceManager.getDefaultSharedPreferences(ctx)
+        val times = SyncPlan.parseTimes(sp.getString(SyncPlan.PREF_AUTO_TIMES, null)).toMutableList()
+        if (times.isEmpty()) times += 21 * 60
+        val ui = GuideUi(ctx)
+        val box = LinearLayout(ctx).apply {
+            orientation = LinearLayout.VERTICAL
+            val pad = WarmPaperUi.dp(ctx, 20f)
+            setPadding(pad, pad / 2, pad, 0)
+        }
+        fun render() {
+            box.removeAllViews()
+            times.sort()
+            times.toList().forEach { t ->
+                ui.card(box, SyncPlan.formatTimes(listOf(t)), if (times.size > 1) "点一下删除" else "至少留一个，点一下修改") {
+                    if (times.size > 1) {
+                        times.remove(t)
+                        render()
+                    } else pickTime(ctx, t) { times[0] = it; render() }
+                }
+            }
+            if (times.size < SyncPlan.MAX_TIMES) ui.button(box, "再加一个时间", primary = false) {
+                pickTime(ctx, 8 * 60) { if (it !in times) times += it; render() }
+            }
+        }
+        render()
+        AlertDialog.Builder(ctx)
+            .setTitle("每天什么时候同步？")
+            .setMessage("到时间后，手机亮屏或开始打字时就会同步。错过的会补一次。")
+            .setView(android.widget.ScrollView(ctx).apply { addView(box) })
+            .setPositiveButton("保存") { _, _ ->
+                sp.edit().putString(SyncPlan.PREF_AUTO_MODE, "times")
+                    .putString(SyncPlan.PREF_AUTO_TIMES, SyncPlan.formatTimes(times)).apply()
+                refresh()
+            }
+            .setNegativeButton("取消", null)
+            .create()
+            .showWarm()
+    }
+
+    private fun pickTime(ctx: Context, at: Int, onPick: (Int) -> Unit) =
+        TimePickerDialog(ctx, { _, h, m -> onPick(h * 60 + m) }, at / 60, at % 60, true).show()
+
+    // ---------------------------------------------------------------- 配对与账号
 
     private fun clipSyncSummary(): String =
-        if (ClipSync.isEnabled()) "状态：${ClipSync.displayStatus}" else "未开启 · 开启后与配对的电脑、手机互通文字与图片"
+        if (ClipSync.isEnabled()) "状态：${ClipSync.displayStatus}" else "复制的文字和图片与其他设备互通"
 
     private fun pairingSummary(): String =
         ClipSync.fingerprint()?.let { "已配对 · 钥匙指纹 $it（各设备一致才能互通）" }
             ?: "未配对：剪贴板同步与文件传输需要所有设备使用同一个配对码"
 
-    private fun oneDriveSummary(): String = if (CloudDrive.isLoggedIn()) {
-        "已登录 · ${CloudDrive.account() ?: "微软账号"}（点击可退出登录）"
-    } else {
-        "未登录 · 手机不在同一局域网时经 OneDrive「应用/Ifboard」加密中转"
-    }
-
     private fun onOneDriveClick(ctx: Context) {
-        if (CloudDrive.isLoggedIn()) {
-            AlertDialog.Builder(ctx)
-                .setTitle("退出 OneDrive 登录？")
-                .setMessage("当前账号：${CloudDrive.account() ?: "OneDrive"}。退出后将不再经 OneDrive 中转剪贴板与文件。")
-                .setPositiveButton("退出登录") { _, _ ->
-                    CloudDrive.logout()
-                    oneDrivePref?.summary = oneDriveSummary()
-                    Toast.makeText(ctx, "已退出 OneDrive", Toast.LENGTH_SHORT).show()
-                }
-                .setNegativeButton("取消", null)
-                .create()
-                .showWarm(destructive = true)
-            return
-        }
-        oneDriveLoginJob?.cancel()
-        oneDrivePref?.summary = "正在申请微软设备登录验证码…"
-        oneDriveLoginJob = lifecycleScope.launch {
-            val dc = runCatching { withContext(Dispatchers.IO) { CloudDrive.beginLogin() } }
-                .onFailure {
-                    oneDrivePref?.summary = oneDriveSummary()
-                    context?.let { c -> Toast.makeText(c, it.message ?: "申请登录失败", Toast.LENGTH_LONG).show() }
-                }
-                .getOrNull() ?: return@launch
-
-            val actCtx = context ?: return@launch
-            val cm = actCtx.getSystemService(Context.CLIPBOARD_SERVICE) as? SystemClipboardManager
-            cm?.setPrimaryClip(ClipData.newPlainText("OneDrive Code", dc.userCode))
-
-            val dialog = AlertDialog.Builder(actCtx)
-                .setTitle("登录 OneDrive")
-                .setMessage(
-                    "1. 验证码已自动复制：${dc.userCode}\n" +
-                        "2. 点击「打开登录页」，在微软网页粘贴验证码并登录同一账号。\n" +
-                        "3. 完成后回到本页面，自动生效。"
-                )
-                .setPositiveButton("打开登录页") { _, _ ->
-                    runCatching { startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(dc.uri))) }
-                }
-                .setNegativeButton("取消") { _, _ ->
-                    oneDriveLoginJob?.cancel()
-                    oneDrivePref?.summary = oneDriveSummary()
-                }
-                .create()
-                .showWarm()
-
-            oneDrivePref?.summary = "等待在浏览器输入验证码 ${dc.userCode}…"
-            runCatching { CloudDrive.completeLogin(dc) }
-                .onSuccess { account ->
-                    if (dialog.isShowing) dialog.dismiss()
-                    oneDrivePref?.summary = oneDriveSummary()
-                    context?.let { c -> Toast.makeText(c, "OneDrive 已登录：$account", Toast.LENGTH_LONG).show() }
-                }
-                .onFailure { e ->
-                    if (e !is kotlinx.coroutines.CancellationException) {
-                        if (dialog.isShowing) dialog.dismiss()
-                        oneDrivePref?.summary = oneDriveSummary()
-                        context?.let { c -> Toast.makeText(c, e.message ?: "OneDrive 登录失败", Toast.LENGTH_LONG).show() }
-                    }
-                }
-        }
+        if (!CloudDrive.isLoggedIn()) return wizard(SyncSetupActivity.OPEN_ONEDRIVE)
+        AlertDialog.Builder(ctx)
+            .setTitle("OneDrive")
+            .setMessage("当前账号：${CloudDrive.account() ?: "微软账号"}。退出后就不能再经 OneDrive 同步了。")
+            .setPositiveButton("换一个账号") { _, _ -> wizard(SyncSetupActivity.OPEN_ONEDRIVE) }
+            .setNeutralButton("退出登录") { _, _ ->
+                CloudDrive.logout()
+                refresh()
+                Toast.makeText(ctx, "已退出 OneDrive", Toast.LENGTH_SHORT).show()
+            }
+            .setNegativeButton("取消", null)
+            .create()
+            .showWarm()
     }
 
     private fun showPairingDialog(ctx: Context, onChanged: () -> Unit) {
         val paired = ClipSync.isPaired()
         val items = buildList {
-            add("输入配对码（来自电脑或另一台已配对的设备）")
-            if (paired) add("查看本机配对码")
+            add("输入配对信息（来自电脑或另一台已配对的设备）")
+            if (paired) add("查看和复制本机配对信息")
             add(if (paired) "生成新配对码（其他设备都需要重新输入）" else "生成新配对码（第一台设备）")
         }
         AlertDialog.Builder(ctx)
             .setTitle("剪贴板同步配对")
             .setItems(items.toTypedArray()) { _, which ->
                 when (items[which]) {
-                    items[0] -> showPairingInput(ctx, onChanged)
-                    "查看本机配对码" -> ClipSync.pairingCode()?.let { showPairingCode(ctx, it) }
+                    items[0] -> wizard(SyncSetupActivity.OPEN_JOIN)
+                    "查看和复制本机配对信息" -> wizard(SyncSetupActivity.OPEN_INVITE)
                     else -> {
                         val gen = {
-                            showPairingCode(ctx, ClipSync.generatePairing())
+                            ClipSync.generatePairing()
                             onChanged()
+                            wizard(SyncSetupActivity.OPEN_INVITE)
                         }
                         if (paired) AlertDialog.Builder(ctx)
                             .setTitle("生成新配对码？")
@@ -456,121 +479,10 @@ class CategorySyncFragment : CategoryPreferenceFragment(AppPrefs.getInstance().c
             .showWarm()
     }
 
-    private fun showPairingInput(ctx: Context, onChanged: () -> Unit) {
-        val edit = EditText(ctx).apply {
-            hint = "XXXX-XXXX-XXXX-XXXX-XXXX-XXXX"
-            inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS or
-                InputType.TYPE_TEXT_VARIATION_PASSWORD
-            transformationMethod = null
-            filters = arrayOf(InputFilter.AllCaps())
-            typeface = Typeface.MONOSPACE
-            isSingleLine = true
-            imeOptions = EditorInfo.IME_FLAG_FORCE_ASCII or EditorInfo.IME_FLAG_NO_PERSONALIZED_LEARNING
-        }
-        val box = FrameLayout(ctx).apply {
-            val pad = (20 * resources.displayMetrics.density).roundToInt()
-            setPadding(pad, pad / 2, pad, 0)
-            addView(edit)
-        }
-        AlertDialog.Builder(ctx)
-            .setTitle("输入配对码")
-            .setMessage("在电脑「Ifboard 控制中心 → 同步 → 剪贴板同步配对」或另一台手机上点「查看本机配对码」，把 24 位配对码输入到这里（不区分大小写，横线可省略）。")
-            .setView(box)
-            .setPositiveButton("确定") { _, _ ->
-                val fp = ClipSync.setPairingCode(edit.text.toString())
-                if (fp == null) {
-                    Toast.makeText(ctx, "配对码格式不对：应为 24 位字母和数字", Toast.LENGTH_LONG).show()
-                } else {
-                    Toast.makeText(ctx, "已配对，钥匙指纹 $fp：请核对其他设备上显示的指纹相同", Toast.LENGTH_LONG).show()
-                    onChanged()
-                }
-            }
-            .setNegativeButton("取消", null)
-            .create()
-            .showWarm()
-    }
-
-    private fun showPairingCode(ctx: Context, code: String) {
-        val tv = TextView(ctx).apply {
-            text = code
-            textSize = 20f
-            typeface = Typeface.MONOSPACE
-            gravity = Gravity.CENTER
-            setTextIsSelectable(false)
-            val pad = (20 * resources.displayMetrics.density).roundToInt()
-            setPadding(pad, pad, pad, pad / 2)
-        }
-        AlertDialog.Builder(ctx)
-            .setTitle("本机配对码")
-            .setMessage("在其他设备上输入这个配对码。它就是同步的钥匙：不要截图分享、不要发给别人。钥匙指纹：${ClipSync.fingerprint()}")
-            .setView(tv)
-            .setPositiveButton("完成", null)
-            .create()
-            .showWarm()
-    }
-
     private fun lastSyncText(ctx: Context): String {
         val t = PreferenceManager.getDefaultSharedPreferences(ctx).getLong("ifb_webdav_last", 0)
         return if (t == 0L) "还没有同步过"
         else "上次同步：" + SimpleDateFormat("M月d日 HH:mm", Locale.CHINA).format(Date(t)) +
-            if (IfboardSync.usesCloud()) " · 云中转" else " · WebDAV"
-    }
-}
-
-/** 分段胶囊：在 Koofr 与坚果云之间一键切换 WebDAV 地址 */
-private class WebDavProviderSegmentPreference(context: Context) : Preference(context) {
-
-    var currentUrl: String = IfboardSync.DEFAULT_WEBDAV_URL
-    var onSelectUrl: ((String) -> Unit)? = null
-
-    init {
-        layoutResource = R.layout.ifb_pref_webdav_provider
-        isSelectable = false
-    }
-
-    fun updateSelectedUrl(url: String) {
-        currentUrl = url
-        notifyChanged()
-    }
-
-    override fun onBindViewHolder(holder: PreferenceViewHolder) {
-        super.onBindViewHolder(holder)
-        val ctx = holder.itemView.context
-        val p = WarmPaperUi.palette(ctx)
-
-        val segment = holder.findViewById(R.id.provider_segment) ?: return
-        val koofrBtn = holder.findViewById(R.id.btn_provider_koofr) as? TextView ?: return
-        val jianguoBtn = holder.findViewById(R.id.btn_provider_jianguoyun) as? TextView ?: return
-
-        segment.background = WarmPaperUi.pillDrawable(ctx, p.brandSoft, p.borderStrong, 0.8f)
-
-        val lower = currentUrl.lowercase(Locale.ROOT)
-        val isKoofr = lower.contains("koofr")
-        val isJianguo = lower.contains("jianguoyun")
-
-        styleSegment(koofrBtn, isKoofr, p)
-        styleSegment(jianguoBtn, isJianguo, p)
-
-        koofrBtn.setOnClickListener {
-            currentUrl = IfboardSync.URL_KOOFR
-            onSelectUrl?.invoke(IfboardSync.URL_KOOFR)
-            notifyChanged()
-        }
-        jianguoBtn.setOnClickListener {
-            currentUrl = IfboardSync.URL_JIANGUOYUN
-            onSelectUrl?.invoke(IfboardSync.URL_JIANGUOYUN)
-            notifyChanged()
-        }
-    }
-
-    private fun styleSegment(btn: TextView, selected: Boolean, p: WarmPaperUi.Palette) {
-        val ctx = btn.context
-        if (selected) {
-            btn.background = WarmPaperUi.pillDrawable(ctx, p.surface, p.borderStrong, 0.8f)
-            btn.setTextColor(p.brandInk)
-        } else {
-            btn.setBackgroundColor(Color.TRANSPARENT)
-            btn.setTextColor(p.textSecondary)
-        }
+            " · " + IfboardSync.lastVia(ctx)
     }
 }

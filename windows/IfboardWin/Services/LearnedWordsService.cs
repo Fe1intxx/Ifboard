@@ -5,15 +5,58 @@ using System.Text.RegularExpressions;
 namespace IfboardWin.Services;
 
 /// <summary>
-/// 管理自动学到的词：从 Rime 同步快照（sync/*/ifb_learn.userdb.txt）读取词条与次数，
+/// 管理自动学到的英文/字母数字词：从 Rime 同步快照（sync/*/ifb_learn.userdb.txt）读取词条与次数，
+/// 同一个词的多种大小写按 PreferredForm 选择（与安卓 WordLearner.preferredForm 一致）；
 /// 删除 / 全部清除时写入共享屏蔽表 ifb_learn_block.txt（跨设备同步后不会恢复）。
 /// </summary>
 public static partial class LearnedWordsService
 {
+    public const int CaseWeight = 4;
+
     public sealed record LearnedWordEntry(string Word, int Count);
 
     [GeneratedRegex(@"c=(-?\d+)", RegexOptions.CultureInvariant)]
     private static partial Regex CountRegex();
+
+    /// <summary>
+    /// 同一个词的几种大小写里该显示哪一种（与安卓 WordLearner.preferredForm 一致）：
+    /// 大写写法的最大次数 × 4 ≥ 小写写法次数时用大写，否则用小写。
+    /// 例如 Ifboard 2 次、ifboard 7 次 → 2×4 = 8 ≥ 7 → 返回 "Ifboard"。
+    /// </summary>
+    public static string PreferredForm(IReadOnlyDictionary<string, int> forms)
+    {
+        if (forms == null || forms.Count == 0)
+            throw new ArgumentException("forms 不能为空", nameof(forms));
+
+        string? bestUpper = null;
+        var bestUpperCount = int.MinValue;
+        string? bestLower = null;
+        var bestLowerCount = int.MinValue;
+
+        foreach (var (form, count) in forms)
+        {
+            if (form.Any(char.IsUpper))
+            {
+                if (bestUpper == null || count > bestUpperCount)
+                {
+                    bestUpper = form;
+                    bestUpperCount = count;
+                }
+            }
+            else
+            {
+                if (bestLower == null || count > bestLowerCount)
+                {
+                    bestLower = form;
+                    bestLowerCount = count;
+                }
+            }
+        }
+
+        if (bestUpper == null) return bestLower!;
+        if (bestLower == null) return bestUpper;
+        return (long)bestUpperCount * CaseWeight >= bestLowerCount ? bestUpper : bestLower;
+    }
 
     public static HashSet<string> ParseBlocked(string? text)
     {
@@ -57,21 +100,24 @@ public static partial class LearnedWordsService
         {
             sb.Append(w).Append('\n');
         }
+        // 这里只在用户改动时写：恢复了最后一个词也要让别的设备知道
+        if (sorted.Count == 0) sb.Append(LearnLua.ClearedMark).Append('\n');
 
         var path = Path.Combine(rimeUserDir, LearnLua.BlockFile);
         SettingsSyncEngine.WriteAtomically(path, new UTF8Encoding(false).GetBytes(sb.ToString()), 0L);
     }
 
     /// <summary>
-    /// 解析 Rime 用户目录 sync/*/ifb_learn.userdb.txt 中未被屏蔽的学词条目（按使用次数降序）。
+    /// 解析 Rime 同步目录中各设备快照（*/ifb_learn.userdb.txt）里未被屏蔽的英文学词条目（按使用次数降序）。
+    /// 同一种大小写跨设备取最大值（避免合并后的快照重复相加），不同大小写计数合并并按 PreferredForm 选显示写法。
     /// </summary>
-    public static IReadOnlyList<LearnedWordEntry> ListLearned(string rimeUserDir)
+    public static IReadOnlyList<LearnedWordEntry> ListLearned(string rimeUserDir, string? syncRoot = null)
     {
         var blocked = ReadBlocked(rimeUserDir);
-        var syncDir = Path.Combine(rimeUserDir, "sync");
+        var syncDir = string.IsNullOrWhiteSpace(syncRoot) ? Path.Combine(rimeUserDir, "sync") : syncRoot;
         if (!Directory.Exists(syncDir)) return [];
 
-        var merged = new Dictionary<string, (string Word, int Count)>(StringComparer.OrdinalIgnoreCase);
+        var grouped = new Dictionary<string, Dictionary<string, int>>(StringComparer.OrdinalIgnoreCase);
         foreach (var devDir in Directory.EnumerateDirectories(syncDir))
         {
             var file = Path.Combine(devDir, "ifb_learn.userdb.txt");
@@ -90,14 +136,13 @@ public static partial class LearnedWordsService
                     var key = word.ToLowerInvariant();
                     if (blocked.Contains(key)) continue;
 
-                    if (!merged.TryGetValue(key, out var prev) || count > prev.Count)
+                    if (!grouped.TryGetValue(key, out var forms))
                     {
-                        merged[key] = (word, count);
+                        forms = new Dictionary<string, int>(StringComparer.Ordinal);
+                        grouped[key] = forms;
                     }
-                    else if (count == prev.Count && word.Any(char.IsUpper) && !prev.Word.Any(char.IsUpper))
-                    {
-                        merged[key] = (word, count);
-                    }
+                    if (!forms.TryGetValue(word, out var prev) || count > prev)
+                        forms[word] = count;
                 }
             }
             catch
@@ -106,10 +151,10 @@ public static partial class LearnedWordsService
             }
         }
 
-        return merged.Values
+        return grouped.Values
+            .Select(forms => new LearnedWordEntry(PreferredForm(forms), forms.Values.Sum()))
             .OrderByDescending(x => x.Count)
             .ThenBy(x => x.Word, StringComparer.OrdinalIgnoreCase)
-            .Select(x => new LearnedWordEntry(x.Word, x.Count))
             .ToList();
     }
 
@@ -132,9 +177,18 @@ public static partial class LearnedWordsService
         return added;
     }
 
-    public static int ClearAllLearned(string rimeUserDir)
+    /// <summary>把词从屏蔽表里拿出来，以后照常出现和学习；返回是否真的有这个词</summary>
+    public static bool UnblockWord(string rimeUserDir, string word)
     {
-        var all = ListLearned(rimeUserDir);
+        var existing = ReadBlocked(rimeUserDir);
+        if (!existing.Remove(word.Trim().ToLowerInvariant())) return false;
+        WriteBlocked(rimeUserDir, existing);
+        return true;
+    }
+
+    public static int ClearAllLearned(string rimeUserDir, string? syncRoot = null)
+    {
+        var all = ListLearned(rimeUserDir, syncRoot);
         if (all.Count == 0) return 0;
         BlockWords(rimeUserDir, all.Select(e => e.Word));
         return all.Count;

@@ -12,11 +12,13 @@ import android.text.Spanned
 import android.text.SpannedString
 import android.text.style.DynamicDrawableSpan
 import android.view.View
+import android.widget.LinearLayout
 import android.widget.TextView
 import androidx.annotation.ColorInt
 import androidx.core.text.buildSpannedString
 import org.fcitx.fcitx5.android.core.FcitxEvent
 import org.fcitx.fcitx5.android.data.theme.Theme
+import org.fcitx.fcitx5.android.input.LocalLayout
 import splitties.dimensions.dp
 import splitties.views.dsl.core.Ui
 import splitties.views.dsl.core.add
@@ -27,7 +29,9 @@ import splitties.views.dsl.core.verticalLayout
 open class PreeditUi(
     override val ctx: Context,
     private val theme: Theme,
-    private val setupTextView: (TextView.() -> Unit)? = null
+    private val setupTextView: (TextView.() -> Unit)? = null,
+    /** 贴在键盘上边、左下角不动的拼音条：字变了只重排自己 */
+    private val localLayout: Boolean = false
 ) : Ui {
 
     class CursorSpan(ctx: Context, @ColorInt color: Int, metrics: Paint.FontMetricsInt) :
@@ -57,10 +61,35 @@ open class PreeditUi(
     var visible = false
         private set
 
-    override val root: View = verticalLayout {
-        add(upView, lParams())
-        add(downView, lParams())
+    /** 拼音条最多能有多宽；悬浮、单手时不能超出键盘右边 */
+    var roomWidth: () -> Int = { (root.parent as View).width - root.left }
+
+    private inner class LocalBox(ctx: Context) : LinearLayout(ctx) {
+        private val local = LocalLayout(this) {
+            val max = roomWidth().coerceAtLeast(0)
+            measure(
+                MeasureSpec.makeMeasureSpec(max, MeasureSpec.AT_MOST),
+                MeasureSpec.makeMeasureSpec(0, MeasureSpec.UNSPECIFIED)
+            )
+            layout(left, bottom - measuredHeight, left + measuredWidth, bottom)
+        }
+
+        override fun requestLayout() {
+            // 父类构造时就会调用 requestLayout，那时 local 还没建好；判空会被 R8 当成多余的删掉，所以先看有没有挂到界面上
+            if (!isAttachedToWindow || !local.request()) super.requestLayout()
+        }
+
+        override fun onDetachedFromWindow() {
+            local.cancel()
+            super.onDetachedFromWindow()
+        }
     }
+
+    override val root: View =
+        (if (localLayout) LocalBox(ctx).apply { orientation = LinearLayout.VERTICAL } else verticalLayout()).apply {
+            add(upView, lParams())
+            add(downView, lParams())
+        }
 
     private fun updateTextView(view: TextView, str: CharSequence, visible: Boolean) {
         view.text = str

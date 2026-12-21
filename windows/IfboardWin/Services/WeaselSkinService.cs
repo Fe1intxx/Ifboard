@@ -11,7 +11,7 @@ public static class WeaselSkinService
     (
         new WeaselColorSchemeSpec(
             Id: "claude_terracotta",
-            Name: "Claude 陶土橙／Anthropic Terracotta",
+            Name: "陶土橙／Terracotta",
             BackColor: Color.FromRgb(0xFA, 0xF9, 0xF5),
             BorderColor: Color.FromRgb(0xE6, 0xE2, 0xD6),
             TextColor: Color.FromRgb(0x14, 0x14, 0x13),
@@ -24,7 +24,7 @@ public static class WeaselSkinService
         ),
         new WeaselColorSchemeSpec(
             Id: "claude_terracotta_dark",
-            Name: "Claude 陶土橙·暗色／Anthropic Terracotta Dark",
+            Name: "陶土橙·暗色／Terracotta Dark",
             BackColor: Color.FromRgb(0x26, 0x26, 0x24),
             BorderColor: Color.FromRgb(0x3D, 0x3C, 0x38),
             TextColor: Color.FromRgb(0xEC, 0xE9, 0xE0),

@@ -18,6 +18,9 @@ import android.view.textservice.SpellCheckerSession
 import android.view.textservice.SuggestionsInfo
 import android.view.textservice.TextInfo
 import android.view.textservice.TextServicesManager
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import org.fcitx.fcitx5.android.FcitxApplication
 import org.fcitx.fcitx5.android.core.FcitxKeyMapping
 import org.fcitx.fcitx5.android.core.InputMethodEntry
 import org.fcitx.fcitx5.android.input.FcitxInputMethodService
@@ -36,6 +39,19 @@ class EnglishAssist(private val service: FcitxInputMethodService) {
     private var lastCorrection: Pair<String, String>? = null
     private var session: SpellCheckerSession? = null
     private var pendingWord: String? = null
+    /** 和 [pendingWord] 配套的手指落点；没有或不适合猜时为 null */
+    private var pendingTap: EnglishTapCorrector.Typed? = null
+    private var pendingStrict = false
+    /** 有些手机不让拼写检查服务在后台启动：会话建得成，但永远不回话。等不到一次后就不再等 */
+    private var spellSilent = false
+    private val spellTimeout = Runnable {
+        val word = pendingWord ?: return@Runnable
+        val tap = pendingTap
+        pendingWord = null
+        pendingTap = null
+        spellSilent = true
+        if (tap != null) correctByTap(word, tap, strict = true, suggested = null)
+    }
     private var lastSelEnd = -1
     private var typedLettersSinceSel = 0
     private var lastLetterTime = 0L
@@ -51,7 +67,8 @@ class EnglishAssist(private val service: FcitxInputMethodService) {
     }
 
     fun onImeUpdate(ime: InputMethodEntry) {
-        enabled = ime.uniqueName.startsWith("keyboard-")
+        // 自动大写、双击空格句号、系统英文拼写纠错只对英语键盘开启
+        enabled = KeyboardCatalog.isEnglish(ime.uniqueName)
         lastCorrection = null
         lastSelEnd = -1
         typedLettersSinceSel = 0
@@ -174,16 +191,31 @@ class EnglishAssist(private val service: FcitxInputMethodService) {
         override fun onGetSuggestions(results: Array<out SuggestionsInfo>?) {}
 
         override fun onGetSentenceSuggestions(results: Array<out SentenceSuggestionsInfo>?) {
+            spellSilent = false
+            handler.removeCallbacks(spellTimeout)
             val word = pendingWord ?: return
+            val tap = pendingTap
             pendingWord = null
+            pendingTap = null
             val info = results?.firstOrNull()?.takeIf { it.suggestionsCount > 0 }
                 ?.getSuggestionsInfoAt(0) ?: return
             val attrs = info.suggestionsAttributes
             val typo = attrs and SuggestionsInfo.RESULT_ATTR_LOOKS_LIKE_TYPO != 0
             val recommended = attrs and SuggestionsInfo.RESULT_ATTR_HAS_RECOMMENDED_SUGGESTIONS != 0
-            if (!typo || !recommended || info.suggestionsCount < 1) return
-            var fixed = info.getSuggestionAt(0) ?: return
-            if (fixed.equals(word, ignoreCase = true) || fixed.contains(' ')) return
+            if (!typo) return
+            val suggested = info.takeIf { recommended && it.suggestionsCount > 0 }?.getSuggestionAt(0)
+            correctByTap(word, tap, pendingStrict, suggested)
+        }
+    }
+
+    /** 先按手指落点在词典里找，拿不准再用拼写检查推荐的 [suggested] */
+    private fun correctByTap(word: String, tap: EnglishTapCorrector.Typed?, strict: Boolean, suggested: String?) {
+        FcitxApplication.getInstance().coroutineScope.launch(Dispatchers.Default) {
+            val dict = GlideTyping.dictFor(GlideTyping.Mode.English)
+            var fixed = (if (tap != null && dict != null) {
+                runCatching { EnglishTapCorrector.pick(tap, dict, strict) }.getOrNull()
+            } else null) ?: suggested ?: return@launch
+            if (fixed.equals(word, ignoreCase = true) || fixed.contains(' ')) return@launch
             if (word[0].isUpperCase()) fixed = fixed.replaceFirstChar { it.titlecase(Locale.US) }
             handler.post { applyCorrection(word, fixed) }
         }
@@ -208,14 +240,32 @@ class EnglishAssist(private val service: FcitxInputMethodService) {
         val word = wordBeforeSpace.find(before)?.groupValues?.get(1) ?: return
         // 自学习：先看是不是用户常打的词（是就不纠错），再把这次也记上
         val known = org.fcitx.fcitx5.android.ifboard.WordLearner.isKnown(word)
-        if (learn) org.fcitx.fcitx5.android.ifboard.WordLearner.learn(word)
+        if (learn) {
+            val head = before.dropLast(word.length + 1).trimEnd(' ')
+            val sentenceStart = head.isEmpty() || head.last() in ".!?\n。！？"
+            org.fcitx.fcitx5.android.ifboard.WordLearner.learn(word, sentenceStart)
+        }
+        val typed = EnglishTapCorrector.take(word)
         if (!correct || known) return
+        val lead = before.dropLast(word.length + 1)
+        val tap = typed?.takeIf {
+            prefs.smartTarget.getValue() != SmartTargetLevel.Off && EnglishTapCorrector.eligible(word, lead)
+        }
+        if (tap != null) GlideTyping.prepare(service, GlideTyping.Mode.English)
         val s = session ?: runCatching {
             val tsm = service.getSystemService(Context.TEXT_SERVICES_MANAGER_SERVICE) as TextServicesManager
             tsm.newSpellCheckerSession(null, Locale.US, listener, false)
         }.onFailure { Timber.w(it, "spell checker unavailable") }.getOrNull()?.also { session = it }
-        ?: return
+        if (s == null) {
+            // 手机没有拼写检查：只靠落点，门槛放严；词典里有的词 pick 会自己放过
+            if (tap != null) correctByTap(word, tap, strict = true, suggested = null)
+            return
+        }
         pendingWord = word
+        pendingTap = tap
+        pendingStrict = EnglishTapCorrector.strictAfter(lead)
+        handler.removeCallbacks(spellTimeout)
+        handler.postDelayed(spellTimeout, if (spellSilent) SPELL_WAIT_SILENT_MS else SPELL_WAIT_MS)
         s.getSentenceSuggestions(arrayOf(TextInfo(word)), 3)
     }
 
@@ -226,6 +276,8 @@ class EnglishAssist(private val service: FcitxInputMethodService) {
     }
 
     companion object {
+        private const val SPELL_WAIT_MS = 400L
+        private const val SPELL_WAIT_SILENT_MS = 60L
         private const val CAP_FLAGS =
             InputType.TYPE_TEXT_FLAG_CAP_CHARACTERS or
                 InputType.TYPE_TEXT_FLAG_CAP_WORDS or

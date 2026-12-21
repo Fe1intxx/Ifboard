@@ -1,0 +1,136 @@
+<Window x:Class="IfboardWin.CompletionsWindow"
+        xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        Title="个人补全词条"
+        Width="660" Height="640"
+        MinWidth="540" MinHeight="460"
+        WindowStartupLocation="CenterOwner"
+        UseLayoutRounding="True"
+        SnapsToDevicePixels="True"
+        TextOptions.TextFormattingMode="Display"
+        Background="{DynamicResource WpCanvasBrush}"
+        Foreground="{DynamicResource WpTextBrush}"
+        FontFamily="{StaticResource WpUiFont}"
+        Icon="pack://application:,,,/Assets/ifboard.ico">
+
+    <Grid Margin="22,18,22,18">
+        <Grid.RowDefinitions>
+            <RowDefinition Height="Auto" />
+            <RowDefinition Height="Auto" />
+            <RowDefinition Height="Auto" />
+            <RowDefinition Height="*" />
+        </Grid.RowDefinitions>
+
+        <!-- 标题与操作栏 -->
+        <Grid Grid.Row="0" Margin="0,0,0,12">
+            <Grid.ColumnDefinitions>
+                <ColumnDefinition Width="*" />
+                <ColumnDefinition Width="Auto" />
+            </Grid.ColumnDefinitions>
+
+            <StackPanel Grid.Column="0" Margin="0,0,14,0">
+                <TextBlock Text="个人补全词条" FontSize="22" FontFamily="{StaticResource WpSerifFont}" FontWeight="Medium" />
+                <TextBlock Style="{StaticResource HintTextStyle}" Margin="0,4,0,0" TextWrapping="Wrap"
+                           Text="邮箱、地址或常用短语，打到前几个字母就出现在候选里。与手机端共用，修改后立即生效并自动同步。" />
+            </StackPanel>
+
+            <StackPanel Grid.Column="1" Orientation="Horizontal" VerticalAlignment="Top" Margin="0,4,0,0">
+                <Button x:Name="AddBtn" Style="{StaticResource BrandButtonStyle}" Content="添加词条" Margin="0,0,8,0" Click="Add_Click" />
+                <Button x:Name="ImportBtn" Style="{StaticResource GhostButtonStyle}" Content="批量导入" Margin="0,0,8,0" Click="Import_Click" />
+                <Button x:Name="ExportBtn" Style="{StaticResource GhostButtonStyle}" Content="导出" Click="Export_Click" />
+            </StackPanel>
+        </Grid>
+
+        <!-- 搜索与计数 -->
+        <Grid Grid.Row="1" Margin="0,0,0,10">
+            <Grid.ColumnDefinitions>
+                <ColumnDefinition Width="*" />
+                <ColumnDefinition Width="Auto" />
+            </Grid.ColumnDefinitions>
+            <TextBox x:Name="SearchBox" Grid.Column="0" Style="{StaticResource SearchBoxStyle}"
+                     Tag="搜索词条内容或触发字母…" TextChanged="SearchBox_TextChanged" />
+            <TextBlock x:Name="CountText" Grid.Column="1" Style="{StaticResource HintTextStyle}"
+                       VerticalAlignment="Center" Margin="12,0,2,0" />
+        </Grid>
+
+        <!-- 删除撤销提示条 -->
+        <Border x:Name="UndoBanner" Grid.Row="2" Visibility="Collapsed" Margin="0,0,0,10"
+                Background="{DynamicResource WpBrandSoftBrush}" BorderBrush="{DynamicResource WpBrandBrush}"
+                BorderThickness="1" CornerRadius="12" Padding="14,8">
+            <Grid>
+                <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="*" />
+                    <ColumnDefinition Width="Auto" />
+                </Grid.ColumnDefinitions>
+                <TextBlock x:Name="UndoText" Grid.Column="0" VerticalAlignment="Center" FontSize="13"
+                           Foreground="{DynamicResource WpTextBrush}" TextTrimming="CharacterEllipsis" />
+                <StackPanel Grid.Column="1" Orientation="Horizontal">
+                    <Button Style="{StaticResource BrandButtonStyle}" MinHeight="28" Padding="14,0" FontSize="12"
+                            Content="撤销（Ctrl+Z）" Click="UndoDelete_Click" />
+                    <Button Style="{StaticResource TextButtonStyle}" MinHeight="28" Padding="10,0" FontSize="12"
+                            Margin="4,0,0,0" Content="忽略" Click="DismissUndo_Click" />
+                </StackPanel>
+            </Grid>
+        </Border>
+
+        <!-- 词条列表 -->
+        <Border Grid.Row="3" Style="{StaticResource CardStyle}" Padding="10,10" Margin="0">
+            <Grid>
+                <ListBox x:Name="EntryList" Background="Transparent" BorderThickness="0"
+                         ScrollViewer.HorizontalScrollBarVisibility="Disabled"
+                         MouseDoubleClick="EntryList_MouseDoubleClick">
+                    <ListBox.ItemContainerStyle>
+                        <Style TargetType="ListBoxItem">
+                            <Setter Property="HorizontalContentAlignment" Value="Stretch" />
+                            <Setter Property="Padding" Value="12,9" />
+                            <Setter Property="Margin" Value="0,0,0,4" />
+                            <Setter Property="Template">
+                                <Setter.Value>
+                                    <ControlTemplate TargetType="ListBoxItem">
+                                        <Border x:Name="Bd" CornerRadius="10" Padding="{TemplateBinding Padding}" Background="Transparent">
+                                            <ContentPresenter />
+                                        </Border>
+                                        <ControlTemplate.Triggers>
+                                            <Trigger Property="IsMouseOver" Value="True">
+                                                <Setter TargetName="Bd" Property="Background" Value="{DynamicResource WpCardSubtleBrush}" />
+                                            </Trigger>
+                                            <Trigger Property="IsSelected" Value="True">
+                                                <Setter TargetName="Bd" Property="Background" Value="{DynamicResource WpBrandSoftBrush}" />
+                                            </Trigger>
+                                        </ControlTemplate.Triggers>
+                                    </ControlTemplate>
+                                </Setter.Value>
+                            </Setter>
+                        </Style>
+                    </ListBox.ItemContainerStyle>
+                    <ListBox.ItemTemplate>
+                        <DataTemplate>
+                            <Grid>
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="*" />
+                                    <ColumnDefinition Width="Auto" />
+                                </Grid.ColumnDefinitions>
+                                <StackPanel Grid.Column="0" VerticalAlignment="Center" Margin="0,0,12,0">
+                                    <TextBlock Text="{Binding Value}" FontSize="14.5" FontWeight="SemiBold"
+                                               Foreground="{DynamicResource WpTextBrush}" TextTrimming="CharacterEllipsis" />
+                                    <TextBlock Text="{Binding TriggerHint}" FontSize="12" FontFamily="{StaticResource WpMonoFont}"
+                                               Foreground="{DynamicResource WpMutedBrush}" Margin="0,3,0,0" />
+                                </StackPanel>
+                                <StackPanel Grid.Column="1" Orientation="Horizontal" VerticalAlignment="Center">
+                                    <Button Style="{StaticResource TextButtonStyle}" Content="编辑" MinHeight="30" Padding="12,0"
+                                            Tag="{Binding}" Click="EditEntry_Click" />
+                                    <Button Style="{StaticResource TextButtonStyle}" Content="删除" MinHeight="30" Padding="12,0"
+                                            Foreground="{DynamicResource WpErrorBrush}" Tag="{Binding}" Click="DeleteEntry_Click" />
+                                </StackPanel>
+                            </Grid>
+                        </DataTemplate>
+                    </ListBox.ItemTemplate>
+                </ListBox>
+
+                <TextBlock x:Name="EmptyHint" Style="{StaticResource HintTextStyle}" HorizontalAlignment="Center"
+                           VerticalAlignment="Center" TextAlignment="Center" TextWrapping="Wrap" Margin="24"
+                           Visibility="Collapsed" />
+            </Grid>
+        </Border>
+    </Grid>
+</Window>

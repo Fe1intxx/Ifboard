@@ -4,13 +4,20 @@
  */
 package org.fcitx.fcitx5.android.input.keyboard
 
+import java.util.Locale
+import kotlinx.coroutines.launch
+import org.fcitx.fcitx5.android.FcitxApplication
+import org.fcitx.fcitx5.android.ifboard.LanguagePacks
+import org.fcitx.fcitx5.android.ifboard.WanxiangDict
 import android.annotation.SuppressLint
 import android.content.Context
 import android.view.View
 import androidx.annotation.Keep
 import androidx.core.view.allViews
 import org.fcitx.fcitx5.android.R
+import org.fcitx.fcitx5.android.core.FcitxKeyMapping
 import org.fcitx.fcitx5.android.core.InputMethodEntry
+import org.fcitx.fcitx5.android.core.KeySym
 import org.fcitx.fcitx5.android.core.KeyState
 import org.fcitx.fcitx5.android.core.KeyStates
 import org.fcitx.fcitx5.android.data.prefs.AppPrefs
@@ -22,13 +29,207 @@ import splitties.views.imageResource
 @SuppressLint("ViewConstructor")
 class TextKeyboard(
     context: Context,
-    theme: Theme
-) : BaseKeyboard(context, theme, Layout) {
+    theme: Theme,
+    private val layoutSpec: KeyboardLayoutSpec = KeyboardCatalog.defaultEnglish,
+    customKeys: List<List<KeyDef>>? = null,
+    private val fixedLayoutId: String? = null
+) : BaseKeyboard(context, theme, customKeys ?: KeyboardCatalog.buildKeyLayout(layoutSpec)) {
+
+    constructor(
+        context: Context,
+        theme: Theme,
+        layout: EnglishLayout
+    ) : this(
+        context,
+        theme,
+        when (layout) {
+            EnglishLayout.Qwerty -> KeyboardCatalog.defaultEnglish
+            EnglishLayout.ClearFlow -> KeyboardCatalog.findLayout("keyboard-us-clearflow") ?: KeyboardCatalog.defaultEnglish
+            EnglishLayout.Kasroz -> KeyboardCatalog.findLayout("keyboard-us-kasroz") ?: KeyboardCatalog.defaultEnglish
+        }
+    )
+
+    private val layoutLocale: Locale =
+        KeyboardCatalog.findLanguageByCode(layoutSpec.languageCode)?.locale ?: Locale.US
 
     enum class CapsState { None, Once, Lock }
 
     companion object {
         const val Name = "Text"
+
+        @Volatile
+        private var legacyMigrationTriggered = false
+
+        private fun triggerLegacyMigrationOnce(context: Context) {
+            if (legacyMigrationTriggered) return
+            legacyMigrationTriggered = true
+            val app = context.applicationContext
+            FcitxApplication.getInstance().coroutineScope.launch {
+                val fcitx = org.fcitx.fcitx5.android.daemon.FcitxDaemon.connect("LegacyLayoutMigration")
+                try {
+                    fcitx.runOnReady {
+                        KeyboardCatalog.migrateLegacyEnglishLayoutOnce(app, this)
+                    }
+                } finally {
+                    org.fcitx.fcitx5.android.daemon.FcitxDaemon.disconnect("LegacyLayoutMigration")
+                }
+            }
+        }
+
+        /** 根据当前输入法（及 Rime 方案名）决定 TextKeyboard / 专用键盘的缓存键 */
+        fun layoutKeyFor(ime: InputMethodEntry): String {
+            if (ime.uniqueName == "rime") {
+                val mode = ime.subMode.run { "$name $label" }
+                return when {
+                    isT9Schema(mode) -> "rime:t9"
+                    is14KeySchema(mode) -> "rime:14"
+                    is18KeySchema(mode) -> "rime:18"
+                    else -> "keyboard-us"
+                }
+            }
+            return KeyboardCatalog.findLayout(ime.uniqueName)?.uniqueName ?: "keyboard-us"
+        }
+
+        internal fun isT9Schema(schema: String): Boolean =
+            schema.contains("九键") || schema.contains("九鍵") || schema.contains("t9", ignoreCase = true)
+
+        internal fun is14KeySchema(schema: String): Boolean =
+            schema.contains("14键") || schema.contains("14鍵") || schema.contains("十四键")
+
+        internal fun is18KeySchema(schema: String): Boolean =
+            schema.contains("18键") || schema.contains("18鍵") || schema.contains("十八键")
+
+        private fun multiLetterKey(label: String, representative: String, percentWidth: Float): KeyDef =
+            KeyDef(
+                KeyDef.Appearance.Text(
+                    displayText = label,
+                    textSize = if (label.length > 1) 19f else 22f,
+                    percentWidth = percentWidth,
+                    variant = KeyDef.Appearance.Variant.Normal
+                ),
+                setOf(KeyDef.Behavior.Press(KeyAction.FcitxKeyAction(representative))),
+                arrayOf(KeyDef.Popup.Preview(label))
+            )
+
+        /** 14 键拼音键盘：QW ER TY UI OP / AS DF GH JK L / ZX CV BN M */
+        fun buildPinyin14Keys(): List<List<KeyDef>> = listOf(
+            listOf(
+                multiLetterKey("QW", "q", 0.2f),
+                multiLetterKey("ER", "e", 0.2f),
+                multiLetterKey("TY", "t", 0.2f),
+                multiLetterKey("UI", "u", 0.2f),
+                multiLetterKey("OP", "o", 0.2f)
+            ),
+            listOf(
+                multiLetterKey("AS", "a", 0.2f),
+                multiLetterKey("DF", "d", 0.2f),
+                multiLetterKey("GH", "g", 0.2f),
+                multiLetterKey("JK", "j", 0.2f),
+                multiLetterKey("L", "l", 0.2f)
+            ),
+            listOf(
+                CapsKey(0.14f),
+                multiLetterKey("ZX", "z", 0.18f),
+                multiLetterKey("CV", "c", 0.18f),
+                multiLetterKey("BN", "b", 0.18f),
+                multiLetterKey("M", "m", 0.18f),
+                BackspaceKey(0.14f)
+            ),
+            listOf(
+                LayoutSwitchKey("?123", GboardSymbolKeyboard.Page1Name),
+                CommaKey(0.1f, KeyDef.Appearance.Variant.Alternative),
+                LanguageKey(),
+                SpaceKey(),
+                SymbolKey(".", 0.1f, KeyDef.Appearance.Variant.Alternative),
+                ReturnKey()
+            )
+        )
+
+        /** 18 键拼音键盘：Q WE RT Y U IO P / A SD FG H JK L / Z XC V BN M */
+        fun buildPinyin18Keys(): List<List<KeyDef>> {
+            val w0 = 1f / 7f
+            val w1 = 1f / 6f
+            val w2 = (1f - 0.13f * 2f) / 5f
+            return listOf(
+                listOf(
+                    multiLetterKey("Q", "q", w0),
+                    multiLetterKey("WE", "w", w0),
+                    multiLetterKey("RT", "r", w0),
+                    multiLetterKey("Y", "y", w0),
+                    multiLetterKey("U", "u", w0),
+                    multiLetterKey("IO", "i", w0),
+                    multiLetterKey("P", "p", w0)
+                ),
+                listOf(
+                    multiLetterKey("A", "a", w1),
+                    multiLetterKey("SD", "s", w1),
+                    multiLetterKey("FG", "f", w1),
+                    multiLetterKey("H", "h", w1),
+                    multiLetterKey("JK", "j", w1),
+                    multiLetterKey("L", "l", w1)
+                ),
+                listOf(
+                    CapsKey(0.13f),
+                    multiLetterKey("Z", "z", w2),
+                    multiLetterKey("XC", "x", w2),
+                    multiLetterKey("V", "v", w2),
+                    multiLetterKey("BN", "b", w2),
+                    multiLetterKey("M", "m", w2),
+                    BackspaceKey(0.13f)
+                ),
+                listOf(
+                    LayoutSwitchKey("?123", GboardSymbolKeyboard.Page1Name),
+                    CommaKey(0.1f, KeyDef.Appearance.Variant.Alternative),
+                    LanguageKey(),
+                    SpaceKey(),
+                    SymbolKey(".", 0.1f, KeyDef.Appearance.Variant.Alternative),
+                    ReturnKey()
+                )
+            )
+        }
+
+        fun createForLayoutKey(context: Context, theme: Theme, key: String): BaseKeyboard = when (key) {
+            "rime:t9" -> T9Keyboard(context, theme)
+            "rime:14" -> TextKeyboard(context, theme, customKeys = buildPinyin14Keys(), fixedLayoutId = key)
+            "rime:18" -> TextKeyboard(context, theme, customKeys = buildPinyin18Keys(), fixedLayoutId = key)
+            else -> TextKeyboard(context, theme, KeyboardCatalog.findLayout(key) ?: KeyboardCatalog.defaultEnglish)
+        }
+
+        /** 空格键上显示的输入法名字（字母键盘与符号键盘共用） */
+        fun spaceLabel(ime: InputMethodEntry): String = when {
+            // 显示当前方案自己的名字；部署途中还没有方案名时沿用刚才在用的方案
+            ime.uniqueName == "rime" -> WanxiangDict.schemaName(
+                FcitxApplication.getInstance(),
+                ime.subMode.name.takeUnless { isRimeStatusText(it) }
+                    ?: org.fcitx.fcitx5.android.input.dialog.InputMethodSwitchWindow.knownRimeSchema(FcitxApplication.getInstance())
+                    ?: WanxiangDict.RIME_ICE_NAME
+            )
+            ime.uniqueName == "pinyin" -> "拼音"
+            KeyboardCatalog.spaceLabelOf(ime.uniqueName) != null ->
+                KeyboardCatalog.spaceLabelOf(ime.uniqueName)!!
+            else -> buildString {
+                append(KeyboardCatalog.displayNameOf(ime.uniqueName, ime.displayName))
+                ime.subMode.run { label.ifEmpty { name.ifEmpty { null } } }?.let { append(" ($it)") }
+            }
+        }
+
+        /** 按 Rime 方案名判断滑行 / 邻键纠错用哪套编码；不是拼音的方案（音形、五笔、多键等）一律不启用 */
+        internal fun rimeGlideMode(schema: String): GlideTyping.Mode? = when {
+            isT9Schema(schema) || is14KeySchema(schema) || is18KeySchema(schema) -> null
+            schema.contains("形") || schema.contains("五笔") || schema.contains("五筆") ||
+                schema.contains("笔画") || schema.contains("筆畫") || schema.contains("仓颉") ||
+                schema.contains("倉頡") || schema.contains("速成") || schema.contains("注音") ||
+                schema.contains("粵") || schema.contains("粤") -> null
+            schema.contains("小鹤双拼") || schema.contains("flypy", ignoreCase = true) -> GlideTyping.Mode.Flypy
+            // 其他双拼的键位不同，暂不支持
+            schema.contains("双拼") || schema.contains("雙拼") -> null
+            // 其余（全拼方案、部署途中的空名字、英文状态）照旧按全拼处理
+            else -> GlideTyping.Mode.Pinyin
+        }
+
+        /** Rime 上报的不是方案名：部署中（⌛）或英文状态 */
+        internal fun isRimeStatusText(mode: String) =
+            mode.isBlank() || mode == "\u231B" || mode in setOf("Latin Mode", "拉丁文模式", "西文模式", "拉丁模式", "英文模式")
 
         val Layout: List<List<KeyDef>> = listOf(
             listOf(
@@ -122,8 +323,8 @@ class TextKeyboard(
 
     private fun transformAlphabet(c: String): String {
         return when (capsState) {
-            CapsState.None -> c.lowercase()
-            else -> c.uppercase()
+            CapsState.None -> KeyboardCatalog.lowercaseChar(c, layoutLocale)
+            else -> KeyboardCatalog.uppercaseChar(c, layoutLocale)
         }
     }
 
@@ -131,17 +332,80 @@ class TextKeyboard(
     private var imeName = ""
     private var imeSubMode = ""
 
+    /** 非英语拉丁语种且已下载词典时，返回其 dictCode 以启用多语言滑行；否则返回 null */
+    private fun activeLatinGlideDict(): String? {
+        if (fixedLayoutId != null || imeName == "rime" || KeyboardCatalog.isEnglish(imeName)) return null
+        val lang = KeyboardCatalog.findLanguageByUniqueName(imeName) ?: return null
+        if (lang.script != KeyboardScript.Latin) return null
+        val code = lang.dictCode ?: return null
+        return code.takeIf { LanguagePacks.installed(context, it) }
+    }
+
     override val glideMode: GlideTyping.Mode?
         get() = when {
-            imeName == "rime" -> when {
-                // Rime reports the current schema name as sub mode
-                imeSubMode.contains("小鹤") || imeSubMode.contains("flypy", ignoreCase = true) -> GlideTyping.Mode.Flypy
-                imeSubMode.contains("双拼") -> null // other double pinyin layouts are not supported
-                else -> GlideTyping.Mode.Pinyin
-            }
-            imeName.startsWith("keyboard-us") -> GlideTyping.Mode.English
+            // 多键中文布局（14/18 键）不走 26 键滑行
+            fixedLayoutId != null -> null
+            // Rime reports the current schema name as sub mode
+            imeName == "rime" -> rimeGlideMode(imeSubMode)
+            KeyboardCatalog.isEnglish(imeName) -> GlideTyping.Mode.English
+            // 已下载词典的拉丁小语种复用 26 键滑行采集
+            activeLatinGlideDict() != null -> GlideTyping.Mode.English
             else -> null
         }
+
+    override val splittable get() = fixedLayoutId == null
+
+    /** 英文：这次连着打的字母。只看按键，不去读输入框里的内容 */
+    private val englishTyped = StringBuilder()
+
+    /** 英文整词纠错要用的落点：在空格清空 [englishTyped] 之前单独留一份 */
+    private fun trackEnglishTap(action: KeyAction, source: KeyActionListener.Source) {
+        when {
+            glideMode != GlideTyping.Mode.English || fixedLayoutId != null -> EnglishTapCorrector.reset()
+            action is KeyAction.FcitxKeyAction && action.act.length == 1 && action.act[0].lowercaseChar() in 'a'..'z' -> {
+                val real = source == KeyActionListener.Source.Keyboard
+                EnglishTapCorrector.tap(
+                    action.act[0].lowercaseChar(),
+                    if (real) lastTapX else Float.NaN, lastTapY, currentGlideGeometry()
+                )
+            }
+            action is KeyAction.SymAction && action.sym == KeySym(FcitxKeyMapping.FcitxKey_BackSpace) ->
+                EnglishTapCorrector.erase()
+            action is KeyAction.SymAction && action.sym == KeySym(FcitxKeyMapping.FcitxKey_space) ->
+                EnglishTapCorrector.seal()
+            action is KeyAction.CapsAction -> {}
+            else -> EnglishTapCorrector.reset()
+        }
+    }
+
+    private fun trackEnglish(action: KeyAction, source: KeyActionListener.Source) {
+        trackEnglishTap(action, source)
+        when {
+            action is KeyAction.FcitxKeyAction && action.act.length == 1 && action.act[0].lowercaseChar() in 'a'..'z' -> {
+                val c = action.act[0].lowercaseChar()
+                englishTyped.append(c)
+                guessMemory.typed(c, lastTapHit)
+            }
+            action is KeyAction.SymAction && action.sym == KeySym(FcitxKeyMapping.FcitxKey_BackSpace) -> {
+                if (englishTyped.isNotEmpty()) englishTyped.setLength(englishTyped.length - 1)
+                guessMemory.erased()
+            }
+            action is KeyAction.CapsAction -> {}
+            else -> {
+                englishTyped.setLength(0)
+                guessMemory.reset()
+            }
+        }
+    }
+
+    override fun smartTargetContext(): String? = when {
+        // 大写锁定多半在打缩写，不猜；多键布局和非英语键盘不用英语/拼音盲打纠正
+        fixedLayoutId != null || !SmartTarget.allowed || capsState == CapsState.Lock -> null
+        glideMode == null -> null
+        KeyboardCatalog.isEnglish(imeName) -> englishTyped.toString()
+        imeName == "rime" && !isRimeStatusText(imeSubMode.trim()) -> TypoCorrector.typedLetters()
+        else -> null
+    }
 
     private val glidePreviewSeq = java.util.concurrent.atomic.AtomicInteger(0)
     private val glidePreviewExecutor = java.util.concurrent.Executors.newSingleThreadExecutor {
@@ -150,18 +414,25 @@ class TextKeyboard(
 
     private fun applyCapsToEnglishWord(word: String, caps: CapsState) = when (caps) {
         CapsState.None -> word
-        CapsState.Once -> word.replaceFirstChar { it.uppercaseChar() }
-        CapsState.Lock -> word.uppercase()
+        CapsState.Once -> word.replaceFirstChar { KeyboardCatalog.uppercaseChar(it.toString(), layoutLocale) }
+        CapsState.Lock -> word.uppercase(layoutLocale)
     }
 
     override fun onGlideProgress(xy: FloatArray, n: Int, geometry: GlideTyping.Geometry) {
         val mode = glideMode ?: return
-        if (!GlideTyping.isReady(mode)) return
+        val latinDict = activeLatinGlideDict()
+        if (latinDict != null) {
+            if (!GlideTyping.isLanguageReady(latinDict)) return
+        } else if (!GlideTyping.isReady(mode)) return
         val seq = glidePreviewSeq.incrementAndGet()
         val caps = capsState
         glidePreviewExecutor.execute {
             if (seq != glidePreviewSeq.get()) return@execute
-            val results = GlideTyping.decode(xy, n, geometry, mode, limit = 5)
+            val results = if (latinDict != null) {
+                GlideTyping.decodeLanguage(xy, n, geometry, latinDict, limit = 5)
+            } else {
+                GlideTyping.decode(xy, n, geometry, mode, limit = 5)
+            }
             val best = results.firstOrNull() ?: return@execute
             val codeText = when (mode) {
                 GlideTyping.Mode.Pinyin, GlideTyping.Mode.Flypy -> best.code
@@ -188,19 +459,40 @@ class TextKeyboard(
 
     override fun onGlideGesture(xy: FloatArray, n: Int, geometry: GlideTyping.Geometry) {
         val mode = glideMode ?: return
-        if (!GlideTyping.isReady(mode)) {
-            // first gesture right after the keyboard started: decode it as soon as the words are loaded
-            GlideTyping.whenReady(context, mode) { post { if (glideMode == mode) commitGlide(xy, n, geometry, mode) } }
+        val latinDict = activeLatinGlideDict()
+        if (latinDict != null) {
+            if (!GlideTyping.isLanguageReady(latinDict)) {
+                GlideTyping.whenLanguageReady(context, latinDict) {
+                    post { if (activeLatinGlideDict() == latinDict) commitGlide(xy, n, geometry, mode, latinDict) }
+                }
+                return
+            }
+            commitGlide(xy, n, geometry, mode, latinDict)
             return
         }
-        commitGlide(xy, n, geometry, mode)
+        if (!GlideTyping.isReady(mode)) {
+            // first gesture right after the keyboard started: decode it as soon as the words are loaded
+            GlideTyping.whenReady(context, mode) { post { if (glideMode == mode) commitGlide(xy, n, geometry, mode, null) } }
+            return
+        }
+        commitGlide(xy, n, geometry, mode, null)
     }
 
-    private fun commitGlide(xy: FloatArray, n: Int, geometry: GlideTyping.Geometry, mode: GlideTyping.Mode) {
+    private fun commitGlide(
+        xy: FloatArray,
+        n: Int,
+        geometry: GlideTyping.Geometry,
+        mode: GlideTyping.Mode,
+        latinDict: String?
+    ) {
         TypoCorrector.clear()
         GlideAlternates.clear()
-        val results = GlideTyping.decode(xy, n, geometry, mode, limit = 6)
-        GlideTrace.record(context, mode, xy, n, geometry, results)
+        val results = if (latinDict != null) {
+            GlideTyping.decodeLanguage(xy, n, geometry, latinDict, limit = 6)
+        } else {
+            GlideTyping.decode(xy, n, geometry, mode, limit = 6)
+        }
+        if (latinDict == null) GlideTrace.record(context, mode, xy, n, geometry, results)
         val best = results.firstOrNull() ?: return
         when (mode) {
             GlideTyping.Mode.Pinyin, GlideTyping.Mode.Flypy -> {
@@ -225,11 +517,26 @@ class TextKeyboard(
     }
 
     private fun prepareGlide() {
+        val dictCode = LanguagePacks.dictCodeForIme(imeName)
+        if (dictCode != null && LanguagePacks.installed(context, dictCode)) {
+            LanguagePacks.prepareDict(context, dictCode)
+        } else {
+            LanguagePacks.releaseExcept(null)
+        }
+        val latinDict = activeLatinGlideDict()
+        val kb = AppPrefs.getInstance().keyboard
+        if (latinDict != null) {
+            if (kb.glideTyping.getValue()) GlideTyping.prepareLanguage(context, latinDict)
+            else GlideTyping.releaseLanguagesExcept(null)
+            return
+        }
+        GlideTyping.releaseLanguagesExcept(null)
         val mode = glideMode
         if (mode == GlideTyping.Mode.Flypy || mode == GlideTyping.Mode.Pinyin) {
             TypoCorrector.prepare(context, mode)
         }
-        if (!AppPrefs.getInstance().keyboard.glideTyping.getValue()) return
+        // 盲打纠正和滑行输入用同一份词典，两个都关了才不用加载
+        if (!kb.glideTyping.getValue() && kb.smartTarget.getValue() == SmartTargetLevel.Off) return
         mode?.let { GlideTyping.prepare(context, it) }
     }
 
@@ -245,20 +552,35 @@ class TextKeyboard(
                 KeyActionListener.Source.Keyboard -> {
                     when (capsState) {
                         CapsState.None -> {
-                            transformed = action.copy(act = action.act.lowercase())
+                            val low = KeyboardCatalog.lowercaseChar(action.act, layoutLocale)
+                            transformed = if (low.codePointCount(0, low.length) > 1) {
+                                KeyAction.CommitAction(low)
+                            } else {
+                                action.copy(act = low)
+                            }
                         }
                         CapsState.Once -> {
-                            transformed = action.copy(
-                                act = action.act.uppercase(),
-                                states = KeyStates(KeyState.Virtual, KeyState.Shift)
-                            )
+                            val up = KeyboardCatalog.uppercaseChar(action.act, layoutLocale)
+                            transformed = if (up.codePointCount(0, up.length) > 1) {
+                                KeyAction.CommitAction(up)
+                            } else {
+                                action.copy(
+                                    act = up,
+                                    states = KeyStates(KeyState.Virtual, KeyState.Shift)
+                                )
+                            }
                             switchCapsState()
                         }
                         CapsState.Lock -> {
-                            transformed = action.copy(
-                                act = action.act.uppercase(),
-                                states = KeyStates(KeyState.Virtual, KeyState.CapsLock)
-                            )
+                            val up = KeyboardCatalog.uppercaseChar(action.act, layoutLocale)
+                            transformed = if (up.codePointCount(0, up.length) > 1) {
+                                KeyAction.CommitAction(up)
+                            } else {
+                                action.copy(
+                                    act = up,
+                                    states = KeyStates(KeyState.Virtual, KeyState.CapsLock)
+                                )
+                            }
                         }
                     }
                 }
@@ -271,6 +593,7 @@ class TextKeyboard(
             is KeyAction.CapsAction -> switchCapsState(action.lock)
             else -> {}
         }
+        trackEnglish(transformed, source)
         val typoMode = glideMode
         if ((typoMode == GlideTyping.Mode.Flypy || typoMode == GlideTyping.Mode.Pinyin) &&
             transformed is KeyAction.FcitxKeyAction
@@ -283,7 +606,8 @@ class TextKeyboard(
                     transformed.act[0],
                     lastTapX,
                     lastTapY,
-                    currentGlideGeometry()
+                    currentGlideGeometry(),
+                    lastTapHit
                 )
             } else {
                 TypoCorrector.clear()
@@ -293,10 +617,15 @@ class TextKeyboard(
     }
 
     override fun onAttach() {
+        triggerLegacyMigrationOnce(context)
+        englishTyped.setLength(0)
         prepareGlide()
         capsState = CapsState.None
         updateCapsButtonIcon()
         updateAlphabetKeys()
+        // 下滑动作可能刚在设置里改过
+        refreshSwipeDistance()
+        updatePunctuationKeys()
     }
 
     override fun onReturnDrawableUpdate(returnDrawable: Int) {
@@ -311,23 +640,14 @@ class TextKeyboard(
     override fun onInputMethodUpdate(ime: InputMethodEntry) {
         imeName = ime.uniqueName
         imeSubMode = ime.subMode.run { "$name $label" }
-        if (ime.uniqueName == "rime" && ime.subMode.name.isNotBlank()) {
+        if (ime.uniqueName == "rime" && !isRimeStatusText(ime.subMode.name)) {
             org.fcitx.fcitx5.android.input.dialog.InputMethodSwitchWindow.lastRimeSchema = ime.subMode.name
         }
         TypoCorrector.clear()
         prepareGlide()
         // Gboard style space bar label, plus a small signature so it is not mistaken for Gboard:
         // "雾凇拼音" and a tiny terracotta dot (same accent as the PC Weasel theme)
-        val label = when {
-            ime.uniqueName == "rime" -> "雾凇拼音"
-            ime.uniqueName == "pinyin" -> "拼音"
-            ime.uniqueName.startsWith("keyboard-us") -> "English"
-            else -> buildString {
-                append(ime.displayName)
-                ime.subMode.run { label.ifEmpty { name.ifEmpty { null } } }?.let { append(" ($it)") }
-            }
-        }
-        space.mainText.text = label
+        space.mainText.text = spaceLabel(ime)
         // subtle terracotta dot, only noticeable when looking closely
         space.setSignatureDot(0xB3D97757.toInt(), 3f)
         if (capsState != CapsState.None) {
@@ -355,7 +675,17 @@ class TextKeyboard(
                             )
                         else action
                     }
-                    is KeyDef.Popup.Keyboard.Explicit -> action
+                    is KeyDef.Popup.Keyboard.Explicit -> {
+                        if (capsState == CapsState.None) action
+                        else action.copy(
+                            keyboard = KeyDef.Popup.Keyboard.Explicit(
+                                action.keyboard.items.map { item ->
+                                    if (item.length == 1 && item[0].isLetter()) transformAlphabet(item)
+                                    else item
+                                }.toTypedArray()
+                            )
+                        )
+                    }
                 }
             }
             else -> action
@@ -392,7 +722,9 @@ class TextKeyboard(
     }
 
     private fun updateLangSwitchKey(visible: Boolean) {
-        lang.visibility = if (visible) View.VISIBLE else View.GONE
+        // 滑行布局的列要对齐，隐藏语言键时留出空位
+        val hidden = if (layoutSpec.compactGlide) View.INVISIBLE else View.GONE
+        lang.visibility = if (visible) View.VISIBLE else hidden
     }
 
     private fun updateAlphabetKeys() {
@@ -400,10 +732,21 @@ class TextKeyboard(
             val def = it.def as? KeyDef.Appearance.AltText ?: return@forEach
             val str = def.displayText
             if (str.length != 1 || !str[0].isLetter()) return@forEach
-            val displayed = if (keepLettersUppercase) str.uppercase() else transformAlphabet(str)
+            val displayed = if (keepLettersUppercase) {
+                KeyboardCatalog.uppercaseChar(str, layoutLocale)
+            } else {
+                transformAlphabet(str)
+            }
             it.mainText.text = displayed
-            // 大写字形占满升部高度，略微收小字号即可与右上角数字保持与 Gboard 一致的留白
-            val sizeSp = if (displayed.firstOrNull()?.isUpperCase() == true) 21.5f else def.textSize
+            // 大写字形占满升部高度，略微收小字号即可与右上角数字保持与 Gboard 一致的留白；超过 10 列的窄键同步微缩
+            val narrow = def.percentWidth > 0f && def.percentWidth < 0.088f
+            val isUpper = displayed.firstOrNull()?.isUpperCase() == true
+            val sizeSp = when {
+                narrow && isUpper -> 19.5f
+                narrow -> 22f
+                isUpper -> 21.5f
+                else -> def.textSize
+            }
             it.mainText.setTextSize(android.util.TypedValue.COMPLEX_UNIT_DIP, sizeSp)
         }
     }
@@ -412,11 +755,12 @@ class TextKeyboard(
         textKeys.forEach {
             if (it is AltTextKeyView) {
                 it.def as KeyDef.Appearance.AltText
-                it.altText.text = transformPunctuation(it.def.altText)
+                val custom = it.def.displayText.singleOrNull()?.lowercaseChar()?.let { c -> KeySwipeActions[c] }
+                it.setHint(custom?.short ?: transformPunctuation(it.def.altText), custom != null)
             } else {
                 it.def as KeyDef.Appearance.Text
                 it.mainText.text = it.def.displayText.let { str ->
-                    if (str[0].run { isLetter() || isWhitespace() }) return@forEach
+                    if (str.length != 1 || str[0].run { isLetter() || isWhitespace() }) return@forEach
                     transformPunctuation(str)
                 }
             }

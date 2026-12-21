@@ -13,6 +13,8 @@ import androidx.recyclerview.widget.RecyclerView
 import org.fcitx.fcitx5.android.R
 import org.fcitx.fcitx5.android.data.clipboard.db.ClipboardEntry
 import org.fcitx.fcitx5.android.data.theme.Theme
+import org.fcitx.fcitx5.android.input.KeyboardPopupMenu
+import org.fcitx.fcitx5.android.input.keyboardMenuContext
 import org.fcitx.fcitx5.android.utils.DeviceUtil
 import org.fcitx.fcitx5.android.utils.item
 import org.fcitx.fcitx5.android.utils.styledColorCompat
@@ -96,9 +98,10 @@ abstract class ClipboardAdapter(
                 onPaste(entry)
             }
             root.setOnLongClickListener {
-                val popup = PopupMenu(ctx, root)
+                val menuContext = ctx.keyboardMenuContext()
+                val popup = KeyboardPopupMenu(ctx, root)
                 val menu = popup.menu
-                val iconTint = ctx.styledColorCompat(android.R.attr.colorControlNormal)
+                val iconTint = menuContext.styledColorCompat(android.R.attr.colorControlNormal)
                 if (entry.pinned) {
                     menu.item(R.string.unpin, R.drawable.ic_outline_push_pin_24, iconTint) {
                         onUnpin(entry.id)

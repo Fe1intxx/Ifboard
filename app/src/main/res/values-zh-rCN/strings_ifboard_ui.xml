@@ -1,0 +1,47 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="ifb_ui_control_center">Ifboard 控制中心</string>
+    <string name="ifb_ui_search_hint">搜索设置</string>
+    <string name="ifb_ui_search_results">搜索结果（%1$d）</string>
+    <string name="ifb_ui_search_empty">没有找到「%1$s」相关设置</string>
+    <string name="ifb_ui_search_suggest_tip">试试中文关键词、英文或拼音首字母，例如：</string>
+
+    <string name="ifb_cat_common">启用与权限</string>
+    <string name="ifb_cat_languages">输入方案与语言</string>
+    <string name="ifb_cat_dictionary">词库与联想</string>
+    <string name="ifb_cat_candidates">候选与表情</string>
+    <string name="ifb_cat_keys">按键与手势</string>
+    <string name="ifb_cat_voice">语音输入</string>
+    <string name="ifb_cat_appearance">外观</string>
+    <string name="ifb_cat_feedback">声音与振动</string>
+    <string name="ifb_cat_clipboard">剪贴板</string>
+    <string name="ifb_cat_sync">同步与传输</string>
+    <string name="ifb_cat_advanced">备份与高级</string>
+    <string name="ifb_cat_about">关于与帮助</string>
+
+    <string name="ifb_setup_banner_enable_title">启用 Ifboard 键盘</string>
+    <string name="ifb_setup_banner_enable_desc">先在系统输入法列表里开启 Ifboard，再将其设为当前输入法即可开始打字。</string>
+    <string name="ifb_setup_banner_enable_btn">前往系统设置启用</string>
+    <string name="ifb_setup_banner_select_title">切换为 Ifboard 键盘</string>
+    <string name="ifb_setup_banner_select_desc">Ifboard 已在系统中启用，点一下选为默认输入法就能立即使用。</string>
+    <string name="ifb_setup_banner_select_btn">选择为默认输入法</string>
+    <string name="ifb_setup_banner_guide_btn">详细引导</string>
+
+    <string name="ifb_try_input_hint">普通输入测试（试试中英文打字 / hi.there / 3.14）</string>
+    <string name="ifb_try_password_hint">密码框测试（验证工具栏自动数字行）</string>
+
+    <string name="ifb_label_transfer">传输文件</string>
+    <string name="ifb_label_share_transfer">Ifboard 传输</string>
+    <string name="ifb_route_swipe_actions">按键下滑动作</string>
+    <string name="ifb_route_schemas">输入方案</string>
+    <string name="ifb_route_fuzzy">模糊音</string>
+    <string name="ifb_route_add_language">添加语言和键盘</string>
+
+    <string name="ifb_clipboard_keep">剪贴板记录保留多久</string>
+    <string name="ifb_keep_1h">1 小时</string>
+    <string name="ifb_keep_1d">1 天</string>
+    <string name="ifb_keep_3d">3 天</string>
+    <string name="ifb_keep_7d">7 天</string>
+    <string name="ifb_keep_30d">30 天</string>
+    <string name="ifb_keep_forever">一直保留</string>
+</resources>

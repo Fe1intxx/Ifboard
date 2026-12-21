@@ -91,6 +91,8 @@ class ExpandedCandidateLayout(context: Context, theme: Theme) : ConstraintLayout
         // disable item cross-fade animation
         itemAnimator = null
         isVerticalScrollBarEnabled = false
+        // 一屏有几十个候选，默认只留 5 个格子
+        recycledViewPool.setMaxRecycledViews(0, 48)
     }
 
     val tabsContainer = constraintLayout()
