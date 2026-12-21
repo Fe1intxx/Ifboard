@@ -60,7 +60,7 @@ object SettingNotes {
         "keyboard_bottom_padding_landscape" to "横屏时键盘底部与屏幕下边缘的距离",
         "keyboard_height_percent_base" to "键盘高度怎么算：默认「固定高度」与 Gboard 一致，不随屏幕长短变化；也可以改回按屏幕高度的百分比计算",
         // ---- 候选词
-        "ifb_candidate_show_pinyin" to "九键等方案会在候选词后面写上拼音（比如「一样 yi yang」）。关掉后只藏拼音，错音提示等其他说明照常显示",
+        "ifb_candidate_show_pinyin" to "默认关闭。打开后，九键等方案会在候选词后面写上拼音（比如「一样 yi yang」）。错音提示等其他说明不受影响，一直显示",
         "horizontal_candidate_style" to "候选栏里词条的排列方式：按词长自适应，或固定平分宽度",
         "expanded_candidate_style" to "点开候选栏右侧箭头后，更多候选的排列方式",
         "expanded_candidate_grid_span_count_portrait" to "展开候选时每行放几个（竖屏）",
@@ -100,7 +100,8 @@ object SettingNotes {
         "key_horizontal_margin_landscape" to "横屏时按键之间的左右间距",
         "key_vertical_margin" to "按键之间的上下间距（竖屏）",
         "key_vertical_margin_landscape" to "横屏时按键之间的上下间距",
-        "key_radius" to "按键圆角大小。默认 7dp 与宽屏 Gboard 一致（360dp 等窄屏自动收窄至 6dp）",
+        "key_radius" to "按键圆角大小。默认 7dp 与宽屏 Gboard 一致（360dp 等窄屏自动收窄至 6dp）；设成 0 就是方角",
+        "ifb_key_pill_shape" to "回车、?123、ABC 键画成两头圆的胶囊形（和 Gboard 一样）。关掉后和其他键一样按「按键圆角大小」画，圆角设 0 就全是方角。九键里始终和其他键一样",
         "text_editing_button_radius" to "「文本编辑」面板里按钮的圆角",
         "clipboard_entry_radius" to "剪贴板条目的圆角",
         "punctuation_position" to "字母键上的小符号显示在哪里。「右上」与 Gboard 一致（只显示数字）",

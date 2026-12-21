@@ -212,6 +212,7 @@
     <string name="horizontal_candidate_auto_fill">按需填充宽度</string>
     <string name="horizontal_candidate_always_fill">总是填充宽度</string>
     <string name="inline_suggestions">显示内嵌自动填充建议</string>
+    <string name="ifb_key_pill_shape">回车和 ?123 用胶囊形</string>
     <string name="ifb_panel_back_right">面板返回键放在右边</string>
     <string name="ifb_candidate_show_pinyin">候选词后面显示拼音</string>
     <string name="ifb_inline_suggestions_compact">把自动填充缩成一个图标</string>

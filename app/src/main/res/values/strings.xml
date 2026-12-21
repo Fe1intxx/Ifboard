@@ -213,6 +213,7 @@
     <string name="horizontal_candidate_auto_fill">Fill width on demand</string>
     <string name="horizontal_candidate_always_fill">Always fill width</string>
     <string name="inline_suggestions">Show inline autofill suggestions</string>
+    <string name="ifb_key_pill_shape">Pill-shaped Enter and ?123</string>
     <string name="ifb_panel_back_right">Back button on the right of panels</string>
     <string name="ifb_candidate_show_pinyin">Show pinyin after candidates</string>
     <string name="ifb_inline_suggestions_compact">Shrink autofill to an icon</string>

@@ -322,9 +322,9 @@ class AppPrefs(private val sharedPreferences: SharedPreferences) {
             keyboardBottomPaddingLandscape = secondary
         }
 
-        /** 候选词后面显示拼音（九键等方案会把拼音写在词后面）；关掉只藏拼音，其他提示照常显示 */
+        /** 候选词后面显示拼音（九键等方案会把拼音写在词后面）；默认关，关着时只藏拼音，其他提示照常显示 */
         val candidateShowPinyin =
-            switch(R.string.ifb_candidate_show_pinyin, "ifb_candidate_show_pinyin", true)
+            switch(R.string.ifb_candidate_show_pinyin, "ifb_candidate_show_pinyin", false)
 
         val horizontalCandidateStyle = enumList(
             R.string.horizontal_candidate_style,

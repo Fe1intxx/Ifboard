@@ -590,7 +590,7 @@ object SettingsSearchCatalog {
             category = SettingsCategory.Candidates,
             sectionTitle = "候选栏",
             title = "候选词后面显示拼音",
-            subtitle = "关掉后候选词后面不再跟着拼音（九键等方案），其他提示照常显示",
+            subtitle = "默认关闭；打开后九键等方案会在候选词后面写上拼音",
             targetKey = "ifb_candidate_show_pinyin",
             keywords = "拼音 注释 提示 候选 九键 隐藏 comment pinyin hxpy pyzs"
         ),
@@ -836,7 +836,16 @@ object SettingsSearchCatalog {
             title = "按键圆角大小",
             subtitle = "调节普通按键的圆角半径",
             targetKey = "key_radius",
-            keywords = "圆角 半径 药丸 方形 key radius yj"
+            keywords = "圆角 半径 药丸 方形 方角 直角 key radius yj fj"
+        ),
+        SearchableSettingItem(
+            id = "look_key_pill",
+            category = SettingsCategory.Appearance,
+            sectionTitle = "按键样式与圆角",
+            title = "回车和 ?123 用胶囊形",
+            subtitle = "关掉后和其他键一样按圆角大小画，圆角设 0 就全是方角",
+            targetKey = "ifb_key_pill_shape",
+            keywords = "胶囊 药丸 圆形 回车 方角 直角 圆角 pill jn fj"
         ),
         SearchableSettingItem(
             id = "look_text_edit_radius",

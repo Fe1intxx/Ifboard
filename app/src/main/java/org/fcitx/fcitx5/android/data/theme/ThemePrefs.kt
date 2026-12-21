@@ -91,6 +91,9 @@ class ThemePrefs(sharedPreferences: SharedPreferences) :
 
     val keyRadius = int(R.string.key_radius, "key_radius", 7, 0, 48, "dp")
 
+    /** 回车、?123、ABC 画成两头圆的胶囊（Gboard 样式）；关掉就和其他键一样按圆角大小画，喜欢方角的可以全方 */
+    val keyPillShape = switch(R.string.ifb_key_pill_shape, "ifb_key_pill_shape", true)
+
     val textEditingButtonRadius =
         int(R.string.text_editing_button_radius, "text_editing_button_radius", 8, 0, 48, "dp")
 

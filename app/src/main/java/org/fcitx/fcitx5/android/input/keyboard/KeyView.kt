@@ -81,7 +81,7 @@ abstract class KeyView(ctx: Context, val theme: Theme, val def: KeyDef.Appearanc
         rippled = prefs.keyRippleEffect.getValue()
         // Gboard style: return / layout switch keys are pill shaped (GradientDrawable clamps radius to half height)
         // 九键的「ABC」是字母键（AltText），不是切回字母键盘的键，不能当胶囊画
-        isPill = !KeyMarginOverride.noPill && (def.frame?.pill == true || def.viewId == R.id.button_return ||
+        isPill = !KeyMarginOverride.noPill && prefs.keyPillShape.getValue() && (def.frame?.pill == true || def.viewId == R.id.button_return ||
                 (def is KeyDef.Appearance.Text && def !is KeyDef.Appearance.AltText &&
                         def.displayText in setOf("?123", "ABC", "返回")))
         radius = if (isPill) dp(100f) else dp(prefs.keyRadius.getValue().toFloat())

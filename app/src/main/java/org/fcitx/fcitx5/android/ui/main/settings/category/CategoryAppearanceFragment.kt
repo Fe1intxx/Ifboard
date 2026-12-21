@@ -82,6 +82,7 @@ class CategoryAppearanceFragment : CategoryPreferenceFragment(
                 "key_horizontal_margin",
                 "key_vertical_margin",
                 "key_radius",
+                "ifb_key_pill_shape",
                 "text_editing_button_radius",
                 "clipboard_entry_radius",
                 "punctuation_position",
