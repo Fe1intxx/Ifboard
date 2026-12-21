@@ -282,8 +282,8 @@ object SettingsSearchCatalog {
             id = "keys_swipe_actions",
             category = SettingsCategory.Keys,
             sectionTitle = "滑动与长按",
-            title = "按键下滑动作",
-            subtitle = "给字母键指定下滑时做什么，或输入一段自定义文字",
+            title = "字母键上滑 / 下滑",
+            subtitle = "往哪边滑、滑多远，给字母键指定滑动时做什么，或输入自定义文字和符号",
             targetKey = "ifb_keys_swipe_actions",
             keywords = "下滑 滑动 手势 自定义 快捷 全选 复制 粘贴 撤销 swipe gesture xh zdy ss"
         ),
@@ -330,7 +330,7 @@ object SettingsSearchCatalog {
             title = "显示语言切换键",
             subtitle = "在空格左侧显示地球 / 中英切换键",
             targetKey = "show_lang_switch_key",
-            keywords = "地球键 语言键 中英切换 切换键 language switch globe zyqhj dqj"
+            keywords = "地球键 语言键 中英切换 切换键 隐藏地球键 空格加宽 language switch globe zyqhj dqj"
         ),
         SearchableSettingItem(
             id = "keys_lang_switch_behavior",
@@ -363,9 +363,9 @@ object SettingsSearchCatalog {
             id = "keys_swipe_symbol",
             category = SettingsCategory.Keys,
             sectionTitle = "滑动与长按",
-            title = "字母键滑动输入符号",
-            subtitle = "设置上滑或下滑字母键快速输入符号与数字",
-            targetKey = "swipe_symbol_behavior",
+            title = "往哪个方向滑",
+            subtitle = "字母键上滑还是下滑输入符号与数字（自定义动作也按这个方向）",
+            targetKey = "ifb_keys_swipe_actions",
             keywords = "上滑 下滑 划动 符号 副标 数字 swipe symbol sh xh fh"
         ),
         SearchableSettingItem(
@@ -996,8 +996,8 @@ object SettingsSearchCatalog {
             id = "keys_swipe_distance",
             category = SettingsCategory.Keys,
             sectionTitle = "滑动与长按",
-            title = "下滑要滑多远",
-            subtitle = "在「按键下滑动作」里调，容易误触就选长一点",
+            title = "要滑多远",
+            subtitle = "在「字母键上滑 / 下滑」里调，容易误触就选长一点",
             targetKey = "ifb_keys_swipe_actions",
             keywords = "下滑 距离 灵敏度 误触 swipe xh lmd"
         ),

@@ -169,7 +169,7 @@
     <string name="english_layout_qwerty" translatable="false">QWERTY</string>
     <string name="english_layout_clearflow">ClearFlow (for glide typing)</string>
     <string name="english_layout_kasroz">KASROZ (for glide typing)</string>
-    <string name="swipe_symbol_behavior">Swipe to input punctuations and digits</string>
+    <string name="swipe_symbol_behavior">Swipe direction</string>
     <string name="swipe_down">Swipe down</string>
     <string name="swipe_up">Swipe up</string>
     <string name="disabled">Disabled</string>

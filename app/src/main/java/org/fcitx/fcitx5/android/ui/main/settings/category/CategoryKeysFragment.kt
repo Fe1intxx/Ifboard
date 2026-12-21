@@ -30,13 +30,13 @@ class CategoryKeysFragment : CategoryPreferenceFragment(AppPrefs.getInstance().k
                 "glide_sensitivity",
                 "glide_typing_trail",
                 "space_long_press_behavior",
-                "space_swipe_move_cursor",
-                "swipe_symbol_behavior"
+                "space_swipe_move_cursor"
             )
+            // 「往哪边滑」和「每个键滑出什么」原来分在两处，合到一页
             addKeyedPreference(
                 key = "ifb_keys_swipe_actions",
-                title = "按键下滑动作",
-                summary = "下滑要滑多远，以及给字母键指定下滑时做什么：全选、复制、粘贴、语音、单手模式，或输入一段自定义文字（默认关闭）"
+                title = "字母键上滑 / 下滑",
+                summary = "往上还是往下滑、要滑多远；每个键默认滑出键帽角上的符号，也可以改成复制、粘贴，或你自己的文字和符号"
             ) {
                 navigateWithAnim(SettingsRoute.KeySwipe)
             }

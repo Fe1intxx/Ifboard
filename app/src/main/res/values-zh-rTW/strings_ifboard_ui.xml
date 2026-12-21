@@ -32,7 +32,7 @@
 
     <string name="ifb_label_transfer">傳輸檔案</string>
     <string name="ifb_label_share_transfer">Ifboard 傳輸</string>
-    <string name="ifb_route_swipe_actions">按鍵下滑動作</string>
+    <string name="ifb_route_swipe_actions">字母鍵上滑 / 下滑</string>
     <string name="ifb_route_schemas">輸入方案</string>
     <string name="ifb_route_fuzzy">模糊音</string>
     <string name="ifb_route_add_language">新增語言和鍵盤</string>

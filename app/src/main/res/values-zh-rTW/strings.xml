@@ -168,7 +168,7 @@
     <string name="english_layout">英文鍵盤佈局</string>
     <string name="english_layout_clearflow">ClearFlow（適合滑行）</string>
     <string name="english_layout_kasroz">KASROZ（適合滑行）</string>
-    <string name="swipe_symbol_behavior">划動輸入標點及數字</string>
+    <string name="swipe_symbol_behavior">往哪個方向滑</string>
     <string name="swipe_down">下划</string>
     <string name="swipe_up">上划</string>
     <string name="disabled">已停用</string>
@@ -356,7 +356,7 @@
     <string name="floating_keyboard">懸浮鍵盤</string>
     <string name="floating_keyboard_summary">切換為可自由拖曳的圓角懸浮視窗（僅系統支援跨視窗模糊時呈現高斯模糊液態玻璃效果）</string>
     <string name="dock_keyboard">貼回底部</string>
-    <string name="ifb_swipe_distance">下滑要滑多遠</string>
+    <string name="ifb_swipe_distance">要滑多遠</string>
     <string name="ifb_smart_target">盲打修正</string>
     <string name="ifb_glide_sensitivity">滑行輸入觸發靈敏度</string>
     <string name="ifb_level_off">關閉</string>

@@ -4,7 +4,8 @@
  * - 继承 BaseKeyboard，不启用滑行输入与盲打纠正（单键对应多字母）
  * - 左侧可滚动竖列：空闲时显示常用中文标点，输入数字串时实时列出可选拼音音节，
  *   点击音节后以精确字母 + 分词符替换对应数字前缀以缩小候选范围（依赖 t9.schema.yaml 的 derive 规则）
- * - 中间 3×3 大键（数字小、字母大），右侧退格 / 重输 / 回车，底部 ?123 / 逗号 / 语言 / 空格 / 句号
+ * - 中间 3×3 大键（数字小、字母大），右侧退格 / 重输 / 回车，底部 ?123 / 语言 / 空格 / 逗号（长按表情）/ 句号
+ *   语言键和逗号键各占半个数字键宽，空格正好从第一列中间到第三列中间，和上面的格子对齐
  */
 package org.fcitx.fcitx5.android.input.keyboard
 
@@ -45,10 +46,11 @@ import splitties.views.imageResource
 class T9Keyboard(
     context: Context,
     theme: Theme
-) : BaseKeyboard(context, theme, Layout.also { KeyMarginOverride.dp = 2.4f }) {
+) : BaseKeyboard(context, theme, Layout.also { KeyMarginOverride.dp = 2.4f; KeyMarginOverride.noPill = true }) {
 
     init {
         KeyMarginOverride.dp = null
+        KeyMarginOverride.noPill = false
     }
 
     /** 多字母按键不走滑行输入与盲打纠正 */
@@ -91,8 +93,10 @@ class T9Keyboard(
                 }
             }
         }.apply {
+            // 滚动时才出现，停下来一会儿自己淡出
             isVerticalScrollBarEnabled = true
-            isScrollbarFadingEnabled = false
+            isScrollbarFadingEnabled = true
+            scrollBarDefaultDelayBeforeFade = 600
             scrollBarStyle = View.SCROLLBARS_INSIDE_INSET
             overScrollMode = View.OVER_SCROLL_NEVER
             background = GradientDrawable().apply {
@@ -276,6 +280,13 @@ class T9Keyboard(
         val bottom = b[1] - me[1] + thirdRowKey.height - thirdRowKey.vMargin
         if (right <= left || bottom <= top) return
         stripRect.set(left, top, right, bottom)
+        // 和旁边按键的圆角保持一致（按键圆角可能随键盘大小调整过，不一定等于设置值）
+        (strip.background as? GradientDrawable)?.let { bg ->
+            if (bg.cornerRadius != firstRowKey.radius) {
+                bg.cornerRadius = firstRowKey.radius
+                strip.invalidateOutline()
+            }
+        }
         val lp = LayoutParams(right - left, bottom - top).apply {
             topToTop = LayoutParams.PARENT_ID
             startToStart = LayoutParams.PARENT_ID
@@ -307,9 +318,10 @@ class T9Keyboard(
         return super.dispatchTouchEvent(ev)
     }
 
-    @SuppressLint("MissingSuperCall")
     override fun onPopupAction(action: PopupAction) {
-        // 九键大键无需气泡弹出
+        // 九键大键不弹按键气泡；长按菜单（逗号键的表情 / 设置 / 剪贴板）照常
+        if (action is PopupAction.PreviewAction || action is PopupAction.PreviewUpdateAction) return
+        super.onPopupAction(action)
     }
 
     private class SpacerKey : KeyDef(
@@ -351,6 +363,9 @@ class T9Keyboard(
     companion object {
         const val Name = "T9"
 
+        /** 半个数字键宽：(1 - 左列 0.15 - 右列 0.15) / 3 / 2 */
+        private const val HALF_COLUMN = 0.7f / 6
+
         private val DEFAULT_PUNCTUATION = listOf("，", "。", "？", "！", "、", "：", "；", "“", "”", "……", "～", "@")
 
         val Layout: List<List<KeyDef>> = listOf(
@@ -377,10 +392,10 @@ class T9Keyboard(
             ),
             listOf(
                 LayoutSwitchKey("?123", GboardSymbolKeyboard.Page1Name, 0.15f),
-                CommaKey(0.12f, Variant.Alternative),
-                LanguageKey(0.12f),
+                LanguageKey(HALF_COLUMN),
                 SpaceKey(0f),
-                SymbolKey(".", 0.12f, Variant.Alternative)
+                CommaKey(HALF_COLUMN, Variant.Alternative),
+                SymbolKey(".", 0.15f, Variant.Alternative)
             )
         )
 

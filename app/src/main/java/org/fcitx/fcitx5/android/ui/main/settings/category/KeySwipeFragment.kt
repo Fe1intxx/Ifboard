@@ -1,6 +1,6 @@
 /*
  * SPDX-License-Identifier: LGPL-2.1-or-later
- * Ifboard: 「按键下滑动作」设置页 —— 给每个字母键指定下滑时做什么。
+ * Ifboard: 「字母键上滑 / 下滑」设置页 —— 往哪边滑、滑多远，以及给每个字母键指定滑动时做什么。
  */
 package org.fcitx.fcitx5.android.ui.main.settings.category
 
@@ -26,6 +26,14 @@ class KeySwipeFragment : CategoryPreferenceFragment(AppPrefs.getInstance().keybo
 
     private val letterPrefs = LinkedHashMap<Char, Preference>()
     private val sections = ArrayList<Preference>()
+    private val rowSections = ArrayList<Pair<String, Preference>>()
+    private val directionPref = AppPrefs.getInstance().keyboard.swipeSymbolDirection
+
+    @androidx.annotation.Keep
+    private val directionListener =
+        org.fcitx.fcitx5.android.data.prefs.ManagedPreference.OnChangeListener<SwipeSymbolDirection> { _, _ ->
+            view?.post { render() }
+        }
 
     /** 没设置动作时这个键滑出来的符号 */
     private val symbols: Map<Char, String> by lazy {
@@ -34,13 +42,18 @@ class KeySwipeFragment : CategoryPreferenceFragment(AppPrefs.getInstance().keybo
     }
 
     override fun buildPreferenceScreen(screen: PreferenceScreen) {
-        val up = AppPrefs.getInstance().keyboard.swipeSymbolDirection.getValue() == SwipeSymbolDirection.Up
-        screen.addSection("下滑动作") {
+        val kb = AppPrefs.getInstance().keyboard
+        directionPref.registerOnChangeListener(directionListener)
+        // 方向和距离对符号、自定义动作都生效，放最前面
+        screen.addSection("怎么滑") {
+            addManaged(kb, "swipe_symbol_behavior", "key_swipe_distance")
+        }
+        screen.addSection("自定义动作") {
             addPreference(MySwitchPreference(context).apply {
                 key = "key_swipe_enabled"
                 isPersistent = false
-                title = "启用下滑动作"
-                summary = "默认关闭，字母键滑动时输入符号。打开后可以给每个键指定复制、粘贴、自定义文字等动作"
+                title = "给字母键指定动作"
+                summary = "默认关闭，滑一下输入键帽角上的符号。打开后可以给每个键改成复制、粘贴，或输入你自己的文字和符号"
                 isIconSpaceReserved = false
                 isChecked = KeySwipeActions.enabled
                 setOnPreferenceChangeListener { _, on ->
@@ -50,9 +63,9 @@ class KeySwipeFragment : CategoryPreferenceFragment(AppPrefs.getInstance().keybo
                 }
             })
         }
-        // 「下滑要滑多远」只在这一页调（不再在「按键与手势」重复出现）；滑行输入也是在字母键上划动，开关和灵敏度放在一起调
-        screen.addSection("防误触") {
-            addManaged(AppPrefs.getInstance().keyboard, "key_swipe_distance", "glide_typing", "glide_sensitivity")
+        // 滑行输入也是在字母键上划动，开关和灵敏度放在一起调，免得互相误触
+        screen.addSection("和滑行输入一起调") {
+            addManaged(kb, "glide_typing", "glide_sensitivity")
         }
         sections.clear()
         sections += screen.addSection("快速设置") {
@@ -82,18 +95,32 @@ class KeySwipeFragment : CategoryPreferenceFragment(AppPrefs.getInstance().keybo
             }
         }
         letterPrefs.clear()
+        rowSections.clear()
         for (row in listOf("qwertyuiop", "asdfghjkl", "zxcvbnm")) {
-            sections += screen.addSection(if (up) "按住向上滑 · ${row.uppercase()}" else "按住向下滑 · ${row.uppercase()}") {
+            val section = screen.addSection(row.uppercase()) {
                 for (c in row) {
                     letterPrefs[c] = addKeyedPreference(key = "ifb_swipe_$c", title = c.uppercase()) { choose(c) }
                 }
             }
+            sections += section
+            rowSections += row to section
         }
         render()
     }
 
+    override fun onDestroy() {
+        directionPref.unregisterOnChangeListener(directionListener)
+        super.onDestroy()
+    }
+
     private fun render() {
         val all = KeySwipeActions.all()
+        val dir = when (directionPref.getValue()) {
+            SwipeSymbolDirection.Up -> "按住向上滑"
+            SwipeSymbolDirection.Down -> "按住向下滑"
+            SwipeSymbolDirection.Disabled -> "滑动已关（在上面选方向）"
+        }
+        rowSections.forEach { (row, section) -> section.title = "$dir · ${row.uppercase()}" }
         sections.forEach { it.isVisible = KeySwipeActions.enabled }
         letterPrefs.forEach { (c, pref) ->
             pref.summary = all[c]?.label ?: "默认：输入 ${symbols[c].orEmpty()}"
@@ -105,7 +132,7 @@ class KeySwipeFragment : CategoryPreferenceFragment(AppPrefs.getInstance().keybo
             it != KeySwipeCommand.Clipboard || Features.clipboardAvailable
         }
         val current = KeySwipeActions.all()[c]
-        val items = listOf("默认：输入 ${symbols[c].orEmpty()}", "输入自定义文字…") + commands.map { it.label }
+        val items = listOf("默认：输入 ${symbols[c].orEmpty()}", "输入自定义文字或符号…") + commands.map { it.label }
         val checked = when (current) {
             null -> 0
             is KeySwipeBinding.Text -> 1
@@ -130,7 +157,7 @@ class KeySwipeFragment : CategoryPreferenceFragment(AppPrefs.getInstance().keybo
         val ctx = requireContext()
         val editor = EditText(ctx).apply {
             inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_FLAG_MULTI_LINE
-            hint = "例如常用的一句话、表情或网址"
+            hint = "例如 ¥、→、常用的一句话、表情或网址"
             maxLines = 4
             setText(text)
             setSelection(text.length)

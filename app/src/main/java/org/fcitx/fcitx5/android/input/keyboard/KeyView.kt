@@ -80,8 +80,10 @@ abstract class KeyView(ctx: Context, val theme: Theme, val def: KeyDef.Appearanc
         borderStroke = prefs.keyBorderStroke.getValue()
         rippled = prefs.keyRippleEffect.getValue()
         // Gboard style: return / layout switch keys are pill shaped (GradientDrawable clamps radius to half height)
-        isPill = def.frame?.pill == true || def.viewId == R.id.button_return ||
-                (def is KeyDef.Appearance.Text && def.displayText in setOf("?123", "ABC", "返回"))
+        // 九键的「ABC」是字母键（AltText），不是切回字母键盘的键，不能当胶囊画
+        isPill = !KeyMarginOverride.noPill && (def.frame?.pill == true || def.viewId == R.id.button_return ||
+                (def is KeyDef.Appearance.Text && def !is KeyDef.Appearance.AltText &&
+                        def.displayText in setOf("?123", "ABC", "返回")))
         radius = if (isPill) dp(100f) else dp(prefs.keyRadius.getValue().toFloat())
         val landscape = isLandscapeMode
         val hMarginPref =
@@ -429,9 +431,11 @@ class AltTextKeyView(ctx: Context, theme: Theme, def: KeyDef.Appearance.AltText)
             // reset
             bottomToBottom = unset; bottomMargin = 0
             // set
-            topToTop = parentId; topMargin = vMargin + if (actionHint) 0 else dp(1.5f).toInt()
+            // 圆角大的时候角标往里收，免得数字跑到圆角外面（离角 0.3 倍半径以内会被圆弧切到）
+            val cornerInset = 0.3f * minOf(radius, dp(28f).toFloat())
+            topMargin = vMargin + maxOf(if (actionHint) 0f else dp(1.5f).toFloat(), cornerInset - dp(1.5f)).toInt()
             leftToLeft = unset
-            rightToRight = parentId; rightMargin = hMargin + dp(4)
+            rightToRight = parentId; rightMargin = hMargin + maxOf(dp(4).toFloat(), cornerInset).toInt()
         }
     }
 

@@ -32,7 +32,7 @@
 
     <string name="ifb_label_transfer">Transfer files</string>
     <string name="ifb_label_share_transfer">Ifboard transfer</string>
-    <string name="ifb_route_swipe_actions">Swipe-down actions</string>
+    <string name="ifb_route_swipe_actions">Letter key swipes</string>
     <string name="ifb_route_schemas">Input schemas</string>
     <string name="ifb_route_fuzzy">Fuzzy Pinyin</string>
     <string name="ifb_route_add_language">Add languages &amp; keyboards</string>
