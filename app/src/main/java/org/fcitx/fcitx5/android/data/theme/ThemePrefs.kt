@@ -89,10 +89,44 @@ class ThemePrefs(sharedPreferences: SharedPreferences) :
         keyVerticalMarginLandscape = secondary
     }
 
-    val keyRadius = int(R.string.key_radius, "key_radius", 7, 0, 48, "dp")
+    /** 按键形状预设：选一个就行；「自定义」才用下面的圆角半径和胶囊开关 */
+    enum class KeyShape(override val stringRes: Int, val radiusDp: Int?, val pill: Boolean?) : ManagedPreferenceEnum {
+        Gboard(R.string.ifb_key_shape_gboard, 7, true),
+        Square(R.string.ifb_key_shape_square, 0, false),
+        Round(R.string.ifb_key_shape_round, 12, true),
+        Custom(R.string.ifb_key_shape_custom, null, null);
+    }
+
+    /** 九键、九宫格数字这类格子键盘的形状（默认方角） */
+    enum class GridKeyShape(override val stringRes: Int, val radiusDp: Int) : ManagedPreferenceEnum {
+        Square(R.string.ifb_key_shape_square, 0),
+        Rounded(R.string.ifb_key_shape_rounded, 7),
+        Round(R.string.ifb_key_shape_round, 12);
+    }
+
+    val letterKeyShape = enumList(R.string.ifb_letter_key_shape, "ifb_letter_key_shape", KeyShape.Gboard)
+
+    val gridKeyShape = enumList(R.string.ifb_grid_key_shape, "ifb_grid_key_shape", GridKeyShape.Square)
+
+    val keyRadius = int(
+        R.string.key_radius, "key_radius", 7, 0, 48, "dp",
+        enableUiOn = { letterKeyShape.getValue() == KeyShape.Custom }
+    )
 
     /** 回车、?123、ABC 画成两头圆的胶囊（Gboard 样式）；关掉就和其他键一样按圆角大小画，喜欢方角的可以全方 */
-    val keyPillShape = switch(R.string.ifb_key_pill_shape, "ifb_key_pill_shape", true)
+    val keyPillShape = switch(
+        R.string.ifb_key_pill_shape, "ifb_key_pill_shape", true,
+        enableUiOn = { letterKeyShape.getValue() == KeyShape.Custom }
+    )
+
+    /** 字母键盘（26 键、符号页等）实际用的圆角 */
+    fun letterKeyRadiusDp(): Int = letterKeyShape.getValue().radiusDp ?: keyRadius.getValue()
+
+    /** 回车、?123 是否画成胶囊 */
+    fun letterKeyPill(): Boolean = letterKeyShape.getValue().pill ?: keyPillShape.getValue()
+
+    /** 九键、九宫格数字实际用的圆角 */
+    fun gridKeyRadiusDp(): Int = gridKeyShape.getValue().radiusDp
 
     val textEditingButtonRadius =
         int(R.string.text_editing_button_radius, "text_editing_button_radius", 8, 0, 48, "dp")

@@ -81,6 +81,8 @@ class CategoryAppearanceFragment : CategoryPreferenceFragment(
                 "ifb_glass_effect",
                 "key_horizontal_margin",
                 "key_vertical_margin",
+                "ifb_letter_key_shape",
+                "ifb_grid_key_shape",
                 "key_radius",
                 "ifb_key_pill_shape",
                 "text_editing_button_radius",

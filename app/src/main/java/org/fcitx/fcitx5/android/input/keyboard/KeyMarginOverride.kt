@@ -9,4 +9,7 @@ object KeyMarginOverride {
 
     /** 九键这类格子布局：?123、回车也按普通圆角画，不画成胶囊（窄格子里会变成正圆，和旁边的键不搭） */
     var noPill: Boolean = false
+
+    /** 格子键盘自己的圆角（外观里「九键和九宫格数字按键形状」）；null 时用字母键盘的 */
+    var radiusDp: Float? = null
 }

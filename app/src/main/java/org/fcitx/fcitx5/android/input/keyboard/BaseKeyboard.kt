@@ -308,6 +308,10 @@ abstract class BaseKeyboard(
     /** 上一次逐键应用过的布局参数；键盘重新挂上时清空，保证每次弹出至少刷新一遍 */
     private var lastMetricsKey: LongArray? = null
 
+    /** 这个键盘的按键圆角（dp）；九键、九宫格数字用自己的形状设置 */
+    protected open fun keyRadiusPrefDp(): Float =
+        org.fcitx.fcitx5.android.data.theme.ThemeManager.prefs.letterKeyRadiusDp().toFloat()
+
     fun invalidateKeyMetrics() {
         lastMetricsKey = null
     }
@@ -328,7 +332,7 @@ abstract class BaseKeyboard(
             (if (landscape) prefs.keyHorizontalMarginLandscape else prefs.keyHorizontalMargin).getValue().toFloat()
         val vMarginPrefDp =
             (if (landscape) prefs.keyVerticalMarginLandscape else prefs.keyVerticalMargin).getValue().toFloat()
-        val radiusPrefDp = prefs.keyRadius.getValue().toFloat()
+        val radiusPrefDp = keyRadiusPrefDp()
         val metrics = KeyboardLayoutMetrics.resolveKeyMetricsDp(
             containerWidthDp = containerWidthPx / density,
             landscape = landscape,

@@ -17,11 +17,22 @@ import splitties.views.imageResource
 class NumberKeyboard(
     context: Context,
     theme: Theme,
-) : BaseKeyboard(context, theme, Layout.also { KeyMarginOverride.dp = 2.4f }) {
+) : BaseKeyboard(context, theme, Layout.also {
+    KeyMarginOverride.dp = 2.4f
+    val grid = org.fcitx.fcitx5.android.data.theme.ThemeManager.prefs.gridKeyShape.getValue()
+    // 方角时返回、回车也是方的；圆角时保留胶囊
+    KeyMarginOverride.noPill = grid == org.fcitx.fcitx5.android.data.theme.ThemePrefs.GridKeyShape.Square
+    KeyMarginOverride.radiusDp = grid.radiusDp.toFloat()
+}) {
 
     init {
         KeyMarginOverride.dp = null
+        KeyMarginOverride.noPill = false
+        KeyMarginOverride.radiusDp = null
     }
+
+    override fun keyRadiusPrefDp(): Float =
+        org.fcitx.fcitx5.android.data.theme.ThemeManager.prefs.gridKeyRadiusDp().toFloat()
 
 
     companion object {
@@ -85,7 +96,7 @@ class NumberKeyboard(
     private val stripSymbols = listOf("+", "−", "*", "/", "(", ")", ",", ":", "=", "#", "^", "~", "!", "×", "÷")
 
     private val strip by lazy {
-        val radius = dp(org.fcitx.fcitx5.android.data.theme.ThemeManager.prefs.keyRadius.getValue()).toFloat()
+        val radius = dp(org.fcitx.fcitx5.android.data.theme.ThemeManager.prefs.gridKeyRadiusDp()).toFloat()
         val column = android.widget.LinearLayout(context).apply {
             orientation = android.widget.LinearLayout.VERTICAL
         }

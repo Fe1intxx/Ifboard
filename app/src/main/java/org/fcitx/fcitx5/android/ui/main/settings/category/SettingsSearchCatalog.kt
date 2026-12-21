@@ -839,11 +839,29 @@ object SettingsSearchCatalog {
             keywords = "按键间距 垂直 上下 缝隙 vertical margin jj"
         ),
         SearchableSettingItem(
+            id = "look_letter_key_shape",
+            category = SettingsCategory.Appearance,
+            sectionTitle = "按键样式与圆角",
+            title = "字母键盘按键形状",
+            subtitle = "圆角（Gboard 样式）、方角、大圆角，或自定义",
+            targetKey = "ifb_letter_key_shape",
+            keywords = "形状 预设 样式 圆角 方角 直角 大圆角 胶囊 26键 字母 按键 xz ys fj yj"
+        ),
+        SearchableSettingItem(
+            id = "look_grid_key_shape",
+            category = SettingsCategory.Appearance,
+            sectionTitle = "按键样式与圆角",
+            title = "九键和九宫格数字按键形状",
+            subtitle = "默认方角，可换成圆角或大圆角",
+            targetKey = "ifb_grid_key_shape",
+            keywords = "九键 九宫格 数字 形状 预设 方角 圆角 大圆角 t9 jj xz fj yj"
+        ),
+        SearchableSettingItem(
             id = "look_key_radius",
             category = SettingsCategory.Appearance,
             sectionTitle = "按键样式与圆角",
             title = "按键圆角大小",
-            subtitle = "调节普通按键的圆角半径",
+            subtitle = "按键形状选「自定义」时调节圆角半径",
             targetKey = "key_radius",
             keywords = "圆角 半径 药丸 方形 方角 直角 key radius yj fj"
         ),
@@ -852,7 +870,7 @@ object SettingsSearchCatalog {
             category = SettingsCategory.Appearance,
             sectionTitle = "按键样式与圆角",
             title = "回车和 ?123 用胶囊形",
-            subtitle = "关掉后和其他键一样按圆角大小画，圆角设 0 就全是方角",
+            subtitle = "按键形状选「自定义」时生效",
             targetKey = "ifb_key_pill_shape",
             keywords = "胶囊 药丸 圆形 回车 方角 直角 圆角 pill jn fj"
         ),

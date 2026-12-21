@@ -103,7 +103,7 @@ class KeyboardPreviewUi(override val ctx: Context, val theme: Theme) : Ui {
             rowCount = 4,
             prefHMarginDp = prefs.keyHorizontalMargin.getValue().toFloat(),
             prefVMarginDp = prefs.keyVerticalMargin.getValue().toFloat(),
-            prefRadiusDp = prefs.keyRadius.getValue().toFloat()
+            prefRadiusDp = prefs.letterKeyRadiusDp().toFloat()
         )
         return Math.round(KeyboardLayoutMetrics.topPaddingDp(false, effective.vMarginDp) * density)
     }

@@ -120,6 +120,12 @@ object KeyboardLayoutMetrics {
     ) {
         val versionPref = appPrefs.internal.layoutMetricsVersion
         val version = versionPref.getValue()
+        // 1.6.1 加了按键形状预设（默认「圆角 Gboard 样式」）。以前自己调过圆角或关过胶囊的，归到「自定义」，外观不变
+        if (!rawPrefs.contains(themePrefs.letterKeyShape.key)) {
+            val customized = (rawPrefs.contains(themePrefs.keyRadius.key) && themePrefs.keyRadius.getValue() != 7) ||
+                (rawPrefs.contains(themePrefs.keyPillShape.key) && !themePrefs.keyPillShape.getValue())
+            if (customized) themePrefs.letterKeyShape.setValue(ThemePrefs.KeyShape.Custom)
+        }
         if (version < 2) {
             // 1.6 起长按空格默认是触控板。旧默认值「选输入法」在打开过设置页后会被存下来，这里换成新默认
             val longPress = appPrefs.keyboard.spaceKeyLongPressBehavior

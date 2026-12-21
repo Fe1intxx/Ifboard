@@ -79,7 +79,11 @@ class TextKeyboard(
         /** 根据当前输入法（及 Rime 方案名）决定 TextKeyboard / 专用键盘的缓存键 */
         fun layoutKeyFor(ime: InputMethodEntry): String {
             if (ime.uniqueName == "rime") {
-                val mode = ime.subMode.run { "$name $label" }
+                // 部署途中引擎只报「⌛」：按空格上显示的同一个方案来选布局，免得出现「九键的名字、26 键的键盘」
+                val mode = if (isRimeStatusText(ime.subMode.name))
+                    org.fcitx.fcitx5.android.input.dialog.InputMethodSwitchWindow
+                        .knownRimeSchema(FcitxApplication.getInstance()).orEmpty()
+                else ime.subMode.run { "$name $label" }
                 return when {
                     isT9Schema(mode) -> "rime:t9"
                     is14KeySchema(mode) -> "rime:14"

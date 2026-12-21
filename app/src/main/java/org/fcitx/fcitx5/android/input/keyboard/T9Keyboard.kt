@@ -46,12 +46,19 @@ import splitties.views.imageResource
 class T9Keyboard(
     context: Context,
     theme: Theme
-) : BaseKeyboard(context, theme, Layout.also { KeyMarginOverride.dp = 2.4f; KeyMarginOverride.noPill = true }) {
+) : BaseKeyboard(context, theme, Layout.also {
+    KeyMarginOverride.dp = 2.4f
+    KeyMarginOverride.noPill = true
+    KeyMarginOverride.radiusDp = ThemeManager.prefs.gridKeyRadiusDp().toFloat()
+}) {
 
     init {
         KeyMarginOverride.dp = null
         KeyMarginOverride.noPill = false
+        KeyMarginOverride.radiusDp = null
     }
+
+    override fun keyRadiusPrefDp(): Float = ThemeManager.prefs.gridKeyRadiusDp().toFloat()
 
     /** 多字母按键不走滑行输入与盲打纠正 */
     override val glideMode: GlideTyping.Mode? get() = null
@@ -78,7 +85,7 @@ class T9Keyboard(
     }
 
     private val strip by lazy {
-        val radius = dp(ThemeManager.prefs.keyRadius.getValue()).toFloat()
+        val radius = dp(ThemeManager.prefs.gridKeyRadiusDp()).toFloat()
         object : ScrollView(context) {
             var cellHeight = 0
             override fun onSizeChanged(w: Int, h: Int, oldw: Int, oldh: Int) {

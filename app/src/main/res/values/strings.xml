@@ -214,6 +214,13 @@
     <string name="horizontal_candidate_always_fill">Always fill width</string>
     <string name="inline_suggestions">Show inline autofill suggestions</string>
     <string name="ifb_remember_number_pad">Remember last number pad</string>
+    <string name="ifb_letter_key_shape">Letter key shape</string>
+    <string name="ifb_grid_key_shape">T9 &amp; number pad key shape</string>
+    <string name="ifb_key_shape_gboard">Rounded (Gboard)</string>
+    <string name="ifb_key_shape_square">Square</string>
+    <string name="ifb_key_shape_round">Extra round</string>
+    <string name="ifb_key_shape_rounded">Rounded</string>
+    <string name="ifb_key_shape_custom">Custom (use the radius and pill settings below)</string>
     <string name="ifb_key_pill_shape">Pill-shaped Enter and ?123</string>
     <string name="ifb_panel_back_right">Back button on the right of panels</string>
     <string name="ifb_candidate_show_pinyin">Show pinyin after candidates</string>

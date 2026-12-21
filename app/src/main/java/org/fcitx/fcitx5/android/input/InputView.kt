@@ -747,7 +747,7 @@ class InputView(
             rowCount = 4,
             prefHMarginDp = prefs.keyHorizontalMargin.getValue().toFloat(),
             prefVMarginDp = prefs.keyVerticalMargin.getValue().toFloat(),
-            prefRadiusDp = prefs.keyRadius.getValue().toFloat()
+            prefRadiusDp = prefs.letterKeyRadiusDp().toFloat()
         )
         val topDp = KeyboardLayoutMetrics.topPaddingDp(false, effectiveMetrics.vMarginDp)
         return Math.round(topDp * density)

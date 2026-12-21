@@ -213,6 +213,13 @@
     <string name="horizontal_candidate_always_fill">总是填充宽度</string>
     <string name="inline_suggestions">显示内嵌自动填充建议</string>
     <string name="ifb_remember_number_pad">记住上次用的数字键盘</string>
+    <string name="ifb_letter_key_shape">字母键盘按键形状</string>
+    <string name="ifb_grid_key_shape">九键和九宫格数字按键形状</string>
+    <string name="ifb_key_shape_gboard">圆角（Gboard 样式）</string>
+    <string name="ifb_key_shape_square">方角</string>
+    <string name="ifb_key_shape_round">大圆角</string>
+    <string name="ifb_key_shape_rounded">圆角</string>
+    <string name="ifb_key_shape_custom">自定义（用下面的圆角和胶囊设置）</string>
     <string name="ifb_key_pill_shape">回车和 ?123 用胶囊形</string>
     <string name="ifb_panel_back_right">面板返回键放在右边</string>
     <string name="ifb_candidate_show_pinyin">候选词后面显示拼音</string>

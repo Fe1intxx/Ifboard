@@ -346,11 +346,13 @@ class InputMethodSwitchWindow : InputWindow.ExtendedInputWindow<InputMethodSwitc
         var lastRimeSchema: String = ""
 
         /** 引擎还没报出方案名时该显示哪个：刚才在用的；刚启动还不知道时取已启用的第一个 */
-        fun knownRimeSchema(ctx: android.content.Context): String? =
-            lastRimeSchema.ifBlank {
-                runCatching { fallbackRimeSchemasFromDisk(WordLearner.rimeDir(ctx)).firstOrNull()?.name }
-                    .getOrNull().orEmpty()
-            }.ifBlank { null }
+        fun knownRimeSchema(ctx: android.content.Context): String? {
+            val enabled = runCatching { fallbackRimeSchemasFromDisk(WordLearner.rimeDir(ctx)).map { it.name } }
+                .getOrDefault(emptyList())
+            // 刚在设置里删掉 / 停用了正在用的方案（比如九键）：不能再沿用它，换成启用列表里的第一个
+            val last = lastRimeSchema.takeIf { it.isNotBlank() && (enabled.isEmpty() || it in enabled) }
+            return (last ?: enabled.firstOrNull()).orEmpty().ifBlank { null }
+        }
 
         /** 最近一次从 Rime 状态栏动作里读到的方案列表（切到英文键盘后打开面板仍可列出） */
         @Volatile
