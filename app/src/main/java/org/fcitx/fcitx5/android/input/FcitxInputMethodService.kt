@@ -148,6 +148,9 @@ class FcitxInputMethodService : LifecycleInputMethodService() {
         prefs.keyboard.expandKeypressArea,
         prefs.advanced.disableAnimation,
         prefs.advanced.ignoreSystemWindowInsets,
+        // 面板返回键位置、候选词后的拼音：重建键盘视图后表情 / 符号面板和候选栏才会按新设置排
+        prefs.keyboard.panelBackButtonRight,
+        prefs.keyboard.candidateShowPinyin,
     )
 
     private fun replaceInputView(theme: Theme): InputView {

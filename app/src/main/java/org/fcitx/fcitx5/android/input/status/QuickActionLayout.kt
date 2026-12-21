@@ -34,7 +34,7 @@ object QuickActionLayout {
 
     /** 磁贴的默认顺序（没有保存过排序时使用） */
     val DEFAULT_TILES: List<String> = listOf(
-        Type.SyncDict, Type.OneHanded, Type.TextEditing, Type.FloatingKeyboard,
+        Type.SyncDict, Type.OneHanded, Type.TextEditing, Type.SwitchInputMethod, Type.FloatingKeyboard,
         Type.ClipSync, Type.Transfer, Type.AutoSpace, Type.ThemeList,
         Type.InputMethod, Type.Keyboard, Type.ReloadConfig, Type.PasswordManager
     ).map { key(it) }

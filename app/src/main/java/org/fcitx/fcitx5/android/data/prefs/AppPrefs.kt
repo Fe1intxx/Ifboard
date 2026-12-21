@@ -156,6 +156,10 @@ class AppPrefs(private val sharedPreferences: SharedPreferences) {
             switch(R.string.reset_keyboard_on_focus_change, "reset_keyboard_on_focus_change", true)
         val expandToolbarByDefault =
             switch(R.string.expand_toolbar_by_default, "expand_toolbar_by_default", true)
+
+        /** 剪贴板、文本编辑、表情等面板顶上的返回键放在右边（右手拇指更好按） */
+        val panelBackButtonRight =
+            switch(R.string.ifb_panel_back_right, "ifb_panel_back_right", false)
         val inlineSuggestions = switch(R.string.inline_suggestions, "inline_suggestions", true)
 
         /** 关：占满菜单栏，可以划走；开：先只显示一个图标，点了才展开 */
@@ -317,6 +321,10 @@ class AppPrefs(private val sharedPreferences: SharedPreferences) {
             keyboardBottomPadding = primary
             keyboardBottomPaddingLandscape = secondary
         }
+
+        /** 候选词后面显示拼音（九键等方案会把拼音写在词后面）；关掉只藏拼音，其他提示照常显示 */
+        val candidateShowPinyin =
+            switch(R.string.ifb_candidate_show_pinyin, "ifb_candidate_show_pinyin", true)
 
         val horizontalCandidateStyle = enumList(
             R.string.horizontal_candidate_style,

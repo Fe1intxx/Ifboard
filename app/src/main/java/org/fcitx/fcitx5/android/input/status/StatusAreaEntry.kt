@@ -36,6 +36,8 @@ sealed class StatusAreaEntry(
             OneHanded,
             TextEditing,
             PasswordManager,
+            // 切换到别的输入法（和长按地球键一样，在键盘里展开输入法列表），可以放到菜单栏
+            SwitchInputMethod,
             // 磁贴页末尾固定的「编辑」格子（不参与排序，也不能放到菜单栏）
             EditLayout
         }

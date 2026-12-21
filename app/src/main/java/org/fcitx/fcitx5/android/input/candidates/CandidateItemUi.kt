@@ -9,6 +9,7 @@ import android.content.Context
 import androidx.core.text.buildSpannedString
 import androidx.core.text.color
 import org.fcitx.fcitx5.android.core.CandidateWord
+import org.fcitx.fcitx5.android.data.prefs.AppPrefs
 import org.fcitx.fcitx5.android.data.theme.Theme
 import org.fcitx.fcitx5.android.input.AutoScaleTextView
 import org.fcitx.fcitx5.android.input.keyboard.CustomGestureView
@@ -22,6 +23,16 @@ import splitties.views.dsl.core.wrapContent
 import splitties.views.gravityCenter
 
 class CandidateItemUi(override val ctx: Context, val theme: Theme) : Ui {
+
+    /** 设置「候选词后面显示拼音」；改了会重建键盘视图，这里读一次就行 */
+    private val showPinyin = AppPrefs.getInstance().keyboard.candidateShowPinyin.getValue()
+
+    companion object {
+        private val PINYIN = Regex("^~?[a-zA-Zāáǎàēéěèīíǐìōóǒòūúǔùǖǘǚǜüêńňǹḿ'’ ]*[a-zA-Zāáǎàēéěèīíǐìōóǒòūúǔùǖǘǚǜüêńňǹḿ][a-zA-Zāáǎàēéěèīíǐìōóǒòūúǔùǖǘǚǜüêńňǹḿ'’ ]*$")
+
+        /** 九键、拼音提示等写在候选后面的纯拼音（yi yang、~ang、nǐ hǎo）；错音提示等别的注释不算 */
+        fun looksLikePinyin(comment: String): Boolean = PINYIN.matches(comment.trim())
+    }
 
     private val text = view(::AutoScaleTextView) {
         scaleMode = AutoScaleTextView.Mode.Proportional
@@ -48,11 +59,13 @@ class CandidateItemUi(override val ctx: Context, val theme: Theme) : Ui {
     fun updateCandidate(candidate: CandidateWord) {
         val fg = theme.candidateTextColor
         val altFg = theme.candidateCommentColor
+        val showComment = candidate.comment.isNotBlank() &&
+            (showPinyin || !looksLikePinyin(candidate.comment))
         text.text = buildSpannedString {
             color(fg) {
                 append(candidate.text)
             }
-            if (candidate.comment.isNotBlank()) {
+            if (showComment) {
                 if (candidate.spaceBetweenComment) {
                     append(" ")
                 }

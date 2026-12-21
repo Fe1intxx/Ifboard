@@ -22,6 +22,7 @@ object SettingNotes {
         "reset_keyboard_on_focus_change" to "切换到另一个输入框时，自动回到字母键盘（而不是停在符号或表情页）",
         "expand_toolbar_by_default" to "没在打字时，键盘上方一直显示工具栏（翻译、剪贴板、表情等），和 Gboard 一样",
         "inline_suggestions" to "让密码管理器（如 Bitwarden）把账号建议直接嵌在键盘顶部。左右划可以收起，点菜单栏上的图标再打开",
+        "ifb_panel_back_right" to "剪贴板、文本编辑、表情、符号等面板顶上的返回键默认在左边；打开后放到右边，右手拇指更好按",
         "ifb_inline_suggestions_compact" to "关闭时占满整条菜单栏，可以左右划走。打开后只显示密码管理器的图标，点一下才展开",
         "ifb_inline_suggestions_place" to "收成图标时临时占用这个按钮，用完自动还原。长按图标仍是原来按钮的功能",
         "toolbar_num_row_on_password" to "输入密码时在工具栏位置显示一排数字，方便输入数字密码",
@@ -59,6 +60,7 @@ object SettingNotes {
         "keyboard_bottom_padding_landscape" to "横屏时键盘底部与屏幕下边缘的距离",
         "keyboard_height_percent_base" to "键盘高度怎么算：默认「固定高度」与 Gboard 一致，不随屏幕长短变化；也可以改回按屏幕高度的百分比计算",
         // ---- 候选词
+        "ifb_candidate_show_pinyin" to "九键等方案会在候选词后面写上拼音（比如「一样 yi yang」）。关掉后只藏拼音，错音提示等其他说明照常显示",
         "horizontal_candidate_style" to "候选栏里词条的排列方式：按词长自适应，或固定平分宽度",
         "expanded_candidate_style" to "点开候选栏右侧箭头后，更多候选的排列方式",
         "expanded_candidate_grid_span_count_portrait" to "展开候选时每行放几个（竖屏）",

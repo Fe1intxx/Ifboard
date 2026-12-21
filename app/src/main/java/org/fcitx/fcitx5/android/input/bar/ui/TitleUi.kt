@@ -33,7 +33,11 @@ class TitleUi(override val ctx: Context, theme: Theme) : Ui {
 
     private val backButton = ToolButton(ctx, R.drawable.ic_baseline_arrow_back_24, theme).apply {
         contentDescription = ctx.getString(R.string.back_to_keyboard)
+        id = View.generateViewId()
     }
+
+    /** 返回键在右边（设置「面板返回键放在右边」） */
+    private var backOnRight = false
 
     private val titleText = textView {
         typeface = Typeface.defaultFromStyle(Typeface.BOLD)
@@ -63,6 +67,56 @@ class TitleUi(override val ctx: Context, theme: Theme) : Ui {
         })
     }
 
+    /** 每次打开面板前调用：按设置把返回键放到左边或右边（要在 [addExtension] 之前调用） */
+    fun setBackOnRight(right: Boolean) {
+        if (right == backOnRight) return
+        backOnRight = right
+        val unset = ConstraintLayout.LayoutParams.UNSET
+        val parent = ConstraintLayout.LayoutParams.PARENT_ID
+        val blp = backButton.layoutParams as ConstraintLayout.LayoutParams
+        if (right) {
+            blp.startToStart = unset
+            blp.endToEnd = parent
+        } else {
+            blp.endToEnd = unset
+            blp.startToStart = parent
+        }
+        backButton.layoutParams = blp
+        val tlp = titleText.layoutParams as ConstraintLayout.LayoutParams
+        if (right) {
+            tlp.startToEnd = unset
+            tlp.startToStart = parent
+            tlp.marginStart = ctx.dp(16)
+        } else {
+            tlp.startToStart = unset
+            tlp.startToEnd = backButton.id
+            tlp.marginStart = ctx.dp(8)
+        }
+        titleText.layoutParams = tlp
+        extension?.let { ext ->
+            if (titleText.isVisible) {
+                val elp = ext.layoutParams as ConstraintLayout.LayoutParams
+                placeExtensionEnd(elp)
+                ext.layoutParams = elp
+            }
+        }
+        boundTitle(extension)
+    }
+
+    /** 带标题的面板：扩展按钮贴右边；返回键在右边时排在返回键左边 */
+    private fun placeExtensionEnd(lp: ConstraintLayout.LayoutParams) {
+        val unset = ConstraintLayout.LayoutParams.UNSET
+        if (backOnRight) {
+            lp.endToEnd = unset
+            lp.endToStart = backButton.id
+            lp.marginEnd = ctx.dp(4)
+        } else {
+            lp.endToStart = unset
+            lp.endToEnd = ConstraintLayout.LayoutParams.PARENT_ID
+            lp.marginEnd = ctx.dp(5)
+        }
+    }
+
     fun setReturnButtonOnClickListener(block: () -> Unit) {
         backButton.setOnClickListener {
             block()
@@ -85,7 +139,7 @@ class TitleUi(override val ctx: Context, theme: Theme) : Ui {
             add(view, lParams(if (showTitle) wrapContent else matchConstraints, dp(40)) {
                 centerVertically()
                 if (showTitle) {
-                    endOfParent(dp(5))
+                    placeExtensionEnd(this)
                 } else {
                     centerHorizontally()
                 }
@@ -97,8 +151,9 @@ class TitleUi(override val ctx: Context, theme: Theme) : Ui {
     private fun boundTitle(ext: View?) {
         if (ext != null && ext.id == View.NO_ID) ext.id = View.generateViewId()
         val lp = titleText.layoutParams as ConstraintLayout.LayoutParams
-        lp.endToStart = ext?.id ?: ConstraintLayout.LayoutParams.UNSET
-        lp.endToEnd = if (ext == null) ConstraintLayout.LayoutParams.PARENT_ID else ConstraintLayout.LayoutParams.UNSET
+        // 右边依次是：扩展按钮（有的话）→ 返回键（放在右边时）→ 面板边缘
+        lp.endToStart = ext?.id ?: (if (backOnRight) backButton.id else ConstraintLayout.LayoutParams.UNSET)
+        lp.endToEnd = if (ext == null && !backOnRight) ConstraintLayout.LayoutParams.PARENT_ID else ConstraintLayout.LayoutParams.UNSET
         titleText.layoutParams = lp
     }
 
@@ -127,5 +182,8 @@ class TitleUi(override val ctx: Context, theme: Theme) : Ui {
             extension = null
             boundTitle(null)
         }
+        // 不带标题的面板（磁贴页、表情）会把返回键和标题藏起来；下一个面板不一定有扩展按钮，在这里放回来
+        backButton.isVisible = true
+        titleText.isVisible = true
     }
 }

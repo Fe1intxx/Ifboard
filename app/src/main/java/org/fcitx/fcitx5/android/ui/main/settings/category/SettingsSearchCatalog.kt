@@ -423,6 +423,15 @@ object SettingsSearchCatalog {
             keywords = "工具栏 顶部栏 展开 toolbar gjl"
         ),
         SearchableSettingItem(
+            id = "keys_panel_back_right",
+            category = SettingsCategory.Keys,
+            sectionTitle = "键盘行为",
+            title = "面板返回键放在右边",
+            subtitle = "剪贴板、文本编辑、表情等面板顶上的返回键放到右边",
+            targetKey = "ifb_panel_back_right",
+            keywords = "返回 返回键 面板 剪贴板 文本编辑 表情 符号 右边 右手 back fh fhj mb"
+        ),
+        SearchableSettingItem(
             id = "keys_num_row_password",
             category = SettingsCategory.Keys,
             sectionTitle = "键盘行为",
@@ -575,6 +584,15 @@ object SettingsSearchCatalog {
             subtitle = "控制候选词在顶部候选条中的排布方式",
             targetKey = "horizontal_candidate_style",
             keywords = "候选栏 横向 候选条 排列 candidate horizontal hx hxl"
+        ),
+        SearchableSettingItem(
+            id = "cand_show_pinyin",
+            category = SettingsCategory.Candidates,
+            sectionTitle = "候选栏",
+            title = "候选词后面显示拼音",
+            subtitle = "关掉后候选词后面不再跟着拼音（九键等方案），其他提示照常显示",
+            targetKey = "ifb_candidate_show_pinyin",
+            keywords = "拼音 注释 提示 候选 九键 隐藏 comment pinyin hxpy pyzs"
         ),
         SearchableSettingItem(
             id = "cand_expanded_style",

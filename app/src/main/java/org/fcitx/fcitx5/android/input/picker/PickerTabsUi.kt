@@ -108,13 +108,20 @@ class PickerTabsUi(override val ctx: Context, val theme: Theme) : Ui {
 
     override val root = constraintLayout { }
 
-    fun setTabs(categories: List<PickerData.Category>, showBackButton: Boolean = false) = with(root) {
+    /** [backOnRight]：设置「面板返回键放在右边」打开时，返回键排在最右边 */
+    fun setTabs(
+        categories: List<PickerData.Category>,
+        showBackButton: Boolean = false,
+        backOnRight: Boolean = false
+    ) = with(root) {
         removeAllViews()
         selected = -1
+        val backLeft = showBackButton && !backOnRight
+        val backRight = showBackButton && backOnRight
         if (showBackButton) {
             add(backButton, lParams(ctx.dp(40), matchParent) {
                 centerVertically()
-                startOfParent(ctx.dp(2))
+                if (backRight) endOfParent(ctx.dp(2)) else startOfParent(ctx.dp(2))
             })
         }
         tabs = Array(categories.size) {
@@ -130,11 +137,13 @@ class PickerTabsUi(override val ctx: Context, val theme: Theme) : Ui {
             add(tabUi.root, lParams(matchConstraints, matchParent) {
                 centerVertically()
                 if (i == 0) {
-                    if (showBackButton) after(backButton, ctx.dp(2)) else startOfParent()
+                    if (backLeft) after(backButton, ctx.dp(2)) else startOfParent()
                 } else {
                     after(tabs[i - 1].root)
                 }
-                if (i == tabs.size - 1) endOfParent(ctx.dp(2)) else before(tabs[i + 1].root)
+                if (i == tabs.size - 1) {
+                    if (backRight) before(backButton, ctx.dp(2)) else endOfParent(ctx.dp(2))
+                } else before(tabs[i + 1].root)
             })
         }
     }

@@ -917,6 +917,7 @@ class KawaiiBarComponent : UniqueViewComponent<KawaiiBarComponent, FrameLayout>(
         }
         when (window) {
             is InputWindow.ExtendedInputWindow<*> -> {
+                titleUi.setBackOnRight(AppPrefs.getInstance().keyboard.panelBackButtonRight.getValue())
                 titleUi.setTitle(window.title)
                 window.onCreateBarExtension()?.let { titleUi.addExtension(it, window.showTitle) }
                 window.onCreateTitleBadge()?.let { titleUi.addBadge(it) }

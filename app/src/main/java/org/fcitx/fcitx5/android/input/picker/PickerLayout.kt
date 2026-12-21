@@ -42,29 +42,7 @@ class PickerLayout(
     }
 
     class Keyboard(context: Context, theme: Theme, switchKey: KeyDef, current: PickerWindow.Key?) : BaseKeyboard(
-        context, theme, listOf(
-            if (current == PickerWindow.Key.Emoji || current == PickerWindow.Key.Emoticon) listOf(
-                // Gboard style emoji bar: 返回 / emoji / :-) / space / backspace
-                LayoutSwitchKey("返回", TextKeyboard.Name, 0.15f, KeyDef.Appearance.Variant.Alternative),
-                ImagePickerSwitchKey(
-                    R.drawable.ic_gb_sentiment_satisfied, PickerWindow.Key.Emoji, 0.15f,
-                    if (current == PickerWindow.Key.Emoji) KeyDef.Appearance.Variant.Accent else KeyDef.Appearance.Variant.Normal
-                ),
-                TextPickerSwitchKey(
-                    ":-)", PickerWindow.Key.Emoticon, 0.15f,
-                    if (current == PickerWindow.Key.Emoticon) KeyDef.Appearance.Variant.Accent else KeyDef.Appearance.Variant.Normal
-                ),
-                SpaceKey(),
-                BackspaceKey()
-            ) else listOf(
-                LayoutSwitchKey("ABC", TextKeyboard.Name),
-                PunctuationKey(","),
-                switchKey,
-                SpaceKey(),
-                PunctuationKey("."),
-                ReturnKey()
-            )
-        )
+        context, theme, listOf(bottomRow(switchKey, current))
     ) {
 
         class PunctuationKey(val symbol: String) : KeyDef(
@@ -78,6 +56,32 @@ class PickerLayout(
                 Behavior.Press(KeyAction.FcitxKeyAction(symbol))
             )
         )
+
+        companion object {
+            /** 底排按键；「面板返回键放在右边」打开时，返回键挪到退格 / 回车左边，右手拇指够得着 */
+            private fun bottomRow(switchKey: KeyDef, current: PickerWindow.Key?): List<KeyDef> {
+                val backRight = org.fcitx.fcitx5.android.data.prefs.AppPrefs.getInstance()
+                    .keyboard.panelBackButtonRight.getValue()
+                return if (current == PickerWindow.Key.Emoji || current == PickerWindow.Key.Emoticon) {
+                    // Gboard style emoji bar: 返回 / emoji / :-) / space / backspace
+                    val back = LayoutSwitchKey("返回", TextKeyboard.Name, 0.15f, KeyDef.Appearance.Variant.Alternative)
+                    val emoji = ImagePickerSwitchKey(
+                        R.drawable.ic_gb_sentiment_satisfied, PickerWindow.Key.Emoji, 0.15f,
+                        if (current == PickerWindow.Key.Emoji) KeyDef.Appearance.Variant.Accent else KeyDef.Appearance.Variant.Normal
+                    )
+                    val emoticon = TextPickerSwitchKey(
+                        ":-)", PickerWindow.Key.Emoticon, 0.15f,
+                        if (current == PickerWindow.Key.Emoticon) KeyDef.Appearance.Variant.Accent else KeyDef.Appearance.Variant.Normal
+                    )
+                    if (backRight) listOf(emoji, emoticon, SpaceKey(), back, BackspaceKey())
+                    else listOf(back, emoji, emoticon, SpaceKey(), BackspaceKey())
+                } else {
+                    val back = LayoutSwitchKey("ABC", TextKeyboard.Name)
+                    if (backRight) listOf(PunctuationKey(","), switchKey, SpaceKey(), PunctuationKey("."), back, ReturnKey())
+                    else listOf(back, PunctuationKey(","), switchKey, SpaceKey(), PunctuationKey("."), ReturnKey())
+                }
+            }
+        }
 
         override fun onReturnDrawableUpdate(returnDrawable: Int) {
             findViewById<ImageKeyView>(R.id.button_return)?.img?.imageResource = returnDrawable

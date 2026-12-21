@@ -106,6 +106,7 @@ class QuickActionComponent : UniqueComponent<QuickActionComponent>(), Dependent,
         )
         add(entry(Type.OneHanded, "单手模式", R.drawable.ic_gb_one_handed, oneHandedMode.getValue() != OneHanded.OFF))
         add(entry(Type.TextEditing, "文本编辑", R.drawable.ic_gb_text_select))
+        add(entry(Type.SwitchInputMethod, "切换输入法", R.drawable.ic_baseline_language_24))
         add(
             entry(
                 Type.FloatingKeyboard, context.getString(R.string.floating_keyboard),
@@ -124,7 +125,8 @@ class QuickActionComponent : UniqueComponent<QuickActionComponent>(), Dependent,
         if (Features.transferAvailable) add(entry(Type.Transfer, "传输文件", R.drawable.ic_baseline_send_24))
         add(entry(Type.AutoSpace, "「. ,」后加空格", R.drawable.ic_baseline_space_bar_24, autoSpaceAfterPeriod.getValue()))
         add(entry(Type.ThemeList, context.getString(R.string.theme), R.drawable.ic_baseline_palette_24))
-        add(entry(Type.InputMethod, context.getString(R.string.input_method_options), R.drawable.ic_baseline_language_24))
+        // 地球图标留给「切换输入法」，这里用调节图标，免得两个一样
+        add(entry(Type.InputMethod, context.getString(R.string.input_method_options), R.drawable.ic_baseline_tune_24))
         add(entry(Type.Keyboard, context.getString(R.string.virtual_keyboard), R.drawable.ic_baseline_keyboard_24))
         add(entry(Type.ReloadConfig, context.getString(R.string.reload_config), R.drawable.ic_gb_refresh))
         passwordManagerLabel()?.let { add(entry(Type.PasswordManager, it, R.drawable.ic_gb_key)) }
@@ -296,6 +298,9 @@ class QuickActionComponent : UniqueComponent<QuickActionComponent>(), Dependent,
                 toast(if (on) "已开启：输入「.」「,」后自动加空格" else "已关闭：输入「.」「,」后自动加空格")
             }
             Type.PasswordManager -> openPasswordManager()
+            Type.SwitchInputMethod -> windowManager.attachWindow(
+                org.fcitx.fcitx5.android.input.dialog.InputMethodSwitchWindow()
+            )
         }
     }
 

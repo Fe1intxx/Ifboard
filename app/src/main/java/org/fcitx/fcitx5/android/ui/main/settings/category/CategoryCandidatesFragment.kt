@@ -26,6 +26,7 @@ class CategoryCandidatesFragment : CategoryPreferenceFragment(
             addManaged(
                 prefs.keyboard,
                 "horizontal_candidate_style",
+                "ifb_candidate_show_pinyin",
                 "expanded_candidate_style",
                 "expanded_candidate_grid_span_count_portrait"
             )

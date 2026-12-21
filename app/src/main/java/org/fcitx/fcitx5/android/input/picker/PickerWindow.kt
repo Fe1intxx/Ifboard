@@ -167,7 +167,12 @@ class PickerWindow(
         )
         tabsUi.apply {
             setOnBackClickListener { windowManager.attachWindow(KeyboardWindow) }
-            setTabs(pickerListAdapter.getCategoryList(), showBackButton = true)
+            setTabs(
+                pickerListAdapter.getCategoryList(),
+                showBackButton = true,
+                backOnRight = org.fcitx.fcitx5.android.data.prefs.AppPrefs.getInstance()
+                    .keyboard.panelBackButtonRight.getValue()
+            )
             setOnTabClickListener { i ->
                 popup.dismissAll()
                 listLayoutManager.scrollToPositionWithOffset(pickerListAdapter.getCategoryStart(i), 0)
