@@ -17,6 +17,7 @@ import org.fcitx.fcitx5.android.R
 import org.fcitx.fcitx5.android.core.CapabilityFlags
 import org.fcitx.fcitx5.android.core.InputMethodEntry
 import org.fcitx.fcitx5.android.data.prefs.AppPrefs
+import org.fcitx.fcitx5.android.daemon.launchOnReady
 import org.fcitx.fcitx5.android.ifboard.LanguagePacks
 import org.fcitx.fcitx5.android.ifboard.WordLearner
 import org.fcitx.fcitx5.android.input.bar.KawaiiBarComponent
@@ -260,12 +261,61 @@ class KeyboardWindow : InputWindow.SimpleInputWindow<KeyboardWindow>(), Essentia
         }
     }
 
+    /** 长按地球键弹出的滑选列表：Ifboard 里的每个方案 / 键盘，最后一项「更多…」打开完整面板 */
+    private fun showImeSlidePicker(kb: BaseKeyboard, v: KeyView) {
+        v.updateBounds()
+        val bounds = android.graphics.Rect(v.bounds)
+        val ctx = context
+        fcitx.launchOnReady { api ->
+            val entries = org.fcitx.fcitx5.android.input.dialog.InputMethodData.resolve(api, service).filter { !it.ime }
+            val currentEntry = api.inputMethodEntryCached
+            val current = currentEntry.uniqueName
+            val sw = org.fcitx.fcitx5.android.input.dialog.InputMethodSwitchWindow
+            val latinLabel = runCatching { api.translate("Latin Mode", "fcitx5-rime") }.getOrNull()
+            val actions = runCatching { api.statusArea() }.getOrElse { api.statusAreaActionsCached }
+            val live = sw.extractRimeSchemas(actions, latinLabel)
+            val schemas = if (entries.any { it.uniqueName == "rime" })
+                sw.pickRimeSchemas(live, WordLearner.rimeDir(ctx)) else emptyList()
+            val activeSchema = if (current == "rime")
+                currentEntry.subMode.name.takeUnless { TextKeyboard.isRimeStatusText(it) } ?: sw.lastRimeSchema
+            else ""
+            val labels = ArrayList<String>()
+            val picks = ArrayList<() -> Unit>()
+            var selected = 0
+            entries.forEach { e ->
+                if (e.uniqueName == "rime" && schemas.isNotEmpty()) {
+                    schemas.forEach { s ->
+                        if (current == "rime" && s.name == activeSchema) selected = labels.size
+                        labels += org.fcitx.fcitx5.android.ifboard.WanxiangDict.schemaName(ctx, s.name)
+                        picks += { sw.activateRimeSchema(fcitx, current, s) }
+                    }
+                } else {
+                    if (e.uniqueName == current) selected = labels.size
+                    labels += if (e.uniqueName == "rime") "中文" else KeyboardCatalog.displayNameOf(e.uniqueName, e.name)
+                    picks += { fcitx.launchOnReady { it.activateIme(e.uniqueName) } }
+                }
+            }
+            labels += "更多…"
+            picks += { windowManager.attachWindow(org.fcitx.fcitx5.android.input.dialog.InputMethodSwitchWindow()) }
+            ContextCompat.getMainExecutor(service).execute {
+                // 列表还没出来手指就松开了（那时已经打开了完整面板）
+                if (!kb.isImeSlideActive(v)) return@execute
+                popupActionListener.onPopupAction(
+                    org.fcitx.fcitx5.android.input.popup.PopupAction.ShowChoiceAction(v.id, labels, bounds, selected) { i ->
+                        picks.getOrNull(i)?.invoke()
+                    }
+                )
+            }
+        }
+    }
+
     private fun attachLayout(target: String) {
         val ime = fcitx.runImmediately { inputMethodEntryCached }
         currentKeyboardName = target
         if (target == TextKeyboard.Name) textLayout = textLayoutFor(ime)
         currentKeyboard?.let {
             it.keyActionListener = keyActionListener
+            it.imeSlidePicker = { v -> showImeSlidePicker(it, v) }
             it.popupActionListener = popupActionListener
             keyboardView.apply { add(it, lParams(matchParent, matchParent)) }
             it.onAttach()
@@ -356,6 +406,7 @@ class KeyboardWindow : InputWindow.SimpleInputWindow<KeyboardWindow>(), Essentia
         currentKeyboard?.let {
             it.invalidateKeyMetrics()
             it.keyActionListener = keyActionListener
+            it.imeSlidePicker = { v -> showImeSlidePicker(it, v) }
             it.popupActionListener = popupActionListener
             it.onAttach()
         }

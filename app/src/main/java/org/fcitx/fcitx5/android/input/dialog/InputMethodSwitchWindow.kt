@@ -174,36 +174,7 @@ class InputMethodSwitchWindow : InputWindow.ExtendedInputWindow<InputMethodSwitc
 
     private fun switchToRimeSchema(currentIme: String, target: RimeSchemaOption) {
         windowManager.attachWindow(KeyboardWindow)
-        fcitx.launchOnReady { api ->
-            val latinLabel = runCatching { api.translate("Latin Mode", "fcitx5-rime") }.getOrNull()
-            if (currentIme != "rime") {
-                api.activateIme("rime")
-            }
-            if (currentIme == "rime" && target.actionId >= 0) {
-                api.activateAction(target.actionId)
-                lastRimeSchema = target.name
-                return@launchOnReady
-            }
-            var resolvedId = -1
-            for (attempt in 0 until 5) {
-                val actions = runCatching { api.statusArea() }.getOrDefault(emptyArray())
-                val latest = extractRimeSchemas(actions, latinLabel)
-                if (!latest.isNullOrEmpty()) {
-                    cachedRimeSchemas = latest
-                    val hit = latest.firstOrNull { it.name == target.name }
-                    if (hit != null) {
-                        resolvedId = hit.actionId
-                        break
-                    }
-                }
-                if (attempt < 4) delay(30)
-            }
-            val finalId = if (resolvedId >= 0) resolvedId else target.actionId
-            if (finalId >= 0) {
-                api.activateAction(finalId)
-            }
-            lastRimeSchema = target.name
-        }
+        activateRimeSchema(fcitx, currentIme, target)
     }
 
     private fun pill(text: String, onClick: () -> Unit) = TextView(context).apply {
@@ -297,13 +268,8 @@ class InputMethodSwitchWindow : InputWindow.ExtendedInputWindow<InputMethodSwitc
             if (!liveSchemas.isNullOrEmpty()) {
                 cachedRimeSchemas = liveSchemas
             }
-            val schemas = when {
-                !liveSchemas.isNullOrEmpty() -> liveSchemas
-                cachedRimeSchemas.isNotEmpty() -> cachedRimeSchemas
-                entries.any { !it.ime && it.uniqueName == "rime" } ->
-                    fallbackRimeSchemasFromDisk(WordLearner.rimeDir(service))
-                else -> emptyList()
-            }
+            val schemas = if (entries.any { !it.ime && it.uniqueName == "rime" })
+                pickRimeSchemas(liveSchemas, WordLearner.rimeDir(service)) else emptyList()
             val activeSchema = if (current == "rime") {
                 val fromSubMode = currentEntry.subMode.name.takeIf { it.isNotBlank() }
                 val fromAction = actions.firstOrNull { it.name == RIME_IM_ACTION }?.shortText?.takeIf { it.isNotBlank() }
@@ -340,6 +306,44 @@ class InputMethodSwitchWindow : InputWindow.ExtendedInputWindow<InputMethodSwitc
             "rime_ice" to "雾凇拼音",
             "double_pinyin_flypy" to "小鹤双拼"
         )
+
+        /** 切到 Rime 的某个方案（面板里点选、长按地球键滑选都用这个） */
+        fun activateRimeSchema(
+            fcitx: org.fcitx.fcitx5.android.daemon.FcitxConnection,
+            currentIme: String,
+            target: RimeSchemaOption
+        ) {
+            fcitx.launchOnReady { api ->
+                val latinLabel = runCatching { api.translate("Latin Mode", "fcitx5-rime") }.getOrNull()
+                if (currentIme != "rime") {
+                    api.activateIme("rime")
+                }
+                if (currentIme == "rime" && target.actionId >= 0) {
+                    api.activateAction(target.actionId)
+                    lastRimeSchema = target.name
+                    return@launchOnReady
+                }
+                var resolvedId = -1
+                for (attempt in 0 until 5) {
+                    val actions = runCatching { api.statusArea() }.getOrDefault(emptyArray())
+                    val latest = extractRimeSchemas(actions, latinLabel)
+                    if (!latest.isNullOrEmpty()) {
+                        cachedRimeSchemas = latest
+                        val hit = latest.firstOrNull { it.name == target.name }
+                        if (hit != null) {
+                            resolvedId = hit.actionId
+                            break
+                        }
+                    }
+                    if (attempt < 4) delay(30)
+                }
+                val finalId = if (resolvedId >= 0) resolvedId else target.actionId
+                if (finalId >= 0) {
+                    api.activateAction(finalId)
+                }
+                lastRimeSchema = target.name
+            }
+        }
 
         /** 最近一次的 Rime 方案名（雾凇拼音 / 小鹤双拼），由键盘在切换输入法时记下 */
         @Volatile
@@ -388,6 +392,20 @@ class InputMethodSwitchWindow : InputWindow.ExtendedInputWindow<InputMethodSwitc
         }
 
         /** 冷启动尚未切换到 Rime 时，从 default.custom.yaml / default.yaml 读取 schema_list 兜底显示 */
+        /**
+         * 中文里有哪些方案：中文正在用时以引擎给的为准；不在用时引擎那边拿不到，
+         * 就以磁盘上的启用列表为准（缓存可能是启用新方案之前的旧单子），动作 id 能从缓存里对上就带上。
+         */
+        fun pickRimeSchemas(live: List<RimeSchemaOption>?, rimeDir: File): List<RimeSchemaOption> {
+            if (!live.isNullOrEmpty()) {
+                cachedRimeSchemas = live
+                return live
+            }
+            val disk = runCatching { fallbackRimeSchemasFromDisk(rimeDir) }.getOrDefault(emptyList())
+            if (disk.isEmpty()) return cachedRimeSchemas
+            return disk.map { d -> cachedRimeSchemas.firstOrNull { it.name == d.name } ?: d }
+        }
+
         internal fun fallbackRimeSchemasFromDisk(rimeDir: File): List<RimeSchemaOption> {
             val ids = parseSchemaIds(File(rimeDir, "default.custom.yaml"))
                 .ifEmpty { parseSchemaIds(File(rimeDir, "default.yaml")) }

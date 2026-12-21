@@ -50,7 +50,7 @@ object SettingNotes {
         "gb_auto_capitalize" to "仅英文：在句首自动切换为大写",
         "gb_double_space_period" to "仅英文：连按两下空格自动输入句号和空格",
         "auto_space_after_period" to "英文标点后自动补一个空格。小数（3.14）、网址、邮箱和密码框里不会加",
-        "show_lang_switch_key" to "在空格左边显示地球键，用来切换中文 / 英文。关掉后空格往左加宽；要切换输入法，可以把磁贴里的「切换输入法」拖到菜单栏",
+        "show_lang_switch_key" to "在空格左边显示地球键，用来切换中文 / 英文。关掉后空格往左加宽；要切换输入法，可以把磁贴里的「切换输入法」拖到菜单栏。长按地球键不松手，上下滑动可以直接选键盘，松手就切换",
         "lang_switch_key_behavior" to "按地球键时的动作：在已启用的输入法之间轮换，或其他方式",
         // ---- 虚拟键盘 · 尺寸
         "keyboard_height_percent" to "竖屏键盘高度。27% 就是 Gboard 的默认高度；在默认的「固定高度」计算方式下，换任何手机都和 Gboard 一样高",

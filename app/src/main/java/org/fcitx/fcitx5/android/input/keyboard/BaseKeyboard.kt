@@ -312,6 +312,49 @@ abstract class BaseKeyboard(
     protected open fun keyRadiusPrefDp(): Float =
         org.fcitx.fcitx5.android.data.theme.ThemeManager.prefs.letterKeyRadiusDp().toFloat()
 
+    // ---------------------------------------------------------------- 长按地球键滑选键盘
+
+    /** 由 KeyboardWindow 提供：在这个键上方弹出可滑选的键盘列表 */
+    var imeSlidePicker: ((KeyView) -> Unit)? = null
+    private var imeSlideKey: KeyView? = null
+    private var imeSlideMoved = false
+
+    /** 列表还没弹出来手指就松开了，就不用再弹 */
+    fun isImeSlideActive(v: KeyView) = imeSlideKey === v
+
+    private fun attachImeSlide(key: KeyView) {
+        val old = key.onGestureListener ?: CustomGestureView.OnGestureListener.Empty
+        key.onGestureListener = CustomGestureView.OnGestureListener { view, event ->
+            if (imeSlideKey !== view) return@OnGestureListener old.onGesture(view, event)
+            view as KeyView
+            when (event.type) {
+                CustomGestureView.GestureType.Move -> {
+                    // 手指离开了这个键（往列表上滑），松手时就按选中的那项切换
+                    if (event.x < 0 || event.y < 0 || event.x > view.width || event.y > view.height) imeSlideMoved = true
+                    onPopupChangeFocus(view.id, event.x, event.y)
+                    true
+                }
+                CustomGestureView.GestureType.Up -> {
+                    // 等这次触摸收尾（resetState 要靠 dragAfterLongPress 才会清掉 gestureConsumed）之后再关，
+                    // 否则之后点地球键都会被当成「已消费」吞掉
+                    view.post { view.dragAfterLongPress = false }
+                    imeSlideKey = null
+                    val cancelled = view.lastGestureCancelled
+                    if (imeSlideMoved && !cancelled) {
+                        onPopupAction(PopupAction.TriggerAction(view.id))
+                        onPopupAction(PopupAction.DismissAction(view.id))
+                    } else {
+                        onPopupAction(PopupAction.DismissAction(view.id))
+                        // 长按后没滑动就松手：照旧打开完整的「切换输入法」面板
+                        if (!cancelled) onAction(KeyAction.ShowInputMethodPickerAction)
+                    }
+                    true
+                }
+                else -> old.onGesture(view, event)
+            }
+        }
+    }
+
     fun invalidateKeyMetrics() {
         lastMetricsKey = null
     }
@@ -466,11 +509,19 @@ abstract class BaseKeyboard(
                         }
                     }
                     is KeyDef.Behavior.LongPress -> {
+                        if (it.action is KeyAction.ShowInputMethodPickerAction) attachImeSlide(this)
                         setOnLongClickListener { v ->
                             if (def is SpaceKey && spaceLongPressBehavior == SpaceLongPressBehavior.MoveCursor) {
                                 (v as CustomGestureView).swipeThresholdY = cursorLineStep
                                 v.dragAfterLongPress = true
                                 setCursorPad(true)
+                            } else if (it.action is KeyAction.ShowInputMethodPickerAction && imeSlidePicker != null) {
+                                // 长按地球键：弹出键盘列表，不松手上下滑选，松手切换
+                                v as KeyView
+                                v.dragAfterLongPress = true
+                                imeSlideKey = v
+                                imeSlideMoved = false
+                                imeSlidePicker?.invoke(v)
                             } else {
                                 onAction(it.action)
                             }
