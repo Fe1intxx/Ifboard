@@ -97,7 +97,8 @@ class T9Keyboard(
             isVerticalScrollBarEnabled = true
             isScrollbarFadingEnabled = true
             scrollBarDefaultDelayBeforeFade = 600
-            scrollBarStyle = View.SCROLLBARS_INSIDE_INSET
+            // 浮在内容上面，不占宽度；INSIDE_INSET 会在右边留出滚动条的位置，把整列文字挤得偏左
+            scrollBarStyle = View.SCROLLBARS_INSIDE_OVERLAY
             overScrollMode = View.OVER_SCROLL_NEVER
             background = GradientDrawable().apply {
                 cornerRadius = radius
@@ -258,6 +259,10 @@ class T9Keyboard(
             gravity = Gravity.CENTER
             setTextColor(theme.altKeyTextColor)
             GboardFont.get(context)?.let { typeface = it }
+            // 全角标点（，。？！）的字形在字框里偏左，按字框居中看起来整列偏左；按笔画实际范围居中
+            val ink = Rect().also { paint.getTextBounds(label, 0, label.length, it) }
+            val shift = (paint.measureText(label) / 2f - ink.exactCenterX()).toInt()
+            setPadding(maxOf(0, shift * 2), 0, maxOf(0, -shift * 2), 0)
             background = RippleDrawable(
                 ColorStateList.valueOf(theme.keyPressHighlightColor), null, null
             )
