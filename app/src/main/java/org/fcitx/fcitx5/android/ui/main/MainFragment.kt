@@ -47,6 +47,7 @@ import java.util.Locale
 import kotlin.math.max
 import org.fcitx.fcitx5.android.BuildConfig
 import org.fcitx.fcitx5.android.R
+import org.fcitx.fcitx5.android.input.ExactColorKeeper
 import org.fcitx.fcitx5.android.data.prefs.AppPrefs
 import org.fcitx.fcitx5.android.ifboard.Features
 import org.fcitx.fcitx5.android.ifboard.GrammarModel
@@ -77,6 +78,7 @@ class MainFragment : Fragment() {
     private lateinit var setupPrimaryBtn: TextView
 
     private lateinit var statusCard: View
+    private lateinit var statusScrim: View
     private lateinit var statusText: TextView
 
     /** 各分类的副标题，回到首页时刷新 */
@@ -121,6 +123,7 @@ class MainFragment : Fragment() {
         }
 
         scrollView = NestedScrollView(ctx).apply {
+            id = R.id.ifb_home_scroll // 有了 id 系统才会记住滚到哪里，从子页面返回时还在原处
             isFillViewport = true
             clipToPadding = false
             overScrollMode = View.OVER_SCROLL_ALWAYS
@@ -129,7 +132,7 @@ class MainFragment : Fragment() {
         }
 
         // 1. 大标题与搜索
-        innerColumn.addView(buildTitleRow(ctx, p), marginLp(bottom = dp(ctx, 14f)))
+        innerColumn.addView(buildTitleRow(ctx), marginLp(bottom = dp(ctx, 14f)))
         innerColumn.addView(buildSearchBar(ctx, p), marginLp(bottom = dp(ctx, 14f)))
 
         // 2. 状态卡片 + 分组列表
@@ -138,7 +141,7 @@ class MainFragment : Fragment() {
         }
         setupBannerCard = buildSetupBanner(ctx, p)
         homeContentBox.addView(setupBannerCard, marginLp(bottom = dp(ctx, 6f)))
-        statusCard = buildStatusCard(ctx, p)
+        statusCard = buildStatusCard(ctx)
         homeContentBox.addView(statusCard, marginLp(bottom = dp(ctx, 6f)))
         SettingsCategory.available.filter { it.group != null }.groupBy { it.group }.forEach { (group, cats) ->
             homeContentBox.addView(groupHeader(ctx, p, group.orEmpty()))
@@ -157,6 +160,10 @@ class MainFragment : Fragment() {
             scrollView,
             FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT)
         )
+
+        // 状态栏后面垫一条底色，滚上去的内容不和时间、图标叠在一起
+        statusScrim = View(ctx).apply { setBackgroundColor(p.canvas) }
+        rootContainer.addView(statusScrim, FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0))
 
         attachInsets(ctx)
 
@@ -251,6 +258,7 @@ class MainFragment : Fragment() {
                 else -> cat.shortDesc
             }
         }
+        SettingsCategory.Appearance -> if (ExactColorKeeper.isLost(ctx)) "精确取色被系统关掉了，点进去打开" else cat.shortDesc
         SettingsCategory.About -> "v${BuildConfig.VERSION_NAME} · 新手引导、常见问题"
         else -> cat.shortDesc
     }
@@ -261,9 +269,9 @@ class MainFragment : Fragment() {
         val bar = LinearLayout(ctx).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
-            minimumHeight = dp(ctx, 44f)
+            minimumHeight = dp(ctx, 48f)
             setPadding(dp(ctx, 14f), dp(ctx, 2f), dp(ctx, 10f), dp(ctx, 2f))
-            background = cardDrawable(ctx, p.cardBg, 14f)
+            background = cardDrawable(ctx, p.cardBg, WarmPaperUi.CARD_RADIUS_DP)
         }
 
         val searchIcon = ImageView(ctx).apply {
@@ -279,7 +287,7 @@ class MainFragment : Fragment() {
             hint = getString(R.string.ifb_ui_search_hint)
             setTextColor(p.text)
             setHintTextColor(p.muted)
-            setTextSize(TypedValue.COMPLEX_UNIT_SP, 14.5f)
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 15f)
             isSingleLine = true
             imeOptions = EditorInfo.IME_ACTION_SEARCH
             setPadding(0, dp(ctx, 8f), 0, dp(ctx, 8f))
@@ -326,26 +334,26 @@ class MainFragment : Fragment() {
         val card = LinearLayout(ctx).apply {
             orientation = LinearLayout.VERTICAL
             setPadding(dp(ctx, 16f), dp(ctx, 14f), dp(ctx, 16f), dp(ctx, 14f))
-            background = cardDrawable(ctx, softBg, 16f)
+            background = cardDrawable(ctx, softBg, WarmPaperUi.CARD_RADIUS_DP)
         }
 
         val headerRow = LinearLayout(ctx).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
         }
-        val badge = buildIconBadge(ctx, R.drawable.ic_ifb_cat_keys, Color.WHITE, p.brand, 38f)
+        val badge = buildIconBadge(ctx, R.drawable.ic_ifb_cat_keys, p.onBrand, p.brand, 38f)
         headerRow.addView(badge, LinearLayout.LayoutParams(dp(ctx, 38f), dp(ctx, 38f)).apply {
             marginEnd = dp(ctx, 12f)
         })
 
         val textCol = LinearLayout(ctx).apply { orientation = LinearLayout.VERTICAL }
         setupBannerTitle = TextView(ctx).apply {
-            WarmPaperUi.applyTitle(this, 16.5f)
+            WarmPaperUi.applyTitle(this, 17f)
         }
         setupBannerDesc = TextView(ctx).apply {
             setTextColor(p.textSecondary)
-            setTextSize(TypedValue.COMPLEX_UNIT_SP, 12.5f)
-            setLineSpacing(WarmPaperUi.dpf(ctx, 1.5f), 1.05f)
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 14f)
+            setLineSpacing(0f, 1.2f)
         }
         textCol.addView(setupBannerTitle)
         textCol.addView(setupBannerDesc, marginLp(top = dp(ctx, 3f)))
@@ -357,9 +365,9 @@ class MainFragment : Fragment() {
             gravity = Gravity.CENTER_VERTICAL
         }
         setupPrimaryBtn = TextView(ctx).apply {
-            setTextColor(Color.WHITE)
-            setTextSize(TypedValue.COMPLEX_UNIT_SP, 13.5f)
-            typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
+            setTextColor(p.onBrand)
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 14f)
+            typeface = WarmPaperUi.MEDIUM
             gravity = Gravity.CENTER
             minHeight = dp(ctx, 38f)
             setPadding(dp(ctx, 16f), dp(ctx, 8f), dp(ctx, 16f), dp(ctx, 8f))
@@ -368,7 +376,8 @@ class MainFragment : Fragment() {
         val guideBtn = TextView(ctx).apply {
             text = getString(R.string.ifb_setup_banner_guide_btn)
             setTextColor(p.brandInk)
-            setTextSize(TypedValue.COMPLEX_UNIT_SP, 13f)
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 14f)
+            typeface = WarmPaperUi.MEDIUM
             gravity = Gravity.CENTER
             minHeight = dp(ctx, 38f)
             setPadding(dp(ctx, 14f), dp(ctx, 8f), dp(ctx, 14f), dp(ctx, 8f))
@@ -386,111 +395,112 @@ class MainFragment : Fragment() {
         return card
     }
 
-    private fun buildTitleRow(ctx: Context, p: WarmPaperUi.Palette): View = TextView(ctx).apply {
+    private fun buildTitleRow(ctx: Context): View = TextView(ctx).apply {
         text = getString(R.string.app_name)
-        setTextColor(p.text)
-        setTextSize(TypedValue.COMPLEX_UNIT_SP, 28f)
-        typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
-        setPadding(dp(ctx, 4f), 0, dp(ctx, 4f), 0)
+        WarmPaperUi.applyTitle(this, 36f)
+        letterSpacing = -0.02f
+        includeFontPadding = false
+        setPadding(dp(ctx, 4f), dp(ctx, 6f), dp(ctx, 4f), dp(ctx, 2f))
     }
 
-    /** 键盘能用时的状态卡片，点进「启用与权限」 */
-    private fun buildStatusCard(ctx: Context, p: WarmPaperUi.Palette): View {
-        val card = LinearLayout(ctx).apply {
-            orientation = LinearLayout.HORIZONTAL
-            gravity = Gravity.CENTER_VERTICAL
-            setPadding(dp(ctx, 16f), dp(ctx, 14f), dp(ctx, 12f), dp(ctx, 14f))
-            background = cardRipple(ctx, p.cardBg, 16f, p.brandSoft)
-            setOnClickListener {
-                hideSoftKeyboard()
-                navigateWithAnim(SettingsCategory.Common.route())
-            }
+    /** 键盘能用时的状态卡片，点进「启用与权限」。和下面的分类用同一种卡片和行，不另搞一套样子 */
+    private fun buildStatusCard(ctx: Context): View {
+        val p = WarmPaperUi.palette(ctx)
+        val (row, note) = buildRow(
+            ctx, p, R.drawable.ic_baseline_check_24, p.brand, "键盘已就绪", first = true, last = true,
+            badge = buildIfLogoBadge(ctx, 36f)
+        ) { navigateWithAnim(SettingsCategory.Common.route()) }
+        statusText = note
+        return LinearLayout(ctx).apply {
+            orientation = LinearLayout.VERTICAL
+            background = cardDrawable(ctx, p.cardBg, WarmPaperUi.CARD_RADIUS_DP)
+            addView(row)
         }
-        card.addView(buildIfLogoBadge(ctx, 44f), LinearLayout.LayoutParams(dp(ctx, 44f), dp(ctx, 44f)).apply {
-            marginEnd = dp(ctx, 14f)
-        })
-        val col = LinearLayout(ctx).apply { orientation = LinearLayout.VERTICAL }
-        col.addView(TextView(ctx).apply {
-            text = "键盘已就绪"
-            setTextColor(p.text)
-            setTextSize(TypedValue.COMPLEX_UNIT_SP, 17f)
-            typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
-        })
-        statusText = TextView(ctx).apply {
-            setTextColor(p.muted)
-            setTextSize(TypedValue.COMPLEX_UNIT_SP, 13f)
-            maxLines = 1
-            ellipsize = TextUtils.TruncateAt.END
-        }
-        col.addView(statusText, marginLp(top = dp(ctx, 2f)))
-        card.addView(col, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
-        card.addView(chevron(ctx, p), LinearLayout.LayoutParams(dp(ctx, 20f), dp(ctx, 20f)))
-        return card
     }
 
-    private fun chevron(ctx: Context, p: WarmPaperUi.Palette) = ImageView(ctx).apply {
+    private fun chevron(ctx: Context, color: Int) = ImageView(ctx).apply {
         setImageResource(R.drawable.ic_baseline_keyboard_arrow_right_24)
-        imageTintList = ColorStateList.valueOf(p.muted)
+        imageTintList = ColorStateList.valueOf(color)
     }
 
     private fun groupHeader(ctx: Context, p: WarmPaperUi.Palette, title: String) = TextView(ctx).apply {
         text = title
-        setTextColor(p.muted)
-        setTextSize(TypedValue.COMPLEX_UNIT_SP, 13.5f)
-        setPadding(dp(ctx, 4f), dp(ctx, 12f), dp(ctx, 4f), dp(ctx, 8f))
+        typeface = WarmPaperUi.MEDIUM
+        setTextColor(p.brandInk)
+        setTextSize(TypedValue.COMPLEX_UNIT_SP, 14f)
+        setPadding(dp(ctx, 4f), dp(ctx, 22f), dp(ctx, 4f), dp(ctx, 8f))
     }
 
     private fun buildGroupCard(ctx: Context, p: WarmPaperUi.Palette, cats: List<SettingsCategory>): View {
         val card = LinearLayout(ctx).apply {
             orientation = LinearLayout.VERTICAL
-            background = cardDrawable(ctx, p.cardBg, 16f)
-            clipToOutline = true
+            background = cardDrawable(ctx, p.cardBg, WarmPaperUi.CARD_RADIUS_DP)
         }
         cats.forEachIndexed { i, cat ->
             if (i > 0) card.addView(View(ctx).apply {
                 setBackgroundColor(p.divider)
             }, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, max(1, dp(ctx, 0.6f))).apply {
-                marginStart = dp(ctx, 62f)
+                marginStart = dp(ctx, 66f)
                 marginEnd = dp(ctx, 16f)
             })
-            card.addView(buildCategoryRow(ctx, p, cat))
+            card.addView(buildCategoryRow(ctx, p, cat, first = i == 0, last = i == cats.lastIndex))
         }
         return card
     }
 
-    private fun buildCategoryRow(ctx: Context, p: WarmPaperUi.Palette, cat: SettingsCategory): View {
+    private fun buildCategoryRow(ctx: Context, p: WarmPaperUi.Palette, cat: SettingsCategory, first: Boolean, last: Boolean): View {
+        val (row, note) = buildRow(ctx, p, cat.iconRes, cat.hue ?: p.brand, getString(cat.titleRes), first, last) {
+            navigateWithAnim(cat.route())
+        }
+        note.text = cat.shortDesc
+        categorySubtitles[cat] = note
+        return row
+    }
+
+    /** 首页卡片里的一行：图标、标题、说明、箭头。@return 这一行和它的说明文字 */
+    private fun buildRow(
+        ctx: Context, p: WarmPaperUi.Palette, icon: Int, hue: Int, title: String,
+        first: Boolean, last: Boolean, badge: View? = null, onClick: () -> Unit
+    ): Pair<View, TextView> {
+        // 水波纹自己带圆角，不用把整张卡片裁一遍：裁剪在滚动时每一帧都要付钱
+        val r = WarmPaperUi.dpf(ctx, WarmPaperUi.CARD_RADIUS_DP)
+        val top = if (first) r else 0f
+        val bottom = if (last) r else 0f
         val row = LinearLayout(ctx).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
-            minimumHeight = dp(ctx, 62f)
+            minimumHeight = dp(ctx, 66f)
             setPadding(dp(ctx, 16f), dp(ctx, 10f), dp(ctx, 12f), dp(ctx, 10f))
-            background = RippleDrawable(ColorStateList.valueOf(p.brandSoft), null, GradientDrawable().apply { setColor(Color.WHITE) })
+            background = RippleDrawable(ColorStateList.valueOf(p.brandSoft), null, GradientDrawable().apply {
+                setColor(Color.WHITE)
+                cornerRadii = floatArrayOf(top, top, top, top, bottom, bottom, bottom, bottom)
+            })
             setOnClickListener {
                 hideSoftKeyboard()
-                navigateWithAnim(cat.route())
+                onClick()
             }
         }
         row.addView(
-            buildIconBadge(ctx, cat.iconRes, p.brandInk, p.brandSoft, 32f),
-            LinearLayout.LayoutParams(dp(ctx, 32f), dp(ctx, 32f)).apply { marginEnd = dp(ctx, 14f) }
+            badge ?: WarmPaperUi.iconTones(ctx, hue).let { (soft, ink) -> buildIconBadge(ctx, icon, ink, soft, 36f) },
+            LinearLayout.LayoutParams(dp(ctx, 36f), dp(ctx, 36f)).apply { marginEnd = dp(ctx, 14f) }
         )
         val col = LinearLayout(ctx).apply { orientation = LinearLayout.VERTICAL }
         col.addView(TextView(ctx).apply {
-            text = getString(cat.titleRes)
+            text = title
+            typeface = WarmPaperUi.MEDIUM
             setTextColor(p.text)
-            setTextSize(TypedValue.COMPLEX_UNIT_SP, 16f)
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 17f)
         })
-        col.addView(TextView(ctx).apply {
-            text = cat.shortDesc
+        val note = TextView(ctx).apply {
             setTextColor(p.muted)
-            setTextSize(TypedValue.COMPLEX_UNIT_SP, 12.5f)
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 14f)
             maxLines = 1
             ellipsize = TextUtils.TruncateAt.END
-            categorySubtitles[cat] = this
-        }, marginLp(top = dp(ctx, 1f)))
+        }
+        col.addView(note, marginLp(top = dp(ctx, 1f)))
         row.addView(col, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
-        row.addView(chevron(ctx, p), LinearLayout.LayoutParams(dp(ctx, 20f), dp(ctx, 20f)))
-        return row
+        row.addView(chevron(ctx, p.muted), LinearLayout.LayoutParams(dp(ctx, 20f), dp(ctx, 20f)))
+        return row to note
     }
 
     // ==================== 搜索结果渲染 ====================
@@ -528,7 +538,7 @@ class MainFragment : Fragment() {
 
         val resultCard = LinearLayout(ctx).apply {
             orientation = LinearLayout.VERTICAL
-            background = cardDrawable(ctx, p.cardBg, 16f)
+            background = cardDrawable(ctx, p.cardBg, WarmPaperUi.CARD_RADIUS_DP)
         }
         results.forEachIndexed { index, item ->
             if (index > 0) {
@@ -571,7 +581,7 @@ class MainFragment : Fragment() {
         }
 
         row.addView(
-            buildIconBadge(ctx, item.category.iconRes, p.brandInk, p.brandSoft, 32f),
+            WarmPaperUi.iconTones(ctx, item.category.hue ?: p.brand).let { (soft, ink) -> buildIconBadge(ctx, item.category.iconRes, ink, soft, 32f) },
             LinearLayout.LayoutParams(dp(ctx, 32f), dp(ctx, 32f)).apply {
                 marginEnd = dp(ctx, 12f)
             }
@@ -580,15 +590,16 @@ class MainFragment : Fragment() {
         val textCol = LinearLayout(ctx).apply { orientation = LinearLayout.VERTICAL }
         textCol.addView(TextView(ctx).apply {
             text = item.title
+            typeface = WarmPaperUi.MEDIUM
             setTextColor(p.text)
-            setTextSize(TypedValue.COMPLEX_UNIT_SP, 15f)
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 17f)
             maxLines = 2
             ellipsize = TextUtils.TruncateAt.END
         })
         textCol.addView(TextView(ctx).apply {
             text = item.subtitle
             setTextColor(p.muted)
-            setTextSize(TypedValue.COMPLEX_UNIT_SP, 12.2f)
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 13.5f)
             maxLines = 2
             ellipsize = TextUtils.TruncateAt.END
         }, marginLp(top = dp(ctx, 2f)))
@@ -599,7 +610,7 @@ class MainFragment : Fragment() {
         val pill = TextView(ctx).apply {
             text = item.category.titleText
             setTextColor(p.brandInk)
-            setTextSize(TypedValue.COMPLEX_UNIT_SP, 11.5f)
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 12.5f)
             setPadding(dp(ctx, 9f), dp(ctx, 4f), dp(ctx, 9f), dp(ctx, 4f))
             background = WarmPaperUi.pillDrawable(ctx, p.brandSoft)
         }
@@ -613,7 +624,7 @@ class MainFragment : Fragment() {
             orientation = LinearLayout.VERTICAL
             gravity = Gravity.CENTER_HORIZONTAL
             setPadding(dp(ctx, 20f), dp(ctx, 26f), dp(ctx, 20f), dp(ctx, 22f))
-            background = cardDrawable(ctx, p.cardBg, 16f)
+            background = cardDrawable(ctx, p.cardBg, WarmPaperUi.CARD_RADIUS_DP)
         }
 
         card.addView(ImageView(ctx).apply {
@@ -631,7 +642,7 @@ class MainFragment : Fragment() {
         card.addView(TextView(ctx).apply {
             text = getString(R.string.ifb_ui_search_suggest_tip)
             setTextColor(p.muted)
-            setTextSize(TypedValue.COMPLEX_UNIT_SP, 12.5f)
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 13.5f)
             gravity = Gravity.CENTER
         }, marginLp(top = dp(ctx, 6f), bottom = dp(ctx, 14f)))
 
@@ -643,7 +654,7 @@ class MainFragment : Fragment() {
             val chip = TextView(ctx).apply {
                 text = term
                 setTextColor(p.brandInk)
-                setTextSize(TypedValue.COMPLEX_UNIT_SP, 12.5f)
+                setTextSize(TypedValue.COMPLEX_UNIT_SP, 13.5f)
                 setPadding(dp(ctx, 12f), dp(ctx, 6f), dp(ctx, 12f), dp(ctx, 6f))
                 background = WarmPaperUi.pillRipple(ctx, p.brandSoft)
                 setOnClickListener {
@@ -664,47 +675,6 @@ class MainFragment : Fragment() {
 
     // ==================== 徽章与绘制工具 ====================
 
-    /** 与 Windows 侧边栏、iOS 首页一致的暖橙渐变「If」应用徽章 */
-    private fun buildIfLogoBadge(ctx: Context, sizeDp: Float): View {
-        val sizePx = dp(ctx, sizeDp)
-        val outer = FrameLayout(ctx).apply {
-            background = GradientDrawable(
-                GradientDrawable.Orientation.TOP_BOTTOM,
-                intArrayOf(0xFFE38667.toInt(), 0xFFBC5736.toInt())
-            ).apply {
-                cornerRadius = WarmPaperUi.dpf(ctx, sizeDp * 0.27f)
-            }
-        }
-        val inset = dp(ctx, sizeDp * 0.14f)
-        val inner = FrameLayout(ctx).apply {
-            background = GradientDrawable().apply {
-                cornerRadius = WarmPaperUi.dpf(ctx, sizeDp * 0.18f)
-                setColor(0xFFFAF9F5.toInt())
-            }
-        }
-        val label = TextView(ctx).apply {
-            text = "If"
-            typeface = Typeface.create(Typeface.SERIF, Typeface.BOLD)
-            setTextSize(TypedValue.COMPLEX_UNIT_SP, sizeDp * 0.39f)
-            setTextColor(0xFFC6613F.toInt())
-            gravity = Gravity.CENTER
-            includeFontPadding = false
-        }
-        inner.addView(label, FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT))
-
-        val dotSize = dp(ctx, sizeDp * 0.12f)
-        val dot = View(ctx).apply {
-            background = circleDrawable(0xFF7D8B6A.toInt())
-        }
-        val dotMargin = dp(ctx, sizeDp * 0.11f)
-        inner.addView(dot, FrameLayout.LayoutParams(dotSize, dotSize, Gravity.TOP or Gravity.END).apply {
-            topMargin = dotMargin
-            marginEnd = dotMargin
-        })
-
-        outer.addView(inner, FrameLayout.LayoutParams(sizePx - inset * 2, sizePx - inset * 2, Gravity.CENTER))
-        return outer
-    }
 
     private fun buildIconBadge(
         ctx: Context,
@@ -738,6 +708,9 @@ class MainFragment : Fragment() {
             val nav = windowInsets.getInsets(WindowInsetsCompat.Type.navigationBars())
             val mandatory = windowInsets.getInsets(WindowInsetsCompat.Type.mandatorySystemGestures())
             scrollView.topPadding = status.top + baseTop
+            if (statusScrim.layoutParams.height != status.top) {
+                statusScrim.layoutParams = statusScrim.layoutParams.apply { height = status.top }
+            }
             scrollView.bottomPadding = max(nav.bottom, mandatory.bottom) + baseBottom
             windowInsets
         }
@@ -758,8 +731,39 @@ class MainFragment : Fragment() {
             setColor(fill)
         }
 
-    private fun cardRipple(ctx: Context, fill: Int, radiusDp: Float, ripple: Int): RippleDrawable =
-        RippleDrawable(ColorStateList.valueOf(ripple), cardDrawable(ctx, fill, radiusDp), cardDrawable(ctx, Color.WHITE, radiusDp))
+
+    /** Ifboard 的图标 */
+    private fun buildIfLogoBadge(ctx: Context, sizeDp: Float): View {
+        val sizePx = dp(ctx, sizeDp)
+        val inset = dp(ctx, sizeDp * 0.14f)
+        val inner = FrameLayout(ctx).apply {
+            background = GradientDrawable().apply {
+                cornerRadius = WarmPaperUi.dpf(ctx, sizeDp * 0.18f)
+                setColor(0xFFFAF9F5.toInt())
+            }
+        }
+        inner.addView(TextView(ctx).apply {
+            text = "If"
+            typeface = Typeface.create(Typeface.SERIF, Typeface.BOLD)
+            // 图标里的字不跟系统字号变大，否则会撑出框
+            setTextSize(TypedValue.COMPLEX_UNIT_DIP, sizeDp * 0.39f)
+            setTextColor(0xFFC6613F.toInt())
+            gravity = Gravity.CENTER
+            includeFontPadding = false
+        }, FrameLayout.LayoutParams(-1, -1))
+        val dotSize = dp(ctx, sizeDp * 0.12f)
+        inner.addView(View(ctx).apply { background = circleDrawable(0xFF7D8B6A.toInt()) },
+            FrameLayout.LayoutParams(dotSize, dotSize, Gravity.TOP or Gravity.END).apply {
+                topMargin = dp(ctx, sizeDp * 0.11f)
+                marginEnd = topMargin
+            })
+        return FrameLayout(ctx).apply {
+            background = GradientDrawable(
+                GradientDrawable.Orientation.TOP_BOTTOM, intArrayOf(0xFFE38667.toInt(), 0xFFBC5736.toInt())
+            ).apply { cornerRadius = WarmPaperUi.dpf(ctx, sizeDp * 0.27f) }
+            addView(inner, FrameLayout.LayoutParams(sizePx - inset * 2, sizePx - inset * 2, Gravity.CENTER))
+        }
+    }
 
     private fun circleDrawable(color: Int): GradientDrawable = GradientDrawable().apply {
         shape = GradientDrawable.OVAL

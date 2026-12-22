@@ -1,0 +1,18 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- 设置界面可选的主色：fill 上面放白字，ink 当文字和图标，soft 是浅底 -->
+<resources>
+    <color name="ifb_accent_coral_ink">#E0957B</color>
+    <color name="ifb_accent_coral_soft">#503930</color>
+    <color name="ifb_accent_teal_ink">#6CC2B2</color>
+    <color name="ifb_accent_teal_soft">#2B3F39</color>
+    <color name="ifb_accent_green_ink">#94C295</color>
+    <color name="ifb_accent_green_soft">#333E30</color>
+    <color name="ifb_accent_blue_ink">#93B8DF</color>
+    <color name="ifb_accent_blue_soft">#303A44</color>
+    <color name="ifb_accent_violet_ink">#B9A4DE</color>
+    <color name="ifb_accent_violet_soft">#3E3545</color>
+    <color name="ifb_accent_rose_ink">#E297B1</color>
+    <color name="ifb_accent_rose_soft">#4B3137</color>
+    <color name="ifb_accent_amber_ink">#E8A55A</color>
+    <color name="ifb_accent_amber_soft">#493823</color>
+</resources>

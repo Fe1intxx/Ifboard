@@ -195,7 +195,7 @@ class UpdateCenterActivity : AppCompatActivity() {
             maxLines = 1
             textSize = 13.5f
             typeface = Typeface.DEFAULT_BOLD
-            setTextColor(Color.WHITE)
+            setTextColor(p.onBrand)
             gravity = Gravity.CENTER
             setPadding(dp(18f), dp(9f), dp(18f), dp(9f))
             background = WarmPaperUi.pillRipple(this@UpdateCenterActivity, p.brand)
@@ -625,7 +625,7 @@ class UpdateCenterActivity : AppCompatActivity() {
                     holder.actionRow.visibility = View.VISIBLE
                     val sizeHint = snap.downloadSizeBytes?.let { "（${UpdateUi.formatSize(it)}）" }.orEmpty()
                     holder.actionBtn.text = "更新$sizeHint"
-                    holder.actionBtn.setTextColor(Color.WHITE)
+                    holder.actionBtn.setTextColor(p.onBrand)
                     holder.actionBtn.background = WarmPaperUi.pillRipple(this@UpdateCenterActivity, p.brand)
                     holder.actionBtn.isEnabled = !busy
                     holder.actionBtn.alpha = if (busy) 0.45f else 1f
@@ -634,7 +634,7 @@ class UpdateCenterActivity : AppCompatActivity() {
                 snap.status == UpdateCenter.CheckStatus.UPDATE_AVAILABLE && !snap.externalUrl.isNullOrBlank() -> {
                     holder.actionRow.visibility = View.VISIBLE
                     holder.actionBtn.text = "看看新版"
-                    holder.actionBtn.setTextColor(Color.WHITE)
+                    holder.actionBtn.setTextColor(p.onBrand)
                     holder.actionBtn.background = WarmPaperUi.pillRipple(this@UpdateCenterActivity, p.brand)
                     holder.actionBtn.isEnabled = true
                     holder.actionBtn.alpha = 1f

@@ -7,7 +7,6 @@ package org.fcitx.fcitx5.android.ui.setup
 import android.content.Context
 import android.content.res.ColorStateList
 import android.graphics.Color
-import android.graphics.Typeface
 import android.graphics.drawable.GradientDrawable
 import android.graphics.drawable.RippleDrawable
 import android.text.InputType
@@ -39,9 +38,7 @@ class GuideUi(private val context: Context) {
     fun heading(to: LinearLayout, title: String, note: String) {
         to.addView(TextView(context).apply {
             text = title
-            textSize = 24f
-            typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
-            setTextColor(palette.text)
+            WarmPaperUi.applyTitle(this, 26f)
         })
         to.addView(TextView(context).apply {
             text = note
@@ -64,12 +61,11 @@ class GuideUi(private val context: Context) {
     private fun texts(title: String, note: String): Pair<TextView, TextView> {
         val t = TextView(context).apply {
             text = title
-            textSize = 16.5f
-            setTextColor(palette.text)
+            WarmPaperUi.applyTitle(this, 16f)
         }
         val n = TextView(context).apply {
             text = note
-            textSize = 13.5f
+            textSize = 14f
             setTextColor(palette.textSecondary)
             setLineSpacing(0f, 1.2f)
             setPadding(0, dp(4f), 0, 0)
@@ -93,8 +89,8 @@ class GuideUi(private val context: Context) {
     }
 
     fun select(card: Card, on: Boolean) {
-        val shape = if (on) box(16f, palette.cardBg, palette.brand, 2f) else box(16f, palette.cardBg)
-        card.root.background = if (card.root.hasOnClickListeners()) tappable(shape, 16f) else shape
+        val shape = if (on) box(12f, palette.cardBg, palette.brand, 2f) else box(12f, palette.cardBg)
+        card.root.background = if (card.root.hasOnClickListeners()) tappable(shape, 12f) else shape
         card.root.isSelected = on
     }
 
@@ -105,6 +101,8 @@ class GuideUi(private val context: Context) {
             isChecked = on
             contentDescription = title
             setOnCheckedChangeListener { _, v -> onChange(v) }
+            // 点按交给整张卡片；开关自己接手势的话，从它上面左右滑翻页会误拨
+            isClickable = false
             WarmPaperUi.styleSwitch(this)
         }
         val col = LinearLayout(context).apply {
@@ -117,7 +115,7 @@ class GuideUi(private val context: Context) {
             gravity = Gravity.CENTER_VERTICAL
             minimumHeight = dp(64f)
             setPadding(dp(18f), dp(10f), dp(14f), dp(10f))
-            background = tappable(box(16f, palette.cardBg), 16f)
+            background = tappable(box(12f, palette.cardBg), 12f)
             addView(col, LinearLayout.LayoutParams(0, -2, 1f).apply { marginEnd = dp(12f) })
             addView(sw)
             setOnClickListener { sw.toggle() }
@@ -132,8 +130,8 @@ class GuideUi(private val context: Context) {
             gravity = Gravity.CENTER
             minimumHeight = dp(48f)
             setPadding(dp(18f), dp(10f), dp(18f), dp(10f))
-            setTextColor(if (primary) Color.WHITE else palette.brandInk)
-            background = tappable(box(24f, if (primary) palette.brandInk else palette.brandSoft), 24f)
+            setTextColor(if (primary) palette.onBrand else palette.brandInk)
+            background = tappable(box(24f, if (primary) palette.brand else palette.brandSoft), 24f)
             setOnClickListener { onClick() }
         }
         to.addView(b, LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(6f); bottomMargin = dp(6f) })

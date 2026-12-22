@@ -7,15 +7,20 @@ package org.fcitx.fcitx5.android.utils
 
 import androidx.navigation.NavController
 import androidx.navigation.navOptions
-import androidx.navigation.ui.R
+import org.fcitx.fcitx5.android.R
+import org.fcitx.fcitx5.android.data.prefs.AppPrefs
 
 fun <T : Any> NavController.navigateWithAnim(route: T) {
+    if (AppPrefs.getInstance().advanced.disableAnimation.getValue()) {
+        navigate(route)
+        return
+    }
     navigate(route, navOptions {
         anim {
-            enter = R.animator.nav_default_enter_anim
-            exit = R.animator.nav_default_exit_anim
-            popEnter = R.animator.nav_default_pop_enter_anim
-            popExit = R.animator.nav_default_pop_exit_anim
+            enter = R.animator.ifb_page_enter
+            exit = R.animator.ifb_page_exit
+            popEnter = R.animator.ifb_page_pop_enter
+            popExit = R.animator.ifb_page_pop_exit
         }
     })
 }

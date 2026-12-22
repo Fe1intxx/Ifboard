@@ -1,0 +1,11 @@
+{
+    "uniqueId": "notofonts/noto-cjk",
+    "artifactVersion": "2.003",
+    "description": "Noto Serif SC, subset used for titles in the settings screens",
+    "name": "notofonts/noto-cjk",
+    "website": "https://github.com/notofonts/noto-cjk",
+    "tag": "native",
+    "licenses": [
+        "OFL-1.1"
+    ]
+}

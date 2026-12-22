@@ -1,16 +1,25 @@
 /*
  * SPDX-License-Identifier: LGPL-2.1-or-later
- * 暖纸 · 液态玻璃：统一色板、字体（衬线标题 500）、胶囊按钮与 24dp 玻璃弹窗样式
+ * 设置界面的统一样式：奶油色画布与卡片、衬线大标题、可换的主色、胶囊按钮与弹窗
  */
 package org.fcitx.fcitx5.android.ui.common
 
+import android.animation.AnimatorSet
+import android.animation.ObjectAnimator
+import android.animation.StateListAnimator
+import android.animation.TimeInterpolator
 import android.app.Activity
 import android.app.AlertDialog
 import android.content.Context
 import android.content.res.ColorStateList
 import android.content.res.Configuration
+import android.graphics.Canvas
 import android.graphics.Color
+import android.graphics.ColorFilter
+import android.graphics.Paint
+import android.graphics.PixelFormat
 import android.graphics.Typeface
+import android.graphics.drawable.Drawable
 import android.graphics.drawable.GradientDrawable
 import android.graphics.drawable.RippleDrawable
 import android.os.Build
@@ -18,6 +27,7 @@ import android.util.TypedValue
 import android.view.View
 import android.view.ViewGroup
 import android.view.Window
+import android.view.animation.DecelerateInterpolator
 import android.widget.CompoundButton
 import android.widget.ImageButton
 import android.widget.TextView
@@ -25,12 +35,16 @@ import androidx.activity.ComponentActivity
 import androidx.activity.SystemBarStyle
 import androidx.activity.enableEdgeToEdge
 import androidx.appcompat.widget.Toolbar
+import androidx.core.content.res.ResourcesCompat
+import androidx.core.graphics.ColorUtils
 import androidx.core.view.ViewCompat
 import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.children
 import androidx.core.view.updateLayoutParams
 import androidx.core.view.updatePadding
+import org.fcitx.fcitx5.android.R
+import org.fcitx.fcitx5.android.data.theme.PlateColor
 
 object WarmPaperUi {
 
@@ -47,6 +61,7 @@ object WarmPaperUi {
         val divider: Int,
         val borderStrong: Int,
         val brand: Int,
+        val onBrand: Int,
         val brandInk: Int,
         val brandSoft: Int,
         val error: Int,
@@ -54,60 +69,156 @@ object WarmPaperUi {
         val amber: Int
     )
 
-    val LIGHT = Palette(
-        canvas = 0xFFF5F4ED.toInt(),
+    const val CARD_LIGHT = 0xFFEFE9DE.toInt()
+    const val CARD_DARK = 0xFF282623.toInt()
+
+    /** 设置卡片的圆角 */
+    const val CARD_RADIUS_DP = 16f
+
+    private val LIGHT = Palette(
+        canvas = 0xFFFAF9F5.toInt(),
         surface = 0xFFFAF9F5.toInt(),
-        cardBg = 0xFAFFFFFF.toInt(), // 干净暖白纸卡片，保证文字清晰对比度
+        cardBg = CARD_LIGHT, // 奶油色卡片放在更浅的画布上，靠色块分层，不用阴影
         glassBg = 0xF0FAF9F5.toInt(),
-        glassBorder = 0x99FFFFFF.toInt(),
-        dialogBg = 0xF5FAF9F5.toInt(),
+        glassBorder = 0xFFE6DFD8.toInt(),
+        dialogBg = 0xFFFAF9F5.toInt(),
         text = 0xFF141413.toInt(),
-        textSecondary = 0xFF5E5D59.toInt(),
-        muted = 0xFF87867F.toInt(),
-        divider = 0xFFF0EEE6.toInt(),
-        borderStrong = 0xFFE6DFD2.toInt(),
-        brand = 0xFFD97757.toInt(),
-        brandInk = 0xFFC6613F.toInt(),
-        brandSoft = 0x21D97757.toInt(),
-        error = 0xFFB53333.toInt(),
-        sage = 0xFF7D8B6A.toInt(),
-        amber = 0xFFD97706.toInt()
+        textSecondary = 0xFF3D3D3A.toInt(),
+        muted = 0xFF5C5A54.toInt(), // 说明文字也要看得清：卡片上对比度 5.7
+        divider = 0xFFDFD7CA.toInt(),
+        borderStrong = 0xFFDDD5CA.toInt(),
+        brand = 0xFFCC785C.toInt(),
+        onBrand = 0xFFFFFFFF.toInt(),
+        brandInk = 0xFFA9583E.toInt(),
+        brandSoft = 0x21CC785C.toInt(),
+        error = 0xFFC64545.toInt(),
+        sage = 0xFF4E8A5B.toInt(),
+        amber = 0xFFB0742A.toInt()
     )
 
     /** 上面放白字的红底；深色模式的文字红更亮，不能当底色 */
     val ERROR_FILL = 0xFFB53333.toInt()
 
-    val DARK = Palette(
-        canvas = 0xFF141413.toInt(),
-        surface = 0xFF232321.toInt(),
-        cardBg = 0xF2232321.toInt(), // 深炭暖纸卡片，与 #141413 画布拉开清晰层次
-        glassBg = 0xF01B1B19.toInt(),
-        glassBorder = 0x1AFFFFFF.toInt(),
-        dialogBg = 0xF5252523.toInt(),
+    private val DARK = Palette(
+        canvas = 0xFF181715.toInt(),
+        surface = 0xFF1F1E1B.toInt(),
+        cardBg = CARD_DARK,
+        glassBg = 0xF01F1E1B.toInt(),
+        glassBorder = 0xFF34312D.toInt(),
+        dialogBg = 0xFF252320.toInt(),
         text = 0xFFFAF9F5.toInt(),
-        textSecondary = 0xFFC2C0B6.toInt(),
-        muted = 0xFF9C9A92.toInt(),
-        divider = 0xFF30302E.toInt(),
-        borderStrong = 0xFF343431.toInt(),
-        brand = 0xFFD97757.toInt(),
-        brandInk = 0xFFD97757.toInt(), // 深色下统一用 --brand 保证对比度
-        brandSoft = 0x33D97757.toInt(),
-        error = 0xFFEC706B.toInt(),
-        sage = 0xFF7D8B6A.toInt(),
-        amber = 0xFFD97706.toInt()
+        textSecondary = 0xFFD5D2C9.toInt(),
+        muted = 0xFFB0ADA4.toInt(),
+        divider = 0xFF3A3732.toInt(),
+        borderStrong = 0xFF45413B.toInt(),
+        brand = 0xFFCC785C.toInt(),
+        onBrand = 0xFFFFFFFF.toInt(),
+        brandInk = 0xFFE0957B.toInt(),
+        brandSoft = 0x33CC785C.toInt(),
+        error = 0xFFED8079.toInt(),
+        sage = 0xFF7FBF8C.toInt(),
+        amber = 0xFFE8A55A.toInt()
     )
+
+    /** 只要底色和文字、不管主色时用 */
+    fun palette(dark: Boolean) = if (dark) DARK else LIGHT
 
     fun isDark(context: Context): Boolean =
         (context.resources.configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK) ==
             Configuration.UI_MODE_NIGHT_YES
 
-    fun palette(context: Context): Palette = if (isDark(context)) DARK else LIGHT
+    private var cached: Triple<AppAccent.Tones, Boolean, Palette>? = null
 
-    /** 标题文字：和首页大标题同一种字体 */
+    /** 当前深浅色加上用户选的主色。每一行设置都会来取，所以记住上次的结果 */
+    fun palette(context: Context): Palette {
+        val dark = isDark(context)
+        val tones = AppAccent.current.tones(context, dark)
+        cached?.let { (t, d, p) -> if (t == tones && d == dark) return p }
+        return (if (dark) DARK else LIGHT).copy(
+            brand = tones.fill,
+            onBrand = tones.on,
+            brandInk = tones.ink,
+            brandSoft = ColorUtils.setAlphaComponent(tones.fill, if (dark) 0x33 else 0x21)
+        ).also { cached = Triple(tones, dark, it) }
+    }
+
+    /** 中等字重：行标题、分组标题、按钮。比正文重一档，层次靠它拉开 */
+    val MEDIUM: Typeface = Typeface.create("sans-serif-medium", Typeface.NORMAL)
+
+    private var serif: Typeface? = null
+
+    /** 大标题的衬线字体，只带了设置界面用得到的字；没有的字系统会用自己的字体补上 */
+    fun serif(context: Context): Typeface = serif
+        ?: (runCatching { ResourcesCompat.getFont(context, R.font.ifb_title) }.getOrNull() ?: Typeface.SERIF)
+            .also { serif = it }
+
+    /** 标题文字：大标题用衬线，卡片里的小标题用中等字重的无衬线 */
     fun applyTitle(tv: TextView, sizeSp: Float) {
-        tv.typeface = Typeface.DEFAULT
+        tv.typeface = if (sizeSp >= 19f) serif(tv.context) else MEDIUM
         tv.setTextSize(TypedValue.COMPLEX_UNIT_SP, sizeSp)
         tv.setTextColor(palette(tv.context).text)
+    }
+
+    /** 按下时轻轻缩一点。只动缩放，由系统的渲染线程画，不会重新排版 */
+    fun pressScale(view: View, to: Float = 0.98f) {
+        if (!Motion.enabled) return
+        fun anim(v: Float, ms: Long, curve: TimeInterpolator) = AnimatorSet().apply {
+            playTogether(
+                ObjectAnimator.ofFloat(view, View.SCALE_X, v).setDuration(ms),
+                ObjectAnimator.ofFloat(view, View.SCALE_Y, v).setDuration(ms)
+            )
+            interpolator = curve
+        }
+        view.stateListAnimator = StateListAnimator().apply {
+            addState(intArrayOf(android.R.attr.state_pressed), anim(to, 90, DecelerateInterpolator()))
+            addState(intArrayOf(), anim(1f, Spring.FAST.durationMs, Spring.FAST))
+        }
+    }
+
+    /** 首页图标的底色和线条颜色：同一组用同一种颜色，扫一眼就能分清 */
+    fun iconTones(context: Context, hue: Int): Pair<Int, Int> {
+        val p = palette(context)
+        // 实色底加白图标。主色组跟着主色走，主色很浅时图标用深色
+        if (hue == p.brand) return p.brand to p.onBrand
+        val fill = if (isDark(context)) PlateColor.blend(hue, Color.BLACK, 0.12) else hue
+        return fill to if (PlateColor.contrast(Color.WHITE, fill) >= 2.9) Color.WHITE else 0xFF1B1A18.toInt()
+    }
+
+    /** 顶栏底色，内容滚到下面时才慢慢显出一条细线 */
+    private class BarBackground(private val fill: Int, line: Int, private val height: Float) : Drawable() {
+        private val paint = Paint().apply { color = line }
+        var shown = 0f
+            set(value) {
+                if (field == value) return
+                field = value
+                invalidateSelf()
+            }
+
+        override fun draw(canvas: Canvas) {
+            canvas.clipRect(bounds)
+            canvas.drawColor(fill)
+            if (shown <= 0f) return
+            paint.alpha = (255 * shown).toInt()
+            canvas.drawRect(bounds.left.toFloat(), bounds.bottom - height, bounds.right.toFloat(), bounds.bottom.toFloat(), paint)
+        }
+
+        override fun setAlpha(alpha: Int) {}
+        override fun setColorFilter(colorFilter: ColorFilter?) {}
+
+        @Deprecated("Deprecated in Java")
+        override fun getOpacity() = PixelFormat.OPAQUE
+    }
+
+    /**
+     * [scrolled] 内容往上滚了多少像素。
+     * [largeTitle] 是页面里大标题的高度：它滚走之后，顶栏上的小标题才慢慢出来；没有大标题就是 0
+     */
+    fun setToolbarScroll(toolbar: View?, scrolled: Int, largeTitle: Int = 0) {
+        val bg = toolbar?.background as? BarBackground ?: return
+        val fade = dpf(toolbar.context, 20f)
+        bg.shown = ((scrolled - largeTitle) / fade).coerceIn(0f, 1f)
+        val alpha = if (largeTitle == 0) 1f else ((scrolled - largeTitle * 0.55f) / fade).coerceIn(0f, 1f)
+        (toolbar as? ViewGroup)?.children?.forEach { if (it is TextView) it.alpha = alpha }
     }
 
     fun dp(context: Context, value: Float): Int =
@@ -151,7 +262,7 @@ object WarmPaperUi {
     /** 顶栏与页面同色、没有分割线，看起来和内容是一整块 */
     fun styleGlassToolbar(toolbar: Toolbar) {
         val p = palette(toolbar.context)
-        toolbar.setBackgroundColor(p.canvas)
+        toolbar.background = BarBackground(p.canvas, p.divider, maxOf(1f, dpf(toolbar.context, 0.75f)))
         toolbar.elevation = 0f
         toolbar.setTitleTextColor(p.text)
         styleToolbarChildren(toolbar, p)
@@ -165,9 +276,10 @@ object WarmPaperUi {
             when (child) {
                 is TextView -> {
                     // 和首页大标题用同一种字体
-                    child.typeface = Typeface.DEFAULT
+                    child.typeface = serif(child.context)
                     child.setTextSize(android.util.TypedValue.COMPLEX_UNIT_SP, 20f)
                     child.setTextColor(p.text)
+                    child.includeFontPadding = false // 衬线字体上下留白不一样，会比返回箭头高一截
                 }
                 is ImageButton -> child.imageTintList = ColorStateList.valueOf(p.text)
             }
@@ -221,7 +333,8 @@ object WarmPaperUi {
         sw: CompoundButton,
         activeTrackColor: Int,
         inactiveTrackColor: Int,
-        thumbColor: Int
+        thumbColor: Int,
+        activeThumbColor: Int = thumbColor
     ) {
         val ctx = sw.context
         // 46×28 胶囊开关，22dp 白色圆钮（Readly 规范）
@@ -243,6 +356,11 @@ object WarmPaperUi {
         val track = android.graphics.drawable.StateListDrawable().apply {
             addState(intArrayOf(android.R.attr.state_checked), checkedTrack)
             addState(intArrayOf(), uncheckedTrack)
+            // 颜色跟着圆钮滑动一起过渡，不是啪地一下换掉
+            if (Motion.enabled) {
+                setEnterFadeDuration(160)
+                setExitFadeDuration(200)
+            }
         }
         val thumbSize = dp(ctx, 22f)
         val padH = dp(ctx, 3f)
@@ -254,7 +372,10 @@ object WarmPaperUi {
         }
         val thumbCircle = android.graphics.drawable.GradientDrawable().apply {
             shape = android.graphics.drawable.GradientDrawable.OVAL
-            setColor(thumbColor)
+            color = ColorStateList(
+                arrayOf(intArrayOf(android.R.attr.state_checked), intArrayOf()),
+                intArrayOf(activeThumbColor, thumbColor)
+            )
             setStroke(maxOf(1, dp(ctx, 1f)), thumbStroke)
             setSize(thumbSize, thumbSize)
         }
@@ -305,10 +426,22 @@ object WarmPaperUi {
 
     fun styleSwitch(sw: CompoundButton) {
         val p = palette(sw.context)
+        tintSwitch(sw, p.brand, p.onBrand)
+    }
+
+    /** 用 [brand] 当打开时的颜色，[onBrand] 是放在它上面的字色 */
+    fun tintSwitch(sw: CompoundButton, brand: Int, onBrand: Int) {
+        val p = palette(sw.context)
         val dark = isDark(sw.context)
-        val uncheckedTrack = if (dark) 0xFF3D3D3A.toInt() else 0xFFE3DACC.toInt()
+        val uncheckedTrack = if (dark) 0xFF45413B.toInt() else 0xFFD9D0C2.toInt()
         val thumbColor = if (dark) p.text else Color.WHITE
-        applyPillSwitchDrawables(sw, p.brand, uncheckedTrack, thumbColor)
+        // 主色很浅时（动态取色的深色模式）圆钮要用深色，不然和轨道分不清
+        val activeThumb = if (onBrand == Color.WHITE) thumbColor else onBrand
+        // 点一下开关整行会重新绑定。颜色没变就别换图，否则正在播的过渡会断，滚动时也白白多做一遍
+        val key = listOf(brand, activeThumb, uncheckedTrack)
+        if (sw.getTag(R.id.ifb_switch_tones) == key) return
+        sw.setTag(R.id.ifb_switch_tones, key)
+        applyPillSwitchDrawables(sw, brand, uncheckedTrack, thumbColor, activeThumb)
     }
 
     /** 24dp 暖纸弹窗：衬线标题 + 胶囊主次按钮（danger 用于高风险确认） */
@@ -327,14 +460,15 @@ object WarmPaperUi {
                 setColor(p.dialogBg)
                 setStroke(maxOf(1, dp(context, 1f)), p.borderStrong)
             }
-            setBackgroundDrawable(bg)
+            // 四周留边，不然窄屏上弹窗会顶到屏幕两侧
+            setBackgroundDrawable(android.graphics.drawable.InsetDrawable(bg, dp(context, 16f)))
         }
         val titleIds = listOfNotNull(
             context.resources.getIdentifier("alertTitle", "id", context.packageName).takeIf { it != 0 },
             context.resources.getIdentifier("alertTitle", "id", "android").takeIf { it != 0 }
         )
         titleIds.firstNotNullOfOrNull { findView(it) as? TextView }?.let { tv ->
-            applyTitle(tv, 19f)
+            applyTitle(tv, 20f)
         }
         (findView(android.R.id.message) as? TextView)?.apply {
             setTextColor(p.textSecondary)
@@ -346,12 +480,16 @@ object WarmPaperUi {
             androidx.core.view.ViewCompat.setBackgroundTintList(this, null)
             backgroundTintList = null
             background = pillRipple(context, fill)
-            setTextColor(Color.WHITE)
+            setTextColor(if (destructive) Color.WHITE else p.onBrand)
             isAllCaps = false
-            typeface = Typeface.DEFAULT
+            typeface = MEDIUM
             setPadding(dp(context, 18f), dp(context, 8f), dp(context, 18f), dp(context, 8f))
             minHeight = dp(context, 38f)
         }
+        // 按钮离弹窗的边和圆角远一点，和上面的内容对齐
+        (getButton(AlertDialog.BUTTON_POSITIVE)?.parent as? View)?.updatePadding(
+            left = dp(context, 20f), right = dp(context, 20f), bottom = dp(context, 14f)
+        )
         listOf(AlertDialog.BUTTON_NEGATIVE, AlertDialog.BUTTON_NEUTRAL).forEach { which ->
             getButton(which)?.apply {
                 androidx.core.view.ViewCompat.setBackgroundTintList(this, null)

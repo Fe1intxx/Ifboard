@@ -75,6 +75,13 @@ const put1 = await r.json();
 check("PUT 分块写入", r.status === 200 && put1.ver === 1, JSON.stringify(put1));
 await sleep(300);
 check("写入后通知其他设备", w1.got.includes("files") && !w2.got.includes("files"), JSON.stringify([w1.got, w2.got]));
+// X-Ifb-Quiet: 1 的写入不通知（收到通知后做的同步再上传时用，防止设备间互相触发）
+w1.got.length = 0;
+const qurl = `${http}/v1/${room}/f/${hex(16)}`;
+r = await fetch(qurl, { method: "PUT", headers: { ...auth(), "X-Ifb-Meta": meta, "X-Ifb-Dev": "writer", "X-Ifb-Quiet": "1" }, body: "quiet" });
+await sleep(300);
+check("安静写入不通知", r.status === 200 && !w1.got.includes("files"), JSON.stringify(w1.got));
+await fetch(qurl, { method: "DELETE", headers: { ...auth(), "X-Ifb-Quiet": "1" } });
 w1.close(); w2.close();
 
 r = await fetch(furl, { headers: auth() });

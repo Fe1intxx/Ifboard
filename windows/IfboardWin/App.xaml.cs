@@ -1107,6 +1107,9 @@ public partial class App : System.Windows.Application
         var isMetered = settings.AutoSyncWifiOnly && SyncPolicy.IsMeteredNetwork();
         if (!SyncPolicy.ShouldAutoSync(settings, lastSyncMs, DateTimeOffset.Now, isMetered, appVersion))
             return;
+        // 同步会让小狼毫暂停输入：等用户空闲了再做，计时器每分钟会再来看
+        if (!UserIdle.IdleEnoughForSync)
+            return;
 
         if (!await OperationGate.WaitAsync(0))
             return;
@@ -1128,8 +1131,9 @@ public partial class App : System.Windows.Application
         }
     }
 
-    // 中转通知「别的设备写入了词库 / 设置」：稍等片刻再同步，两次至少隔 30 分钟（防止几台设备互相触发）
-    private static readonly TimeSpan NotifySyncCooldown = TimeSpan.FromMinutes(30);
+    // 中转通知「别的设备写入了词库 / 设置」：等用户空闲再同步，两次至少隔 4 小时；
+    // 这次同步的上传不再通知别的设备（CloudStore.Quiet），否则几台设备会一直互相触发
+    private static readonly TimeSpan NotifySyncCooldown = TimeSpan.FromHours(4);
     private DateTime _lastNotifySyncUtc = DateTime.MinValue;
     private int _notifySyncPending;
 
@@ -1149,12 +1153,16 @@ public partial class App : System.Windows.Application
             await Task.Delay(wait);
             try
             {
+                // 用户在打字就往后推，直到键盘鼠标闲置够久
+                while (!_isExplicitExit && UserIdle.Elapsed is var idle && idle < UserIdle.SyncThreshold)
+                    await Task.Delay(UserIdle.SyncThreshold - idle + TimeSpan.FromSeconds(5));
                 var latest = AppSettingsService.Load();
                 if (_isExplicitExit || !Features.SyncEnabled(latest) || latest.PendingRestoreSyncChoice) return;
                 if (!await OperationGate.WaitAsync(0)) return;
                 try
                 {
                     _lastNotifySyncUtc = DateTime.UtcNow;
+                    using var quiet = CloudStore.Quiet();
                     await WebDavService.SyncUserDbAsync(WebDavService.LoadConfig());
                     await Dispatcher.InvokeAsync(() => _mainWindow?.RefreshExternalState());
                 }

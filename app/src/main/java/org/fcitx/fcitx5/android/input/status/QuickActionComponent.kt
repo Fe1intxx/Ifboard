@@ -6,7 +6,6 @@ package org.fcitx.fcitx5.android.input.status
 import android.content.Context
 import android.content.Intent
 import android.os.Build
-import android.provider.Settings
 import android.view.View
 import android.widget.PopupMenu
 import android.widget.Toast
@@ -21,7 +20,6 @@ import org.fcitx.fcitx5.android.core.Action
 import org.fcitx.fcitx5.android.core.SubtypeManager
 import org.fcitx.fcitx5.android.daemon.launchOnReady
 import org.fcitx.fcitx5.android.data.prefs.AppPrefs
-import org.fcitx.fcitx5.android.ifboard.Features
 import org.fcitx.fcitx5.android.ifboard.IfboardSync
 import org.fcitx.fcitx5.android.ifboard.clipsync.ClipSync
 import org.fcitx.fcitx5.android.input.clipboard.ClipboardWindow
@@ -37,6 +35,7 @@ import org.fcitx.fcitx5.android.input.keyboard.KeyboardWindow
 import org.fcitx.fcitx5.android.input.picker.PickerWindow
 import org.fcitx.fcitx5.android.input.status.StatusAreaEntry.Android.Type
 import org.fcitx.fcitx5.android.input.wm.InputWindowManager
+import org.fcitx.fcitx5.android.input.HostAppearance
 import org.fcitx.fcitx5.android.input.KeyboardPopupMenu
 import org.fcitx.fcitx5.android.input.keyboardMenuContext
 import org.fcitx.fcitx5.android.utils.AppUtil
@@ -86,51 +85,9 @@ class QuickActionComponent : UniqueComponent<QuickActionComponent>(), Dependent,
 
     private val syncing = AtomicBoolean(false)
 
-    private fun entry(type: Type, label: String, icon: Int, active: Boolean = false) =
-        StatusAreaEntry.Android(label, icon, type, active)
-
     /** 当前所有可用的 Ifboard 功能，按默认顺序 */
-    fun androidEntries(): List<StatusAreaEntry.Android> = buildList {
-        add(entry(Type.Translate, "翻译", R.drawable.ic_gb_g_translate, inputView.translatePanel.active))
-        add(entry(Type.Undo, "撤销", R.drawable.ic_gb_undo))
-        if (Features.clipboardAvailable) add(entry(Type.Clipboard, context.getString(R.string.clipboard), R.drawable.ic_gb_content_paste))
-        add(entry(Type.Emoji, "表情", R.drawable.ic_gb_sentiment_satisfied))
-        add(entry(Type.Settings, "设置", R.drawable.ic_gb_settings))
-        if (Features.dictSyncAvailable) add(
-            entry(
-                Type.SyncDict,
-                if (syncing.get()) "正在同步…" else "同步词库",
-                R.drawable.ic_baseline_sync_24,
-                syncing.get()
-            )
-        )
-        add(entry(Type.OneHanded, "单手模式", R.drawable.ic_gb_one_handed, oneHandedMode.getValue() != OneHanded.OFF))
-        add(entry(Type.TextEditing, "文本编辑", R.drawable.ic_gb_text_select))
-        add(entry(Type.SwitchInputMethod, "切换输入法", R.drawable.ic_baseline_language_24))
-        add(
-            entry(
-                Type.FloatingKeyboard, context.getString(R.string.floating_keyboard),
-                R.drawable.ic_gb_floating_keyboard, floatingKeyboard.getValue()
-            )
-        )
-        if (Features.clipSyncAvailable) add(
-            entry(
-                // 菜单里直接显示同步状态：已连电脑 / 网盘中转 / 待机 / 缺账号
-                Type.ClipSync,
-                if (ClipSync.isEnabled()) "同步·${ClipSync.shortState()}" else "剪贴板同步",
-                R.drawable.ic_gb_content_paste,
-                ClipSync.isEnabled()
-            )
-        )
-        if (Features.transferAvailable) add(entry(Type.Transfer, "传输文件", R.drawable.ic_baseline_send_24))
-        add(entry(Type.AutoSpace, "「. ,」后加空格", R.drawable.ic_baseline_space_bar_24, autoSpaceAfterPeriod.getValue()))
-        add(entry(Type.ThemeList, context.getString(R.string.theme), R.drawable.ic_baseline_palette_24))
-        // 地球图标留给「切换输入法」，这里用调节图标，免得两个一样
-        add(entry(Type.InputMethod, context.getString(R.string.input_method_options), R.drawable.ic_baseline_tune_24))
-        add(entry(Type.Keyboard, context.getString(R.string.virtual_keyboard), R.drawable.ic_baseline_keyboard_24))
-        add(entry(Type.ReloadConfig, context.getString(R.string.reload_config), R.drawable.ic_gb_refresh))
-        passwordManagerLabel()?.let { add(entry(Type.PasswordManager, it, R.drawable.ic_gb_key)) }
-    }
+    private fun androidEntries() =
+        QuickActionCatalog.androidEntries(context, inputView.translatePanel.active, syncing.get())
 
     /** Ifboard 功能 + Rime/Fcitx 状态动作，按 key 索引 */
     fun allEntries(actions: Array<Action>): LinkedHashMap<String, StatusAreaEntry> {
@@ -140,48 +97,19 @@ class QuickActionComponent : UniqueComponent<QuickActionComponent>(), Dependent,
             val e = StatusAreaEntry.fromAction(a)
             map[e.orderKey] = e
         }
+        QuickActionLayout.remember(actions.map(QuickActionCatalog::knownOf))
         return map
     }
 
     fun cachedActions(): Array<Action> = runCatching { fcitx.runImmediately { statusAreaActionsCached } }
         .getOrDefault(emptyArray())
 
-    // ---------------------------------------------------------------- 密码管理器
-
-    private var passwordPackageCache: String? = null
-    private var passwordLabelCache: String? = null
-    private var passwordCheckedAt = 0L
-
-    /** 系统设置的自动填充服务（例如 Bitwarden）。没有设置时不显示这个功能 */
-    private fun passwordManagerPackage(): String? {
-        val now = System.currentTimeMillis()
-        if (now - passwordCheckedAt < 30_000L) return passwordPackageCache
-        passwordCheckedAt = now
-        val component = runCatching {
-            Settings.Secure.getString(context.contentResolver, "autofill_service")
-        }.getOrNull()
-        val pkg = component?.substringBefore('/')?.takeIf { it.isNotBlank() && it != "null" }
-        passwordPackageCache = pkg
-        passwordLabelCache = pkg?.let {
-            runCatching {
-                val pm = context.packageManager
-                pm.getApplicationLabel(pm.getApplicationInfo(it, 0)).toString()
-            }.getOrNull()
-        }
-        return pkg
-    }
-
-    private fun passwordManagerLabel(): String? {
-        passwordManagerPackage() ?: return null
-        return passwordLabelCache?.let { "打开 $it" } ?: "密码管理器"
-    }
-
     // ---------------------------------------------------------------- 执行
 
     fun perform(entry: StatusAreaEntry, anchor: View) {
         when (entry) {
             is StatusAreaEntry.Fcitx -> performFcitx(entry.action, anchor)
-            is StatusAreaEntry.Android -> performAndroid(entry.type)
+            is StatusAreaEntry.Android -> performAndroid(entry.type, anchor)
         }
     }
 
@@ -243,9 +171,13 @@ class QuickActionComponent : UniqueComponent<QuickActionComponent>(), Dependent,
         Toast.makeText(service, text, if (long) Toast.LENGTH_LONG else Toast.LENGTH_SHORT).show()
     }
 
-    private fun performAndroid(type: Type) {
+    private fun performAndroid(type: Type, anchor: View) {
         when (type) {
-            Type.Translate -> inputView.translatePanel.toggle()
+            Type.Translate -> {
+                inputView.translatePanel.toggle()
+                // 从磁贴里打开时盖着字母键盘，不收起来没法打字
+                windowManager.attachWindow(KeyboardWindow)
+            }
             Type.Undo -> commonKeyActionListener.listener.onKeyAction(
                 KeyAction.UndoAction, KeyActionListener.Source.Keyboard
             )
@@ -276,6 +208,7 @@ class QuickActionComponent : UniqueComponent<QuickActionComponent>(), Dependent,
                 service.lifecycleScope.launch { toast(context.getString(R.string.done)) }
             }
             Type.Keyboard -> AppUtil.launchMainToKeyboard(context)
+            Type.AppColor -> chooseAppColor(anchor)
             Type.ThemeList -> AppUtil.launchMainToThemeList(context)
             Type.FloatingKeyboard -> {
                 val on = !floatingKeyboard.getValue()
@@ -302,6 +235,25 @@ class QuickActionComponent : UniqueComponent<QuickActionComponent>(), Dependent,
                 org.fcitx.fcitx5.android.input.dialog.InputMethodSwitchWindow()
             )
         }
+    }
+
+    private fun chooseAppColor(anchor: View) {
+        val popup = KeyboardPopupMenu(context, anchor)
+        popup.menu.add("只改这个应用里的键盘颜色").isEnabled = false
+        HostAppearance.Choice.entries.forEach { c ->
+            val mark = if (c == HostAppearance.choice) "✓ " else "　"
+            popup.menu.add(mark + c.label).setOnMenuItemClickListener {
+                // 换色会重建键盘，等菜单先收起来
+                anchor.post {
+                    HostAppearance.choice = c
+                    notifyEntriesChanged()
+                }
+                true
+            }
+        }
+        dismissMenus()
+        popupMenu = popup
+        popup.show()
     }
 
     private fun syncDict() {
@@ -331,7 +283,7 @@ class QuickActionComponent : UniqueComponent<QuickActionComponent>(), Dependent,
     }
 
     private fun openPasswordManager() {
-        val pkg = passwordManagerPackage()
+        val pkg = QuickActionCatalog.passwordManagerPackage(context)
         val intent = pkg?.let { context.packageManager.getLaunchIntentForPackage(it) }
         if (intent == null) {
             toast("没有找到自动填充服务（系统设置 → 密码与自动填充）")
@@ -339,7 +291,7 @@ class QuickActionComponent : UniqueComponent<QuickActionComponent>(), Dependent,
         }
         runCatching {
             context.startActivity(intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
-        }.onFailure { toast("无法打开 ${passwordLabelCache ?: pkg}") }
+        }.onFailure { toast("无法打开 $pkg") }
     }
 
     object OneHanded {

@@ -9,9 +9,11 @@ import android.content.Context
 import android.os.Build
 import android.view.MotionEvent
 import android.view.SurfaceControl
+import android.view.SurfaceHolder
 import android.view.SurfaceView
 import android.view.VelocityTracker
 import android.view.ViewConfiguration
+import android.view.ViewGroup
 import android.widget.FrameLayout
 import android.widget.HorizontalScrollView
 import android.widget.inline.InlineContentView
@@ -46,11 +48,31 @@ class InlineSuggestionsUi(override val ctx: Context) : Ui {
         scrollBarSize = dp(1)
     }
 
+    private val scrollableContentViews = mutableListOf<InlineContentView>()
+
     private val scrollSurfaceView = ctx.view(::SurfaceView) {
         setZOrderOnTop(true)
+        // 收成图标时这一层是隐藏的，点开才有 surface，而且往往比建议本身晚建好：建好后把建议都挂上来
+        holder.addCallback(object : SurfaceHolder.Callback {
+            override fun surfaceCreated(holder: SurfaceHolder) {
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+                    scrollableContentViews.forEach { v -> v.surfaceControl?.let(::attachToClip) }
+                }
+            }
+
+            override fun surfaceChanged(holder: SurfaceHolder, format: Int, width: Int, height: Int) {}
+
+            override fun surfaceDestroyed(holder: SurfaceHolder) {}
+        })
     }
 
-    private val scrollableContentViews = mutableListOf<InlineContentView>()
+    /** 把一条建议挂到裁剪层下面。裁剪层还没建好就先不动，等它建好再挂；挂到空处会整条看不见也点不动 */
+    @RequiresApi(Build.VERSION_CODES.R)
+    private fun attachToClip(surfaceControl: SurfaceControl) {
+        val parent = scrollSurfaceView.surfaceControl?.takeIf { it.isValid } ?: return
+        if (!surfaceControl.isValid) return
+        SurfaceControl.Transaction().reparent(surfaceControl, parent).apply()
+    }
 
     private val pinnedView = frameLayout { }
 
@@ -171,6 +193,17 @@ class InlineSuggestionsUi(override val ctx: Context) : Ui {
         pinnedContentView = null
     }
 
+    /** 键盘换颜色重建时，把已经送到的建议整个搬过来。系统不会再送第二遍，不搬就没了 */
+    @RequiresApi(Build.VERSION_CODES.R)
+    fun adopt(old: InlineSuggestionsUi) {
+        val pinned = old.pinnedContentView
+        val views = old.scrollableContentViews.toList()
+        old.clear()
+        views.forEach { (it.parent as? ViewGroup)?.removeView(it) }
+        setPinnedView(pinned)
+        setScrollableViews(views)
+    }
+
     @RequiresApi(Build.VERSION_CODES.R)
     fun clear() {
         clearScrollView()
@@ -190,20 +223,16 @@ class InlineSuggestionsUi(override val ctx: Context) : Ui {
 
     @RequiresApi(Build.VERSION_CODES.R)
     fun setScrollableViews(views: List<InlineContentView?>) {
+        clearScrollView()
         val flexbox = view(::FlexboxLayout) {
             flexWrap = FlexWrap.NOWRAP
             justifyContent = JustifyContent.CENTER
         }
-        val parentSurfaceControl = scrollSurfaceView.surfaceControl
         views.forEach {
             if (it == null) return@forEach
             scrollableContentViews.add(it)
             it.setSurfaceControlCallback(object : InlineContentView.SurfaceControlCallback {
-                override fun onCreated(surfaceControl: SurfaceControl) {
-                    SurfaceControl.Transaction()
-                        .reparent(surfaceControl, parentSurfaceControl)
-                        .apply()
-                }
+                override fun onCreated(surfaceControl: SurfaceControl) = attachToClip(surfaceControl)
 
                 override fun onDestroyed(surfaceControl: SurfaceControl) {}
             })

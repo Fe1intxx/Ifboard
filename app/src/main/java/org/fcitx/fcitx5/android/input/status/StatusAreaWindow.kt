@@ -101,6 +101,8 @@ class StatusAreaWindow : InputWindow.ExtendedInputWindow<StatusAreaWindow>(),
         }
     }
 
+    private var dragging = false
+
     // 长按任意格子拖动即可自由排序，松手后记住顺序
     private val dragHelper by lazy {
         ItemTouchHelper(object : ItemTouchHelper.SimpleCallback(
@@ -125,6 +127,7 @@ class StatusAreaWindow : InputWindow.ExtendedInputWindow<StatusAreaWindow>(),
             override fun onSelectedChanged(viewHolder: RecyclerView.ViewHolder?, actionState: Int) {
                 super.onSelectedChanged(viewHolder, actionState)
                 if (actionState == ItemTouchHelper.ACTION_STATE_DRAG) {
+                    dragging = true
                     quickActions.dismissMenus()
                     viewHolder?.itemView?.apply {
                         performHapticFeedback(HapticFeedbackConstants.LONG_PRESS)
@@ -137,12 +140,16 @@ class StatusAreaWindow : InputWindow.ExtendedInputWindow<StatusAreaWindow>(),
                 super.clearView(recyclerView, viewHolder)
                 viewHolder.itemView.animate().scaleX(1f).scaleY(1f).setDuration(120).start()
                 QuickActionLayout.saveTileOrder(adapter.entries.filterIndexed { i, _ -> !isEditTile(i) }.map { it.orderKey })
+                dragging = false
+                recyclerView.post { refresh() }
             }
         })
     }
 
     /** 按保存的布局只显示「磁贴」区的功能（菜单栏上的和隐藏的不在这里） */
     private fun refresh() {
+        // 手里正拖着一个，等放下再刷新，不然会从手里掉下去
+        if (dragging) return
         val all = quickActions.allEntries(lastActions)
         val layout = QuickActionLayout.resolve(all.keys.toList())
         adapter.entries = (layout.tiles.mapNotNull { all[it] } + editTile).toTypedArray()
@@ -209,6 +216,7 @@ class StatusAreaWindow : InputWindow.ExtendedInputWindow<StatusAreaWindow>(),
     }
 
     override fun onDetached() {
+        dragging = false
         quickActions.dismissMenus()
         QuickActionLayout.removeListener(onLayoutChanged)
         quickActions.removeEntriesListener(onEntriesChanged)

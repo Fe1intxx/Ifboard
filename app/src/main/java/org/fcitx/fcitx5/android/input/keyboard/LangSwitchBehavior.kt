@@ -9,6 +9,7 @@ import org.fcitx.fcitx5.android.data.prefs.ManagedPreferenceEnum
 
 enum class LangSwitchBehavior(override val stringRes: Int) : ManagedPreferenceEnum {
     Enumerate(R.string.space_behavior_enumerate),
+    LastUsed(R.string.lang_switch_behavior_last_used),
     ToggleActivate(R.string.space_behavior_activate),
     NextInputMethodApp(R.string.lang_switch_behavior_next_ime_app);
 }

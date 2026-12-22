@@ -53,7 +53,7 @@ class KeySwipeFragment : CategoryPreferenceFragment(AppPrefs.getInstance().keybo
                 key = "key_swipe_enabled"
                 isPersistent = false
                 title = "给字母键指定动作"
-                summary = "默认关闭，滑一下输入键帽角上的符号。打开后可以给每个键改成复制、粘贴，或输入你自己的文字和符号"
+                summary = "每个键可以改成复制、粘贴，或你自己的文字"
                 isIconSpaceReserved = false
                 isChecked = KeySwipeActions.enabled
                 setOnPreferenceChangeListener { _, on ->
@@ -72,7 +72,7 @@ class KeySwipeFragment : CategoryPreferenceFragment(AppPrefs.getInstance().keybo
             addKeyedPreference(
                 key = "ifb_swipe_recommended",
                 title = "套用推荐配置",
-                summary = "和电脑快捷键位置一致：A 全选、Z 撤销、X 剪切、C 复制、V 粘贴。其他键保持不变"
+                summary = "A 全选、Z 撤销、X 剪切、C 复制、V 粘贴"
             ) {
                 KeySwipeActions.save(KeySwipeActions.all() + KeySwipeActions.Recommended)
                 render()

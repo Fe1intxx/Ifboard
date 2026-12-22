@@ -5,6 +5,7 @@
 package org.fcitx.fcitx5.android.input.status
 
 import android.content.Context
+import android.content.res.ColorStateList
 import android.graphics.Typeface
 import android.graphics.drawable.ShapeDrawable
 import android.graphics.drawable.shapes.OvalShape
@@ -49,15 +50,6 @@ class StatusAreaEntryUi(override val ctx: Context, private val theme: Theme) : U
         scaleType = ImageView.ScaleType.FIT_CENTER
     }
 
-    val textIcon = view(::AutoScaleTextView) {
-        setTextSize(TypedValue.COMPLEX_UNIT_DIP, 18f)
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
-            typeface = Typeface.create(typeface, 600, false)
-        } else {
-            setTypeface(typeface, Typeface.BOLD)
-        }
-    }
-
     val label = textView {
         textSize = 14f
         isSingleLine = true
@@ -68,7 +60,6 @@ class StatusAreaEntryUi(override val ctx: Context, private val theme: Theme) : U
 
     private val iconBox = frameLayout {
         add(icon, lParams(dp(22), dp(22), android.view.Gravity.CENTER))
-        add(textIcon, lParams(wrapContent, wrapContent, android.view.Gravity.CENTER))
     }
 
     override val root = object : CustomGestureView(ctx) {
@@ -92,33 +83,12 @@ class StatusAreaEntryUi(override val ctx: Context, private val theme: Theme) : U
     fun setEntry(entry: StatusAreaEntry) {
         val contentColor =
             if (entry.active) theme.genericActiveForegroundColor else theme.keyTextColor
-        if (entry.icon != 0) {
-            icon.visibility = View.VISIBLE
-            textIcon.visibility = View.GONE
-            icon.imageDrawable = ctx.drawable(entry.icon)!!.mutate().apply {
-                setTint(contentColor)
-            }
-        } else {
-            icon.visibility = View.GONE
-            textIcon.visibility = View.VISIBLE
-            textIcon.text = getFirstCharacter(entry.label)
-            textIcon.setTextColor(contentColor)
-        }
+        icon.imageTintList = ColorStateList.valueOf(contentColor)
+        icon.setImageDrawable(entry.image(ctx))
         bkgDrawable.setColor(
             if (entry.active) theme.genericActiveBackgroundColor else theme.keyBackgroundColor
         )
         label.setTextColor(contentColor)
         label.text = entry.label
-    }
-
-    private fun getFirstCharacter(s: String): String {
-        if (s.isEmpty()) return ""
-        return if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.N) {
-            val iterator = BreakIterator.getCharacterInstance()
-            iterator.setText(s)
-            s.substring(iterator.first(), iterator.next())
-        } else {
-            s.substring(0, s.offsetByCodePoints(0, 1))
-        }
     }
 }

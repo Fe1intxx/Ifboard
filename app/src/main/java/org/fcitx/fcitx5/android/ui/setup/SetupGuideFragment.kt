@@ -13,6 +13,7 @@ import android.view.Gravity
 import android.view.LayoutInflater
 import android.view.View
 import android.view.ViewGroup
+import android.view.WindowManager
 import android.widget.EditText
 import android.widget.FrameLayout
 import android.widget.LinearLayout
@@ -36,9 +37,11 @@ import org.fcitx.fcitx5.android.daemon.FcitxConnection
 import org.fcitx.fcitx5.android.daemon.FcitxDaemon
 import org.fcitx.fcitx5.android.data.InputFeedbacks.InputFeedbackMode
 import org.fcitx.fcitx5.android.data.prefs.AppPrefs
+import org.fcitx.fcitx5.android.input.status.QuickActionLayout
 import org.fcitx.fcitx5.android.input.keyboard.KeyboardCatalog
 import org.fcitx.fcitx5.android.input.keyboard.SpaceLongPressBehavior
 import org.fcitx.fcitx5.android.data.prefs.ManagedPreference
+import org.fcitx.fcitx5.android.data.theme.ThemeManager
 import org.fcitx.fcitx5.android.ifboard.GrammarModel
 import org.fcitx.fcitx5.android.ifboard.IfboardSync
 import org.fcitx.fcitx5.android.ifboard.RimeSchemas
@@ -335,6 +338,7 @@ class SetupGuideFragment : Fragment() {
         confirmShown = null
         syncStatus = null
         syncCard = null
+        toolbarCard = null
         if (page == SetupPage.Typing) {
             typingFcitx = null
             FcitxDaemon.disconnect(CONNECTION)
@@ -491,6 +495,15 @@ class SetupGuideFragment : Fragment() {
             ui.toggle(this, title, note, pref.getValue() != InputFeedbackMode.Disabled) {
                 pref.setValue(if (it) InputFeedbackMode.Enabled else InputFeedbackMode.Disabled)
             }
+        ui.label(this, "外观")
+        switch("键盘颜色跟随应用", "应用是深色键盘就深，是浅色就浅。想连色调也贴合，再到「主题与颜色」里开「精确取色」", ThemeManager.prefs.followHostAppearance)
+        // 系统不支持的手机上开了也没变化，就不问了
+        val blur = Build.VERSION.SDK_INT >= Build.VERSION_CODES.S &&
+            requireContext().getSystemService(WindowManager::class.java)?.isCrossWindowBlurEnabled == true
+        if (blur) switch("液态玻璃效果", "键盘像磨砂玻璃，透出一点后面的颜色；关掉更省电", ThemeManager.prefs.glassEffect)
+        switch("键盘顶部圆角", "上面两个角是圆的，像一块独立的面板；关掉就是直边", ThemeManager.prefs.panelCorners)
+        switch("边框流光", "键盘弹出时，边缘走一圈淡淡的光。想一直亮着、换个颜色，到「主题与颜色」里选", ThemeManager.prefs.borderBeam)
+        ui.label(this, "按钮和开关的颜色、键盘主题，都在「主题与颜色」里换。")
         ui.label(this, "手感")
         feedback("按键振动", "按下按键时轻轻振一下", kb.hapticOnKeyPress)
         feedback("按键音", "按下按键时有声音", kb.soundOnKeyPress)
@@ -499,10 +512,15 @@ class SetupGuideFragment : Fragment() {
         switch("滑行输入", "手指划过字母就能打字，适合英文和小鹤双拼", kb.glideTyping)
         switch("英文自动纠正", "按空格时改正拼错的单词", kb.englishAutoCorrect)
         switch("英文句首大写", "句子开头自动切到大写", kb.englishAutoCapitalize)
+        switch("成对符号自动补全", "打「（」自动补上「）」，光标停在中间，引号、书名号也一样", kb.autoPairSymbols)
         switch("双击空格输入句号", "只在英文键盘里有效", kb.englishDoubleSpacePeriod)
         ui.label(this, "键盘上显示什么")
-        switch("地球键", "用来切换中英文等输入法", kb.showLangSwitchKey)
-        switch("语音按钮", "工具栏上的麦克风", kb.showVoiceInputButton)
+        toolbarCard = card("菜单栏和磁贴", "") {
+            startActivity(AppUtil.mainIntent(requireContext(), SettingsRoute.QuickActions))
+        }
+        renderToolbarCard()
+        switch("地球键", "点一下切换中英文。常用的不止两种时，可以在「输入方案与语言」里改成只在最近两种之间切", kb.showLangSwitchKey)
+        switch("语音按钮", "菜单栏右边的麦克风", kb.showVoiceInputButton)
         switch("剪贴板历史", "记住复制过的文字，只存在这台手机上", AppPrefs.getInstance().clipboard.clipboardListening)
     }
 
@@ -516,12 +534,21 @@ class SetupGuideFragment : Fragment() {
         Unit
     }
 
+    private var toolbarCard: GuideUi.Card? = null
+
+    private fun renderToolbarCard() {
+        val names = QuickActionLayout.toolbarNames(requireContext())
+        toolbarCard?.note?.text = "键盘顶上那排按钮，和左上角四格图标里的磁贴。现在顶上放着：" +
+            names.joinToString("、").ifEmpty { "什么都没放" } + "。点按调整"
+    }
+
     private var syncStatus: TextView? = null
     private var syncCard: GuideUi.Card? = null
 
     override fun onResume() {
         super.onResume()
         if (page == SetupPage.Typing) typingRefreshImes?.invoke()
+        renderToolbarCard()
         val ctx = context ?: return
         syncStatus?.text = when {
             IfboardSync.configured(ctx) || ClipSync.isPaired() -> {
@@ -562,7 +589,7 @@ class SetupGuideFragment : Fragment() {
             "上下左右移动光标"
         )
         card("从删除键向左滑 / 向上滑", "选中删除 / 清空输入框")
-        card("按住字母键向下滑", "输入数字和符号。想改成复制、粘贴等，在「按键与手势 → 字母键上滑 / 下滑」里打开")
+        card("按住字母键向下滑", "输入数字和符号。想改成复制、粘贴等，在「滑行与手势 → 字母键上滑 / 下滑」里打开")
         card("点左上角的四格图标", "单手模式、悬浮键盘、传文件等都在里面")
         Unit
     }

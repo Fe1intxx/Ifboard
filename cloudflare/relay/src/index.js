@@ -23,6 +23,7 @@
  *   DELETE /v1/<room>/f/<id>     → 204
  *   DELETE /v1/<room>/f          清空本房间的全部文件 → 204
  *   可选请求头 X-Ifb-Dev：写入后通知 "files" 时跳过这台设备自己的连接。
+ *   可选请求头 X-Ifb-Quiet: 1：这次写入不通知 "files"（收到通知后做的同步再上传时用，免得几台设备互相触发）。
  *
  *   id   = HMAC(store, 路径) 的前 32 位十六进制；meta = 加密后的 {路径, sha256, mtime, 设备}（base64）。
  *   内容 = 客户端 gzip 后再 AES-GCM 加密的密文。服务端看不到路径，也看不到内容。
@@ -349,7 +350,7 @@ export class Room {
              meta = excluded.meta, chunks = excluded.chunks`,
           id, ver, ts, body.byteLength, meta, n);
       });
-      this.notify(dev);
+      if (request.headers.get("X-Ifb-Quiet") !== "1") this.notify(dev);
       return json({ ver, ts });
     }
 
@@ -359,7 +360,7 @@ export class Room {
           this.sql.exec("DELETE FROM chunks WHERE id = ?", id);
           this.sql.exec("DELETE FROM files WHERE id = ?", id);
         });
-        this.notify(dev);
+        if (request.headers.get("X-Ifb-Quiet") !== "1") this.notify(dev);
       }
       return new Response(null, { status: 204 });
     }

@@ -48,7 +48,7 @@ class CategoryVoiceFragment : CategoryPreferenceFragment(AppPrefs.getInstance().
             addPreference(SwitchPreferenceCompat(ctx).apply {
                 key = OfflineVoiceModel.PREF_ENABLED
                 title = "语音输入优先用离线识别"
-                summary = "已下载模型时，中文 / 英文语音在手机本地识别：不联网、声音不离开手机，边说边出字"
+                summary = "在手机上识别，不联网，边说边出字"
                 isIconSpaceReserved = false
                 isSingleLineTitle = false
                 setDefaultValue(true)

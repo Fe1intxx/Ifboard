@@ -35,7 +35,7 @@ object QuickActionLayout {
     /** 磁贴的默认顺序（没有保存过排序时使用） */
     val DEFAULT_TILES: List<String> = listOf(
         Type.SyncDict, Type.OneHanded, Type.TextEditing, Type.SwitchInputMethod, Type.FloatingKeyboard,
-        Type.ClipSync, Type.Transfer, Type.AutoSpace, Type.ThemeList,
+        Type.ClipSync, Type.Transfer, Type.AutoSpace, Type.ThemeList, Type.AppColor,
         Type.InputMethod, Type.Keyboard, Type.ReloadConfig, Type.PasswordManager
     ).map { key(it) }
 
@@ -68,7 +68,42 @@ object QuickActionLayout {
     }
 
     private fun readList(key: String): List<String>? =
-        prefs.getString(key, null)?.split(',')?.filter { it.isNotBlank() }
+        prefs.getString(key, null)?.split(',')?.filter { it.isNotBlank() }?.map(::stableKey)?.distinct()
+
+    /** 1.6.1 以前 Rime 开关的标识带着方案名，读的时候去掉 */
+    internal fun stableKey(key: String) = if (key.startsWith("f:")) "f:" + RimeSwitch.stableName(key.drop(2)) else key
+
+    // ---------------------------------------------------------------- 见过的状态开关
+    //
+    // Rime 的开关只有正在用中文方案时才拿得到。记下来，在设置里、在英文键盘里编辑时也看得到它们
+
+    /** @param icon 引擎给的图标名 */
+    data class Known(val key: String, val label: String, val glyph: String, val icon: String)
+
+    private const val KEY_KNOWN = "known_actions"
+
+    fun known(): List<Known> = prefs.getString(KEY_KNOWN, null).orEmpty().lines().mapNotNull { line ->
+        line.split('\t').takeIf { it.size == 4 }?.let { (key, label, glyph, icon) -> Known(key, label, glyph, icon) }
+    }
+
+    private var lastSeen: List<Known> = emptyList()
+
+    /** [now] 是当前输入法给出的全部开关；同一类的旧记录换成新的 */
+    fun remember(now: List<Known>) {
+        if (now.isEmpty() || now == lastSeen) return
+        lastSeen = now
+        val old = known()
+        val new = mergeKnown(old, now)
+        if (new != old) prefs.edit().putString(KEY_KNOWN, new.joinToString("\n") {
+            listOf(it.key, it.label, it.glyph, it.icon).joinToString("\t") { f -> f.replace('\t', ' ').replace('\n', ' ') }
+        }).apply()
+    }
+
+    internal fun mergeKnown(old: List<Known>, now: List<Known>): List<Known> {
+        fun rime(k: Known) = k.key.startsWith("f:rime-")
+        val groups = now.map(::rime).toSet()
+        return now + old.filter { rime(it) !in groups }
+    }
 
     /** 已保存的菜单栏（没保存过就是默认的 5 个） */
     fun toolbarKeys(): List<String> = readList(KEY_TOOLBAR) ?: DEFAULT_TOOLBAR
@@ -134,6 +169,12 @@ object QuickActionLayout {
             .putBoolean(KEY_PASSWORD_HIDDEN_ONCE, true)
             .apply()
         listeners.toList().forEach { it() }
+    }
+
+    /** 菜单栏上现在放着什么，引导里拿来说一句 */
+    fun toolbarNames(ctx: Context): List<String> {
+        val all = QuickActionCatalog.editorItems(ctx)
+        return resolve(all.keys.toList()).toolbar.mapNotNull { all[it]?.label }
     }
 
     /** 只保存磁贴的新顺序（在磁贴面板里直接拖动时） */

@@ -49,6 +49,30 @@ public sealed class CloudStore : SettingsSyncEngine.IRemoteStore, IDisposable
 
     public void Dispose() => _http.Dispose();
 
+    /// <summary>
+    /// 为真时写入和删除都带 X-Ifb-Quiet: 1，中转不再给其他设备发 "files"。
+    /// 收到别的设备的通知后做的同步要这样上传，否则几台设备会一直互相触发。随 async 调用链传递。
+    /// </summary>
+    private static readonly AsyncLocal<bool> QuietWrites = new();
+
+    /// <summary>在 using 范围内的写入不通知其他设备</summary>
+    public static IDisposable Quiet()
+    {
+        var prev = QuietWrites.Value;
+        QuietWrites.Value = true;
+        return new QuietScope(prev);
+    }
+
+    private sealed class QuietScope(bool prev) : IDisposable
+    {
+        public void Dispose() => QuietWrites.Value = prev;
+    }
+
+    private static void MarkQuiet(HttpRequestMessage req)
+    {
+        if (QuietWrites.Value) req.Headers.Add("X-Ifb-Quiet", "1");
+    }
+
     /// <summary>同步总开关开启、主同步方式为 Cloudflare、填了中转地址并且已配对时返回可用的存储；否则 null</summary>
     public static CloudStore? TryCreate()
     {
@@ -241,6 +265,7 @@ public sealed class CloudStore : SettingsSyncEngine.IRemoteStore, IDisposable
             Content = new ByteArrayContent(SealContent(_store, bytes))
         };
         req.Headers.Add("X-Ifb-Meta", SealMeta(_store, path, sha, DateTimeOffset.UtcNow.ToUnixTimeMilliseconds(), _dev, bytes.Length));
+        MarkQuiet(req);
         using var resp = await _http.SendAsync(req, ct);
         if (!resp.IsSuccessStatusCode) throw Fail(resp.StatusCode, "上传失败");
         long ver = 0, ts = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
@@ -258,7 +283,9 @@ public sealed class CloudStore : SettingsSyncEngine.IRemoteStore, IDisposable
     {
         var path = Full(relPath);
         var id = FileId(_store, path);
-        using var resp = await _http.DeleteAsync($"{_root}/{id}", ct);
+        using var req = new HttpRequestMessage(HttpMethod.Delete, $"{_root}/{id}");
+        MarkQuiet(req);
+        using var resp = await _http.SendAsync(req, ct);
         if (resp.StatusCode != HttpStatusCode.NotFound && !resp.IsSuccessStatusCode)
             throw Fail(resp.StatusCode, "删除失败");
         _listing?.Remove(path);

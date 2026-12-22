@@ -70,7 +70,7 @@ class CategoryClipboardFragment : CategoryPreferenceFragment(AppPrefs.getInstanc
             masterPref = SwitchPreferenceCompat(ctx).apply {
                 key = AppPrefs.getInstance().clipboard.clipboardListening.key
                 title = "剪贴板"
-                summary = "关掉后不再记录，键盘菜单里的剪贴板、粘贴提示和剪贴板同步也都收起来"
+                summary = "关掉后不再记录，相关按钮和同步一起收起"
                 isIconSpaceReserved = false
                 isSingleLineTitle = false
                 isPersistent = false
@@ -91,7 +91,7 @@ class CategoryClipboardFragment : CategoryPreferenceFragment(AppPrefs.getInstanc
             panelSyncPref = SwitchPreferenceCompat(ctx).apply {
                 key = ClipboardSyncBarState.PREF_SHOW_PANEL_SYNC
                 title = "键盘剪贴板里显示连接信息"
-                summary = "在「剪贴板」标题旁显示连着哪台设备，点一下马上同步"
+                summary = "标题旁显示连着哪台设备，点一下马上同步"
                 setDefaultValue(true)
                 isIconSpaceReserved = false
                 isSingleLineTitle = false
@@ -99,7 +99,7 @@ class CategoryClipboardFragment : CategoryPreferenceFragment(AppPrefs.getInstanc
             addKeyedPreference(
                 key = "ifb_sync_clear_clipboard",
                 titleRes = R.string.clear_clb_db,
-                summary = "永久删除本机已保存的全部剪贴板历史记录"
+                summary = "删掉本机保存的全部记录，不能恢复"
             ) {
                 AlertDialog.Builder(ctx)
                     .setTitle(R.string.clear_clb_db)

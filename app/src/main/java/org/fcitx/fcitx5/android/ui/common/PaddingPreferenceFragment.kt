@@ -12,15 +12,22 @@ import android.graphics.Color
 import android.graphics.Paint
 import android.graphics.Rect
 import android.graphics.RectF
-import android.graphics.Typeface
 import android.graphics.drawable.GradientDrawable
 import android.graphics.drawable.RippleDrawable
+import android.os.Build
 import android.os.Bundle
+import android.text.SpannableStringBuilder
+import android.text.Spanned
+import android.text.TextUtils
+import android.text.style.ForegroundColorSpan
 import android.util.TypedValue
+import android.view.Gravity
+import android.view.HapticFeedbackConstants
 import android.view.LayoutInflater
 import android.view.View
 import android.view.ViewGroup
 import android.widget.CompoundButton
+import android.widget.FrameLayout
 import android.widget.TextView
 import androidx.annotation.CallSuper
 import androidx.core.graphics.ColorUtils
@@ -28,10 +35,12 @@ import androidx.core.view.ViewCompat
 import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.doOnLayout
 import androidx.navigation.fragment.NavHostFragment
+import androidx.navigation.fragment.findNavController
 import androidx.preference.Preference
 import androidx.preference.PreferenceCategory
 import androidx.preference.PreferenceGroup
 import androidx.preference.PreferenceGroupAdapter
+import androidx.preference.TwoStatePreference
 import androidx.recyclerview.widget.LinearLayoutManager
 import androidx.recyclerview.widget.RecyclerView
 import kotlin.math.max
@@ -81,6 +90,9 @@ abstract class PaddingPreferenceFragment : MyPreferenceFragment() {
             if (tb != null) {
                 val extra = WarmPaperUi.dp(rv.context, 8f)
                 rv.topPadding = WarmPaperUi.dp(rv.context, 92f)
+                tb.setTag(R.id.ifb_toolbar_owner, this@PaddingPreferenceFragment)
+                val title = addLargeTitle(rv)
+                val titleH = if (title == null) 0 else WarmPaperUi.dp(rv.context, LARGE_TITLE_DP)
                 var userScrolled = false
                 rv.addOnScrollListener(object : RecyclerView.OnScrollListener() {
                     override fun onScrollStateChanged(recyclerView: RecyclerView, newState: Int) {
@@ -89,7 +101,7 @@ abstract class PaddingPreferenceFragment : MyPreferenceFragment() {
                 })
                 val syncTop = {
                     val tbH = maxOf(tb.bottom, tb.height)
-                    val targetTop = tbH + extra
+                    val targetTop = tbH + extra + titleH
                     if (tbH > 0 && rv.paddingTop != targetTop) {
                         rv.topPadding = targetTop
                         if (!userScrolled && activeHighlightKey == null && highlightTargetKey().isNullOrEmpty()) {
@@ -99,6 +111,20 @@ abstract class PaddingPreferenceFragment : MyPreferenceFragment() {
                     }
                 }
                 if (tb.height > 0 || tb.bottom > 0) syncTop() else tb.doOnLayout { syncTop() }
+                fun followScroll() {
+                    if (tb.getTag(R.id.ifb_toolbar_owner) !== this@PaddingPreferenceFragment) return
+                    val scrolled = scrolledPx(rv)
+                    title?.translationY = (tb.bottom - scrolled).toFloat()
+                    title?.visibility = if (scrolled < titleH) View.VISIBLE else View.INVISIBLE
+                    // 边滚边淡出，停在半路时不会剩下半截字
+                    title?.alpha = (1 - scrolled / (titleH * 0.6f)).coerceIn(0f, 1f)
+                    WarmPaperUi.setToolbarScroll(tb, scrolled, titleH)
+                }
+                WarmPaperUi.setToolbarScroll(tb, 0, titleH)
+                rv.addOnScrollListener(object : RecyclerView.OnScrollListener() {
+                    override fun onScrolled(recyclerView: RecyclerView, dx: Int, dy: Int) = followScroll()
+                })
+                rv.addOnLayoutChangeListener { _, _, _, _, _, _, _, _, _ -> followScroll() }
                 val listener = View.OnLayoutChangeListener { _, _, _, _, _, _, _, _, _ -> syncTop() }
                 tb.addOnLayoutChangeListener(listener)
                 attachedToolbar = tb
@@ -108,6 +134,50 @@ abstract class PaddingPreferenceFragment : MyPreferenceFragment() {
             rv.topPadding = WarmPaperUi.dp(rv.context, 8f)
         }
 
+    }
+
+    /** 列表往上滚了多少。第一行已经滚出去就不用再算，反正标题早看不见了 */
+    private fun scrolledPx(rv: RecyclerView): Int {
+        val first = rv.getChildAt(0) ?: return 0
+        if (rv.getChildAdapterPosition(first) > 0) return Int.MAX_VALUE / 2
+        return rv.paddingTop - (rv.layoutManager?.getDecoratedTop(first) ?: rv.paddingTop)
+    }
+
+    /** 页面开头的大标题，跟着内容一起滚走 */
+    private fun addLargeTitle(rv: RecyclerView): TextView? {
+        val frame = rv.parent as? ViewGroup ?: return null
+        val label = runCatching { findNavController().currentDestination?.label }.getOrNull()
+        if (label.isNullOrBlank()) return null
+        return TextView(rv.context).apply {
+            text = label
+            WarmPaperUi.applyTitle(this, 30f)
+            includeFontPadding = false
+            maxLines = 1
+            ellipsize = TextUtils.TruncateAt.END
+            gravity = Gravity.CENTER_VERTICAL
+            importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO // 顶栏已经念过一遍
+            val side = WarmPaperUi.dp(context, 20f)
+            setPadding(side, 0, side, 0)
+            frame.addView(this, FrameLayout.LayoutParams(FrameLayout.LayoutParams.MATCH_PARENT, WarmPaperUi.dp(context, LARGE_TITLE_DP)))
+        }
+    }
+
+    /** 开关轻轻振一下，和系统设置一样；系统里关了触感就不振 */
+    override fun onPreferenceTreeClick(preference: Preference): Boolean {
+        if (preference is TwoStatePreference) {
+            listView?.performHapticFeedback(
+                when {
+                    Build.VERSION.SDK_INT < Build.VERSION_CODES.UPSIDE_DOWN_CAKE -> HapticFeedbackConstants.CLOCK_TICK
+                    preference.isChecked -> HapticFeedbackConstants.TOGGLE_ON
+                    else -> HapticFeedbackConstants.TOGGLE_OFF
+                }
+            )
+        }
+        return super.onPreferenceTreeClick(preference)
+    }
+
+    private companion object {
+        const val LARGE_TITLE_DP = 52f
     }
 
     /** 样式跟着每次绑定走：开关、摘要变化会重新绑定整行，只在进屏时设一次的话颜色会被系统默认值盖掉 */
@@ -139,6 +209,11 @@ abstract class PaddingPreferenceFragment : MyPreferenceFragment() {
         highlightProgress = 0f
         toolbarLayoutListener?.let { attachedToolbar?.removeOnLayoutChangeListener(it) }
         toolbarLayoutListener = null
+        // 新页面先建好、旧页面后拆：顶栏已经归新页面管了，就别去动它
+        attachedToolbar?.takeIf { it.getTag(R.id.ifb_toolbar_owner) === this }?.let {
+            it.setTag(R.id.ifb_toolbar_owner, null)
+            WarmPaperUi.setToolbarScroll(it, 0)
+        }
         attachedToolbar = null
         super.onDestroyView()
     }
@@ -188,8 +263,8 @@ abstract class PaddingPreferenceFragment : MyPreferenceFragment() {
         val ctx = view.context
         val p = WarmPaperUi.palette(ctx)
 
-        // 行会复用，先复原再决定要不要变灰
-        view.alpha = if (item == null || item.isEnabled) 1f else 0.45f
+        // 行会复用，先复原再决定要不要变灰。分组标题在系统里永远算「禁用」，不能跟着变灰
+        view.alpha = if (item == null || item is PreferenceCategory || item.isEnabled) 1f else 0.45f
 
         if (item is PreferenceCategory) {
             view.background = null
@@ -197,9 +272,9 @@ abstract class PaddingPreferenceFragment : MyPreferenceFragment() {
             // 系统分类标题自带一段外边距，和卡片间距叠在一起会空出一大块
             (view.layoutParams as? ViewGroup.MarginLayoutParams)?.let { it.topMargin = 0; it.bottomMargin = 0 }
             view.setPaddingRelative(
-                WarmPaperUi.dp(ctx, 6f),
-                WarmPaperUi.dp(ctx, 8f),
-                WarmPaperUi.dp(ctx, 18f),
+                WarmPaperUi.dp(ctx, 4f),
+                WarmPaperUi.dp(ctx, 16f),
+                WarmPaperUi.dp(ctx, 16f),
                 WarmPaperUi.dp(ctx, 8f)
             )
             // 分类标题不给图标留位置，和下方卡片左边对齐
@@ -209,9 +284,9 @@ abstract class PaddingPreferenceFragment : MyPreferenceFragment() {
                 (it.layoutParams as? ViewGroup.MarginLayoutParams)?.marginStart = 0
             }
             view.findViewById<TextView>(android.R.id.title)?.apply {
-                typeface = Typeface.DEFAULT
-                setTextSize(TypedValue.COMPLEX_UNIT_SP, 13.5f)
-                setTextColor(p.muted)
+                typeface = WarmPaperUi.MEDIUM
+                setTextSize(TypedValue.COMPLEX_UNIT_SP, 14f)
+                setTextColor(p.brandInk)
                 isSingleLine = false
             }
             return
@@ -226,24 +301,24 @@ abstract class PaddingPreferenceFragment : MyPreferenceFragment() {
 
         val mask = GradientDrawable().apply {
             shape = GradientDrawable.RECTANGLE
-            cornerRadius = WarmPaperUi.dpf(ctx, 16f)
+            cornerRadius = WarmPaperUi.dpf(ctx, WarmPaperUi.CARD_RADIUS_DP)
             setColor(Color.WHITE)
         }
         view.background = RippleDrawable(ColorStateList.valueOf(p.brandSoft), null, mask)
-        view.minimumHeight = WarmPaperUi.dp(ctx, 52f)
+        view.minimumHeight = WarmPaperUi.dp(ctx, 60f)
         view.setPaddingRelative(
             WarmPaperUi.dp(ctx, 16f),
-            WarmPaperUi.dp(ctx, 9f),
+            WarmPaperUi.dp(ctx, 12f),
             WarmPaperUi.dp(ctx, 16f),
-            WarmPaperUi.dp(ctx, 9f)
+            WarmPaperUi.dp(ctx, 12f)
         )
 
         // 去掉默认布局里文字区上下各 16dp 的留白，行高回到约 60dp（规范最小 52）
         (titleView.parent as? View)?.let { it.setPadding(it.paddingLeft, 0, it.paddingRight, 0) }
         titleView.apply {
             setTextColor(p.text)
-            setTextSize(TypedValue.COMPLEX_UNIT_SP, 16f)
-            typeface = Typeface.DEFAULT
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 17f)
+            typeface = WarmPaperUi.MEDIUM
             isSingleLine = false
             maxLines = 3
         }
@@ -251,8 +326,9 @@ abstract class PaddingPreferenceFragment : MyPreferenceFragment() {
             android.content.res.ColorStateList.valueOf(p.textSecondary)
         view.findViewById<TextView>(android.R.id.summary)?.apply {
             setTextColor(p.muted)
-            setTextSize(TypedValue.COMPLEX_UNIT_SP, 12.5f)
-            setLineSpacing(WarmPaperUi.dpf(ctx, 1.5f), 1.06f)
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 14f)
+            setLineSpacing(0f, 1.2f)
+            if (paddingTop == 0) setPadding(paddingLeft, WarmPaperUi.dp(ctx, 3f), paddingRight, paddingBottom)
             maxLines = 6
             isVerticalScrollBarEnabled = false
         }
@@ -296,8 +372,7 @@ abstract class PaddingPreferenceFragment : MyPreferenceFragment() {
                     when {
                         v.isNullOrEmpty() -> note
                         v.contains(note) -> v
-                        v.length <= 16 -> "$v · $note"
-                        else -> "$v\n$note"
+                        else -> withValue(pref.context, v, note)
                     }
                 }
             } else {
@@ -308,6 +383,13 @@ abstract class PaddingPreferenceFragment : MyPreferenceFragment() {
         }
     }
 
+    /** 现在选的是什么用正文的颜色单独一行，说明在下面：扫一眼就能找到当前值 */
+    private fun withValue(ctx: android.content.Context, value: String, note: String): CharSequence =
+        SpannableStringBuilder(value).apply {
+            setSpan(ForegroundColorSpan(WarmPaperUi.palette(ctx).text), 0, length, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
+            append(if (value.length + note.length <= 20) " · " else "\n").append(note)
+        }
+
     /** 将相邻设置项合并成圆角卡片，并支持搜索高亮叠加 */
     private class WarmCardDecoration(
         list: RecyclerView,
@@ -315,11 +397,11 @@ abstract class PaddingPreferenceFragment : MyPreferenceFragment() {
         private val highlightAlphaProvider: () -> Float
     ) : RecyclerView.ItemDecoration() {
         private val ctx = list.context
-        private val p = WarmPaperUi.palette(ctx)
+        private val p get() = WarmPaperUi.palette(ctx) // 换主色后要拿到新的
         private val dark = WarmPaperUi.isDark(ctx)
         private val density = list.resources.displayMetrics.density
         private val side = (16f * density).toInt()
-        private val radius = 16f * density
+        private val radius = WarmPaperUi.CARD_RADIUS_DP * density
         private val dividerInset = 16f * density
         private val highlightFillPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
             style = Paint.Style.FILL
@@ -425,7 +507,7 @@ abstract class PaddingPreferenceFragment : MyPreferenceFragment() {
             highlightFillPaint.color = ColorUtils.setAlphaComponent(p.brand, fillAlpha)
             highlightStrokePaint.color = ColorUtils.setAlphaComponent(p.brand, strokeAlpha)
             val inset = 2f * density
-            val r = 16f * density
+            val r = 10f * density
             for (i in 0 until parent.childCount) {
                 val child = parent.getChildAt(i)
                 val pos = parent.getChildAdapterPosition(child)

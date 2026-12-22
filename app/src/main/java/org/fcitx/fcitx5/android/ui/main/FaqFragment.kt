@@ -25,7 +25,7 @@ class FaqFragment : PaddingPreferenceFragment() {
                 }
                 addPreference(
                     title = "部分手机按键响应慢或偶尔无反应怎么办？",
-                    summary = "在「备份与高级」里打开「解决 vivo 按键检测问题」或关闭过渡动画；部分机型建议将 Ifboard 加入系统省电白名单。"
+                    summary = "在「兼容与排查」里打开「解决 vivo 按键检测问题」或关闭过渡动画；部分机型建议将 Ifboard 加入系统省电白名单。"
                 )
             }
             addCategory("小鹤双拼、纠错与滑行输入") {

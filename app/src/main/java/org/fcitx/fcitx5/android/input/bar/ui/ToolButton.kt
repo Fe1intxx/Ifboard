@@ -76,6 +76,8 @@ class ToolButton(context: Context) : CustomGestureView(context) {
         image.imageResource = icon
     }
 
+    fun setImage(image: Drawable?) = this.image.setImageDrawable(image)
+
     /** 用其他应用自己的彩色图标；传 null 就换回 [fallback]，按主题着色 */
     fun setAppIcon(icon: Drawable?, @DrawableRes fallback: Int, theme: Theme) {
         if (icon != null) {

@@ -56,6 +56,10 @@ class CategoryLanguagesFragment : CategoryPreferenceFragment(AppPrefs.getInstanc
             }
         }
 
+        screen.addSection("标点") {
+            addManaged(kb, "ifb_auto_pair")
+        }
+
         screen.addSection("英文辅助") {
             addManaged(
                 kb,

@@ -37,7 +37,14 @@ import javax.crypto.Cipher
 import javax.crypto.spec.GCMParameterSpec
 import javax.crypto.spec.SecretKeySpec
 
-internal class CloudStore(private val access: ClipSync.CloudAccess) : SettingsSync.RemoteStore {
+/**
+ * [quiet] 为真时写入和删除都带 X-Ifb-Quiet: 1，中转不再给其他设备发 "files"。
+ * 收到别的设备的通知后做的同步要这样上传，否则几台设备会一直互相触发。
+ */
+internal class CloudStore(
+    private val access: ClipSync.CloudAccess,
+    private val quiet: Boolean = false
+) : SettingsSync.RemoteStore {
 
     data class Entry(val id: String, val path: String, val ver: Long, val ts: Long, val sha256: String, val device: String)
 
@@ -140,6 +147,7 @@ internal class CloudStore(private val access: ClipSync.CloudAccess) : SettingsSy
     private fun req(url: String) = Request.Builder().url(url)
         .header("Authorization", "Bearer ${access.token}")
         .header("X-Ifb-Dev", access.dev)
+        .apply { if (quiet) header("X-Ifb-Quiet", "1") }
 
     private fun fail(code: Int, what: String): Nothing = error(
         when (code) {

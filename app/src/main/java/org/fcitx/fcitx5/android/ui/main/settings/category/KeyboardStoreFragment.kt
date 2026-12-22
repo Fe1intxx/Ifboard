@@ -685,7 +685,7 @@ class KeyboardStoreFragment : Fragment() {
             this.text = text
             setTextSize(TypedValue.COMPLEX_UNIT_SP, 13f)
             gravity = Gravity.CENTER
-            setTextColor(if (primary) Color.WHITE else p.brandInk)
+            setTextColor(if (primary) p.onBrand else p.brandInk)
             setPadding(dp(14f), dp(6f), dp(14f), dp(6f))
             background = WarmPaperUi.pillRipple(
                 context,
@@ -829,7 +829,7 @@ class KeyboardStoreFragment : Fragment() {
                 fun side(x: Float, r: Int, span: Int, label: String, paint: Paint = altKeyPaint, color: Int = p.textSecondary) =
                     drawKey(x, pad + r * (cellH + cellGap), sideW, span * (cellH + cellGap) - gapY, label, paint, color)
                 side(pad, 0, 1, "⇧"); side(pad, 1, 1, "🌐"); side(pad, 2, 2, "⎵"); side(pad, 4, 1, "123")
-                side(rightX, 0, 2, "⌫"); side(rightX, 2, 2, "⎵"); side(rightX, 4, 1, "↵", accentPaint, Color.WHITE)
+                side(rightX, 0, 2, "⌫"); side(rightX, 2, 2, "⎵"); side(rightX, 4, 1, "↵", accentPaint, p.onBrand)
                 for (r in rows.indices) {
                     // 首行和末行只有 4 个字母，两头是标点
                     val cells = if (rows[r].size >= 6) rows[r]
@@ -877,7 +877,7 @@ class KeyboardStoreFragment : Fragment() {
             val spaceW = innerW - sw1 - sw2 - gapX * 2f
             drawKey(pad, by, sw1, rowH, "?123", altKeyPaint, p.textSecondary)
             drawKey(pad + sw1 + gapX, by, spaceW, rowH, spec.spaceLabel, keyPaint, p.muted)
-            drawKey(w - pad - sw2, by, sw2, rowH, "↵", accentPaint, Color.WHITE)
+            drawKey(w - pad - sw2, by, sw2, rowH, "↵", accentPaint, p.onBrand)
         }
     }
 }

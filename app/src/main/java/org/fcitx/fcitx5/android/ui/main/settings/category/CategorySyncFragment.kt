@@ -167,7 +167,7 @@ class CategorySyncFragment : CategoryPreferenceFragment() {
             ) { pref -> testWebdav(pref) }
             oneDrivePref = addKeyedPreference(key = "ifb_sync_onedrive", title = "OneDrive 账号") { onOneDriveClick(ctx) }
             changePref = addKeyedPreference(
-                key = SyncPlan.PREF_METHOD, title = "更换同步方式", summary = "已经填好的内容会留着，随时可以换回来"
+                key = SyncPlan.PREF_METHOD, title = "更换同步方式", summary = "填好的内容会留着"
             ) { wizard(SyncSetupActivity.OPEN_METHOD) }
             backupPref = addKeyedPreference(key = SyncPlan.PREF_BACKUP, title = "备用同步") { wizard(SyncSetupActivity.OPEN_BACKUP) }
         }
@@ -193,7 +193,7 @@ class CategorySyncFragment : CategoryPreferenceFragment() {
                 key = "ifb_sync_to_backup",
                 title = "备份与恢复",
                 summary = "存一份完整的设置和词库，到文件或云端"
-            ) { navigateWithAnim(SettingsRoute.CategoryAdvanced(highlightKey = "ifb_adv_export_data")) }
+            ) { navigateWithAnim(SettingsRoute.CategoryBackup(highlightKey = "ifb_adv_export_data")) }
 
             val deviceIdPref = addKeyedPreference(
                 key = "ifb_dict_device_id",
@@ -251,7 +251,7 @@ class CategorySyncFragment : CategoryPreferenceFragment() {
         val backup = SyncPlan.backup()
 
         masterPref?.isChecked = on
-        masterPref?.summary = if (on) "关闭后停止一切同步和文件传输，键盘菜单里的相关按钮也会收起"
+        masterPref?.summary = if (on) "关掉后停止一切同步，相关按钮也会收起"
         else "已关闭。设置都还留着，打开就能接着用"
         statusSection?.isVisible = on
         wizardPref?.summary = when {

@@ -6,9 +6,12 @@
 package org.fcitx.fcitx5.android.input
 
 import androidx.lifecycle.lifecycleScope
+import android.animation.ValueAnimator
 import android.annotation.SuppressLint
 import android.content.res.Configuration
+import android.graphics.Canvas
 import android.graphics.Outline
+import android.graphics.Paint
 import android.graphics.Rect
 import android.graphics.Region
 import android.graphics.drawable.GradientDrawable
@@ -30,6 +33,7 @@ import androidx.annotation.RequiresApi
 import androidx.core.content.ContextCompat
 import androidx.core.graphics.ColorUtils
 import androidx.core.view.WindowInsetsCompat
+import androidx.core.view.isVisible
 import androidx.core.view.updateLayoutParams
 import org.fcitx.fcitx5.android.R
 import org.fcitx.fcitx5.android.core.CapabilityFlags
@@ -41,6 +45,7 @@ import org.fcitx.fcitx5.android.data.prefs.AppPrefs
 import org.fcitx.fcitx5.android.data.prefs.ManagedPreference
 import org.fcitx.fcitx5.android.data.prefs.ManagedPreferenceProvider
 import org.fcitx.fcitx5.android.data.theme.Theme
+import org.fcitx.fcitx5.android.data.theme.Plate
 import org.fcitx.fcitx5.android.data.theme.ThemeManager
 import org.fcitx.fcitx5.android.input.bar.KawaiiBarComponent
 import org.fcitx.fcitx5.android.input.broadcast.InputBroadcaster
@@ -143,22 +148,73 @@ class InputView(
 
     override fun onAttachedToWindow() {
         super.onAttachedToWindow()
+        applyGlass()
+        glassWatcher.start()
+        applyFloatingChrome()
+        beam?.resume()
+        service.updateFloatingWindowState()
+    }
+
+    private fun applyGlass() {
         // Ifboard liquid glass: blur the app behind the keyboard, keep keys opaque
         val cornerDp = if (isFloating) FLOATING_CORNER_DP else 0f
-        if (Glass.applyBackgroundBlur(keyboardView, theme.backgroundColor, cornerRadiusDp = cornerDp, host = this)) {
-            customBackground.alpha = 0f
+        val topCornerDp = if (!isFloating && rounded) PanelCorners.RADIUS_DP else null
+        val alpha = HostAppearance.glassAlpha(theme.backgroundColor)
+        glass = null
+        if (Glass.applyBackgroundBlur(keyboardView, theme.backgroundColor, alpha, cornerRadiusDp = cornerDp, topCornerRadiusDp = topCornerDp, host = this)) {
+            glass = alpha
+            customBackground.imageDrawable = Glass.sheen(theme.isDark)
             if (keyBorder) {
                 Glass.applyBackgroundBlur(
                     preedit.ui.root,
                     preedit.bkgColor,
+                    alpha,
                     topCornerRadiusDp = PreeditComponent.CORNER_RADIUS_DP,
                     host = this
                 )
             }
         }
-        applyFloatingChrome()
-        service.updateFloatingWindowState()
     }
+
+    /** 玻璃现在的浓淡；null 表示底板不透明 */
+    var glass: Float? = null
+        private set
+    private var glassAnimator: ValueAnimator? = null
+
+    /** 把玻璃调浓或调淡。只改一个颜色，不重新布局 */
+    fun fadeGlassTo(alpha: Float) {
+        val from = glass ?: return
+        if (kotlin.math.abs(from - alpha) < 0.03f) return
+        glass = alpha
+        fun tint(a: Float) {
+            Glass.retint(keyboardView, theme.backgroundColor, a)
+            if (keyBorder) Glass.retint(preedit.ui.root, preedit.bkgColor, a)
+        }
+        glassAnimator?.cancel()
+        if (AppPrefs.getInstance().advanced.disableAnimation.getValue()) return tint(alpha)
+        glassAnimator = ValueAnimator.ofFloat(from, alpha).apply {
+            duration = 220
+            addUpdateListener { tint(it.animatedValue as Float) }
+            start()
+        }
+    }
+
+    override fun dispatchTouchEvent(ev: MotionEvent): Boolean {
+        if (ev.actionMasked == MotionEvent.ACTION_DOWN) HostAppearance.onTouch()
+        return super.dispatchTouchEvent(ev)
+    }
+
+    fun boundsOfKeyboard() = Rect(keyboardView.left, keyboardView.top, keyboardView.right, keyboardView.bottom)
+
+    /** 键盘贴着屏幕底部显示时在屏幕上的位置；悬浮或没显示时返回 null */
+    fun dockedBoundsOnScreen(): Rect? {
+        if (isFloating || !isShown || keyboardView.width == 0) return null
+        val at = IntArray(2)
+        keyboardView.getLocationOnScreen(at)
+        return Rect(at[0], at[1], at[0] + keyboardView.width, at[1] + keyboardView.height)
+    }
+
+    private val glassWatcher = Glass.Watcher(context) { service.onBlurAvailabilityChanged() }
 
     val translatePanel by lazy {
         org.fcitx.fcitx5.android.input.inline.TranslatePanel(themedContext, theme, service, service.lifecycleScope).apply {
@@ -527,6 +583,58 @@ class InputView(
         }
     }
 
+    /** 顶上两个角是圆的；用户可以在设置里关掉 */
+    private val rounded = ThemeManager.prefs.panelCorners.getValue()
+    private var cornersOverlap = HostAppearance.overlapCorners
+    private var cornerPlate = ThemeManager.hostLook.plate
+
+    /** 应用的画面往键盘下面多铺多高，让圆角外面露出应用自己的内容 */
+    val cornerOverlap: Int
+        get() = if (rounded && cornersOverlap && !isFloating && keyboardView.isVisible) dp(PanelCorners.OVERLAP_DP) else 0
+
+    /** 换了输入框：圆角外面的画面从哪来可能不一样，圆角本身不变 */
+    fun refreshCorners() {
+        cornerPlate = ThemeManager.hostLook.plate
+        if (cornersOverlap != HostAppearance.overlapCorners) {
+            cornersOverlap = !cornersOverlap
+            requestLayout()
+        }
+        invalidate()
+    }
+
+    /** 露面后看到的颜色和补在圆角外面的不一样：只重画那两小块，不打断打字 */
+    fun recolorCorners(plate: Plate) {
+        if (cornerPlate == plate) return
+        cornerPlate = plate
+        invalidate()
+    }
+
+    private val beam by lazy { if (BorderBeam.enabled) BorderBeam(keyboardView, windowManager.view, theme.isDark) else null }
+
+    /** 键盘弹出时边缘走一圈光 */
+    fun playBeam() {
+        if (keyboardView.isVisible) beam?.play()
+    }
+
+    fun stopBeam() {
+        beam?.finish()
+    }
+
+    private val panelRim by lazy { PanelCorners.Rim(keyboardView, theme.isDark) }
+    private val outsidePaint = Paint(Paint.ANTI_ALIAS_FLAG)
+
+    override fun dispatchDraw(canvas: Canvas) {
+        if (rounded && !isFloating && keyboardView.isVisible) {
+            if (cornersOverlap) PanelCorners.drawRemainder(canvas, keyboardView, theme.backgroundColor, outsidePaint)
+            else {
+                (cornerPlate ?: HostAppearance.likelyPage(theme.isDark))?.let {
+                    PanelCorners.drawOutside(canvas, keyboardView, it.left, it.right, outsidePaint)
+                }
+            }
+        }
+        super.dispatchDraw(canvas)
+    }
+
     private var statusBarTopInsetPx = 0
     private var navSafeBottomInsetPx = 0
     private var isDraggingFloating = false
@@ -540,7 +648,7 @@ class InputView(
         get() = if (isLandscape) internalPrefs.floatingYLandscape else internalPrefs.floatingY
 
     private val floatingHandleBar: FrameLayout = buildFloatingHandleBar()
-    val keyboardView: View
+    val keyboardView: ViewGroup
 
     init {
         // MUST call before any operation
@@ -578,8 +686,13 @@ class InputView(
                 topOfParent()
                 centerHorizontally()
             })
-            add(kawaiiBar.view, lParams(matchParent, currentBarHeightPx()) {
+            // 留白放在菜单栏上面：第一排按键自带上边距，这样图标正好在面板上沿和按键中间
+            add(topPaddingSpace, lParams(matchParent, currentTopPaddingPx()) {
                 below(translatePanel.root)
+                centerHorizontally()
+            })
+            add(kawaiiBar.view, lParams(matchParent, currentBarHeightPx()) {
+                below(topPaddingSpace)
                 centerHorizontally()
             })
             // Ifboard inline voice bar overlays the toolbar, keys stay usable
@@ -587,22 +700,18 @@ class InputView(
                 topToTopOf(kawaiiBar.view)
                 centerHorizontally()
             })
-            add(topPaddingSpace, lParams(matchParent, currentTopPaddingPx()) {
-                below(kawaiiBar.view)
-                centerHorizontally()
-            })
             add(leftPaddingSpace, lParams {
-                below(topPaddingSpace)
+                below(kawaiiBar.view)
                 startOfParent()
                 bottomOfParent()
             })
             add(rightPaddingSpace, lParams {
-                below(topPaddingSpace)
+                below(kawaiiBar.view)
                 endOfParent()
                 bottomOfParent()
             })
             add(windowManager.view, lParams {
-                below(topPaddingSpace)
+                below(kawaiiBar.view)
                 above(bottomPaddingSpace)
                 /**
                  * set start and end constrain in [updateKeyboardSize]
@@ -620,7 +729,7 @@ class InputView(
             })
             add(oneHandedPanel, lParams(dp(56), 0) {
                 startOfParent()
-                below(topPaddingSpace)
+                below(kawaiiBar.view)
                 bottomOfParent()
             })
         }
@@ -734,23 +843,24 @@ class InputView(
     private fun currentBarHeightPx(floating: Boolean = isFloating): Int =
         dp(KeyboardLayoutMetrics.barHeightDp(isLandscape && !floating))
 
-    private fun currentTopPaddingPx(floating: Boolean = isFloating): Int {
-        if (isLandscape && !floating) return 0
+    private fun currentTopPaddingPx(floating: Boolean = isFloating): Int =
+        Math.round(dp(KeyboardLayoutMetrics.topPaddingDp(isLandscape && !floating, portraitVMarginDp(floating))))
+
+    /** 竖屏（或悬浮）时按键实际用的上下边距 */
+    private fun portraitVMarginDp(floating: Boolean): Float {
         val sidePadding = currentSidePaddingPx(floating)
         val hostWidthPx = if (floating) floatingWidthPx else availableWidthPx
         val density = resources.displayMetrics.density
         val containerWidthDp = (hostWidthPx - 2 * sidePadding).coerceAtLeast(0) / density
         val prefs = org.fcitx.fcitx5.android.data.theme.ThemeManager.prefs
-        val effectiveMetrics = KeyboardLayoutMetrics.resolveKeyMetricsDp(
+        return KeyboardLayoutMetrics.resolveKeyMetricsDp(
             containerWidthDp = containerWidthDp,
             landscape = false,
             rowCount = 4,
             prefHMarginDp = prefs.keyHorizontalMargin.getValue().toFloat(),
             prefVMarginDp = prefs.keyVerticalMargin.getValue().toFloat(),
             prefRadiusDp = prefs.letterKeyRadiusDp().toFloat()
-        )
-        val topDp = KeyboardLayoutMetrics.topPaddingDp(false, effectiveMetrics.vMarginDp)
-        return Math.round(topDp * density)
+        ).vMarginDp
     }
 
     private fun updateKeyboardSize() {
@@ -780,6 +890,9 @@ class InputView(
                 topPaddingSpace.layoutParams = lp
             }
         }
+        val barShift = dp(KeyboardLayoutMetrics.barShiftDp(isLandscape && !floating, portraitVMarginDp(floating)))
+        kawaiiBar.view.translationY = barShift
+        voiceBar.root.translationY = barShift
         if (leftPad == 0 && rightPad == 0) {
             // hide side padding space views when unnecessary
             leftPaddingSpace.visibility = GONE
@@ -832,16 +945,16 @@ class InputView(
                     bottomMargin = 0
                 }
             }
-            val preeditLeftMargin =
-                if (floating) maxOf(sidePadding, dp(FLOATING_CORNER_DP.toInt())) else sidePadding
+            // 拼音气泡要整个坐在直边上，压着圆角会漏出一个缺口
+            val cornerDp = if (floating) FLOATING_CORNER_DP else if (rounded) PanelCorners.RADIUS_DP else 0f
+            val preeditLeftMargin = maxOf(sidePadding, dp(cornerDp.toInt()))
             preedit.ui.root.updateLayoutParams<LayoutParams> {
                 width = wrapContent
                 constrainedWidth = true
                 horizontalBias = 0f
-                startToStartOf(keyboardView)
+                startToStartOf(keyboardView, preeditLeftMargin) // 它会写 marginStart，另设 leftMargin 会被盖掉
                 endToEndOf(keyboardView)
                 above(keyboardView)
-                leftMargin = preeditLeftMargin
             }
         }
         applyFloatingChrome()
@@ -855,13 +968,24 @@ class InputView(
             keyboardView.clipToOutline = true
             keyboardView.elevation = dp(10f)
             keyboardView.foreground = floatingRimDrawable
+        } else if (rounded) {
+            keyboardView.outlineProvider = PanelCorners.TopOutline
+            keyboardView.clipToOutline = true
+            keyboardView.elevation = 0f
+            keyboardView.foreground = panelRim
         } else {
             keyboardView.outlineProvider = ViewOutlineProvider.BACKGROUND
             keyboardView.clipToOutline = false
             keyboardView.elevation = 0f
             keyboardView.foreground = null
         }
-        Glass.updateCornerRadius(keyboardView, if (floating) FLOATING_CORNER_DP else 0f)
+        Glass.updateCornerRadius(
+            keyboardView,
+            if (floating) FLOATING_CORNER_DP else 0f,
+            if (floating || !rounded) null else PanelCorners.RADIUS_DP
+        )
+        // 光贴着键盘真实的边走：圆角就走圆的，直角就走直的
+        beam?.setCorners(dp(if (floating) FLOATING_CORNER_DP else if (rounded) PanelCorners.RADIUS_DP else 0f), floating)
     }
 
     @SuppressLint("ClickableViewAccessibility")
@@ -1145,8 +1269,14 @@ class InputView(
         return kawaiiBar.handleInlineSuggestions(response)
     }
 
+    @RequiresApi(Build.VERSION_CODES.R)
+    fun adoptInlineSuggestions(old: InputView) = kawaiiBar.adoptInlineSuggestions(old.kawaiiBar)
+
     override fun onDetachedFromWindow() {
         oneHandedAnimator?.cancel()
+        glassAnimator?.cancel()
+        beam?.stop()
+        glassWatcher.stop()
         floatingKeyboardPref.unregisterOnChangeListener(onFloatingChangedListener)
         oneHandedPref.unregisterOnChangeListener(onOneHandedChangedListener)
         advancedPrefs.unregisterOnChangeListener(onKeyboardSizeChangeListener)

@@ -80,11 +80,11 @@ class SetupActivity : FragmentActivity() {
             val side = WarmPaperUi.dp(context, 12f)
             background = android.graphics.drawable.InsetDrawable(
                 android.graphics.drawable.GradientDrawable().apply {
-                    setColor(p.brandInk)
+                    setColor(p.brand)
                     cornerRadius = WarmPaperUi.dpf(context, 24f)
                 }, side, WarmPaperUi.dp(context, 4f), side, WarmPaperUi.dp(context, 4f)
             )
-            setTextColor(android.graphics.Color.WHITE)
+            setTextColor(p.onBrand)
             setPadding(side + WarmPaperUi.dp(context, 22f), 0, side + WarmPaperUi.dp(context, 22f), 0)
             setOnClickListener {
                 if (viewPager.currentItem != SetupPage.entries.size - 1)

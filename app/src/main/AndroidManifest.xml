@@ -32,6 +32,10 @@
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_DATA_SYNC" />
     <uses-permission android:name="android.permission.REQUEST_IGNORE_BATTERY_OPTIMIZATIONS" />
+    <!-- 精确取色被系统关掉后自动恢复，见 ExactColorKeeper。系统不会给普通应用，只有用户用电脑 adb 授予才有 -->
+    <uses-permission
+        android:name="android.permission.WRITE_SECURE_SETTINGS"
+        tools:ignore="ProtectedPermissions" />
 
     <!-- remove intent queries merged from library manifest (namely Android-Image-Cropper) -->
     <queries tools:node="removeAll" />
@@ -176,6 +180,21 @@
             <meta-data
                 android:name="android.view.im"
                 android:resource="@xml/input_method" />
+        </service>
+
+        <!-- 精确取色：只申请截屏，默认关闭，由用户在系统无障碍设置里打开 -->
+        <service
+            android:name=".input.HostColorService"
+            android:enabled="@bool/ifb_host_color_service"
+            android:exported="true"
+            android:label="@string/ifb_exact_color_service"
+            android:permission="android.permission.BIND_ACCESSIBILITY_SERVICE">
+            <intent-filter>
+                <action android:name="android.accessibilityservice.AccessibilityService" />
+            </intent-filter>
+            <meta-data
+                android:name="android.accessibilityservice"
+                android:resource="@xml/host_color_service" />
         </service>
 
         <service

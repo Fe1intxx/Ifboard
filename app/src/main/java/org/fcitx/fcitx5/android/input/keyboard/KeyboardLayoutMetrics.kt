@@ -37,7 +37,7 @@ object KeyboardLayoutMetrics {
         if (landscape) BAR_HEIGHT_LANDSCAPE_DP else BAR_HEIGHT_PORTRAIT_DP
 
     /**
-     * 工具栏下方、按键区上方的顶部呼吸留白（dp）。
+     * 工具栏上方的顶部呼吸留白（dp），让图标在面板上沿和首行按键之间居中。
      * 与首行按键上边距合计约为 8dp（总计顶沿到第 1 行键帽约 52dp），横屏固定为 0dp。
      */
     fun topPaddingDp(landscape: Boolean, effectiveVMarginDp: Float): Float {
@@ -45,6 +45,13 @@ object KeyboardLayoutMetrics {
         val barDp = barHeightDp(false).toFloat()
         return (PORTRAIT_TOP_TO_FIRST_ROW_DP - barDp - effectiveVMarginDp).coerceIn(2f, 4f)
     }
+
+    /**
+     * 工具栏还要往下挪多少（dp）：上面是 [topPaddingDp]，下面是首行按键的上边距，两边一样宽才居中。
+     * 挪进去的是按键上边距的空白，不改变键盘总高。
+     */
+    fun barShiftDp(landscape: Boolean, effectiveVMarginDp: Float): Float =
+        if (landscape) 0f else (effectiveVMarginDp - topPaddingDp(false, effectiveVMarginDp)) / 2
 
     /** 悬浮模式内部左右留白（px）。 */
     fun computeFloatingSidePaddingPx(

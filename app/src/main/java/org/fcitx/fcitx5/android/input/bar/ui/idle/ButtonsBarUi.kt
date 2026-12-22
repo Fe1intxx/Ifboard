@@ -8,10 +8,10 @@ import android.content.Context
 import com.google.android.flexbox.AlignItems
 import com.google.android.flexbox.FlexboxLayout
 import com.google.android.flexbox.JustifyContent
-import org.fcitx.fcitx5.android.R
 import org.fcitx.fcitx5.android.data.theme.Theme
 import org.fcitx.fcitx5.android.input.bar.ui.ToolButton
 import org.fcitx.fcitx5.android.input.status.StatusAreaEntry
+import org.fcitx.fcitx5.android.utils.alpha
 import splitties.dimensions.dp
 import splitties.views.dsl.core.Ui
 import splitties.views.dsl.core.view
@@ -42,9 +42,7 @@ class ButtonsBarUi(override val ctx: Context, private val theme: Theme) : Ui {
             buttons.clear()
             val size = ctx.dp(40)
             entries.forEach { e ->
-                val btn = ToolButton(ctx, iconOf(e), theme).apply {
-                    contentDescription = e.label
-                }
+                val btn = ToolButton(ctx, e.icon, theme)
                 bind(btn, e)
                 buttons[e.orderKey] = btn
                 root.addView(btn, FlexboxLayout.LayoutParams(size, size))
@@ -59,10 +57,10 @@ class ButtonsBarUi(override val ctx: Context, private val theme: Theme) : Ui {
         }
         entries.forEach { e ->
             buttons[e.orderKey]?.apply {
-                setIcon(iconOf(e))
+                setImage(e.image(ctx))
                 contentDescription = e.label
-                // 开着的功能（翻译、单手模式、悬浮键盘……）加一个圆形底色，和 Gboard 一致
-                setCircleBackground(if (e.active) theme.keyBackgroundColor else null)
+                // 开着的功能（翻译、单手模式、繁体……）垫一个淡淡的圆，颜色和磁贴里打开时一样
+                setCircleBackground(if (e.active) theme.genericActiveBackgroundColor.alpha(0.3f) else null)
             }
         }
     }
@@ -101,6 +99,4 @@ class ButtonsBarUi(override val ctx: Context, private val theme: Theme) : Ui {
 
     /** 最右边那个按钮；菜单栏是空的就没有 */
     fun lastKey(): String? = lastKeys.lastOrNull()
-
-    private fun iconOf(e: StatusAreaEntry) = if (e.icon != 0) e.icon else R.drawable.ic_baseline_code_24
 }

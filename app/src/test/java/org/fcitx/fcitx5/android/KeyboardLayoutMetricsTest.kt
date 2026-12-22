@@ -20,6 +20,12 @@ class KeyboardLayoutMetricsTest {
         assertEquals(3f, KeyboardLayoutMetrics.topPaddingDp(landscape = false, effectiveVMarginDp = 5f), 0.01f)
         assertEquals(3.32f, KeyboardLayoutMetrics.topPaddingDp(landscape = false, effectiveVMarginDp = 4.68f), 0.01f)
         assertEquals(0f, KeyboardLayoutMetrics.topPaddingDp(landscape = true, effectiveVMarginDp = 4f), 0.01f)
+        // 工具栏上下的空白要一样宽
+        for (v in listOf(4f, 4.68f, 5f, 6f, 8f)) {
+            val shift = KeyboardLayoutMetrics.barShiftDp(landscape = false, effectiveVMarginDp = v)
+            assertEquals(KeyboardLayoutMetrics.topPaddingDp(false, v) + shift, v - shift, 0.01f)
+        }
+        assertEquals(0f, KeyboardLayoutMetrics.barShiftDp(landscape = true, effectiveVMarginDp = 4f), 0.01f)
     }
 
     @Test

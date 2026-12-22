@@ -384,8 +384,58 @@ class KeyboardWindow : InputWindow.SimpleInputWindow<KeyboardWindow>(), Essentia
         if (start == end) scheduleTokenCompletion() else clearTokenCompletion()
     }
 
+    private val recentStore = AppPrefs.getInstance().internal.recentInputMethods
+    private val recentInputMethods by lazy { RecentInputMethods(recentStore.getValue()) }
+
+    private fun rememberIme(ime: InputMethodEntry) {
+        if (ime.uniqueName.isBlank()) return
+        val schema = if (ime.uniqueName == "rime") {
+            ime.subMode.name.takeUnless { TextKeyboard.isRimeStatusText(it) }
+                ?: org.fcitx.fcitx5.android.input.dialog.InputMethodSwitchWindow.knownRimeSchema(context).orEmpty()
+        } else ""
+        if (recentInputMethods.onSwitched(ImeRef(ime.uniqueName, schema), android.os.SystemClock.uptimeMillis())) {
+            recentStore.setValue(recentInputMethods.encode())
+        }
+    }
+
+    /** 在现在用的和上一次用的输入法之间来回切；上一次的已经删掉、或者还没换过，就照常轮换 */
+    fun switchToLastUsedIme() {
+        val last = recentInputMethods.previous
+        service.postFcitxJob {
+            val enabled = enabledIme()
+            val current = inputMethodEntryCached.uniqueName
+            val sw = org.fcitx.fcitx5.android.input.dialog.InputMethodSwitchWindow
+            val rime = enabled.any { it.uniqueName == "rime" }
+            val schemas = if (rime && (last?.uniqueName == "rime" || enabled.size < 2)) {
+                val latinLabel = runCatching { translate("Latin Mode", "fcitx5-rime") }.getOrNull()
+                val actions = runCatching { statusArea() }.getOrElse { statusAreaActionsCached }
+                sw.pickRimeSchemas(sw.extractRimeSchemas(actions, latinLabel), WordLearner.rimeDir(context))
+            } else emptyList()
+            val schema = schemas.firstOrNull { it.name == last?.schema }
+            when {
+                last != null && last.uniqueName == "rime" && rime && schema != null -> {
+                    // 中文引擎记得自己上次的方案，一样就不用再选一遍
+                    if (current != "rime" && sw.knownRimeSchema(context) == schema.name) activateIme("rime")
+                    else sw.activateRimeSchema(fcitx, current, schema)
+                }
+                last != null && last.uniqueName != "rime" && last.uniqueName != current &&
+                    enabled.any { it.uniqueName == last.uniqueName } -> activateIme(last.uniqueName)
+                enabled.size > 1 -> enumerateIme()
+                // 只启用了中文，但有几个方案：换到另一个方案
+                schemas.size > 1 -> {
+                    val now = sw.knownRimeSchema(context)
+                    schemas.firstOrNull { it.name != now }?.let { sw.activateRimeSchema(fcitx, current, it) }
+                }
+                else -> ContextCompat.getMainExecutor(service).execute {
+                    service.showDialog(org.fcitx.fcitx5.android.input.dialog.AddMoreInputMethodsPrompt.build(service))
+                }
+            }
+        }
+    }
+
     override fun onImeUpdate(ime: InputMethodEntry) {
         WordLearner.prepare(context)
+        rememberIme(ime)
         englishAssist.onImeUpdate(ime)
         if (windowManager.isAttached(this)) syncTextLayout(ime)
         currentKeyboard?.onInputMethodUpdate(ime)

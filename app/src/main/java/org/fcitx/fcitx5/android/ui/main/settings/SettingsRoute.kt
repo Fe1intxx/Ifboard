@@ -45,9 +45,17 @@ import org.fcitx.fcitx5.android.ui.main.settings.category.CategoryLanguagesFragm
 import org.fcitx.fcitx5.android.ui.main.settings.category.CategoryVoiceFragment
 import org.fcitx.fcitx5.android.ui.main.settings.category.CategorySyncFragment
 import org.fcitx.fcitx5.android.ui.main.settings.category.CategoryTabletFragment
+import org.fcitx.fcitx5.android.ui.main.settings.category.CategoryGesturesFragment
+import org.fcitx.fcitx5.android.ui.main.settings.category.CategoryToolbarFragment
+import org.fcitx.fcitx5.android.ui.main.settings.category.CategoryAutofillFragment
+import org.fcitx.fcitx5.android.ui.main.settings.category.CategoryPhysicalFragment
+import org.fcitx.fcitx5.android.ui.main.settings.category.CategoryKeyStyleFragment
+import org.fcitx.fcitx5.android.ui.main.settings.category.CategorySizeFragment
+import org.fcitx.fcitx5.android.ui.main.settings.category.CategoryBackupFragment
 import org.fcitx.fcitx5.android.ui.main.settings.category.FuzzyFragment
 import org.fcitx.fcitx5.android.ui.main.settings.category.KeySwipeFragment
 import org.fcitx.fcitx5.android.ui.main.settings.category.KeyboardStoreFragment
+import org.fcitx.fcitx5.android.ui.main.settings.category.QuickActionFragment
 import org.fcitx.fcitx5.android.ui.main.settings.category.SchemaFragment
 import org.fcitx.fcitx5.android.ui.main.settings.global.GlobalConfigFragment
 import org.fcitx.fcitx5.android.ui.main.settings.im.InputMethodConfigFragment
@@ -104,10 +112,34 @@ sealed class SettingsRoute : Parcelable {
     data class CategoryAbout(val highlightKey: String? = null) : SettingsRoute()
 
     @Serializable
+    data class CategoryGestures(val highlightKey: String? = null) : SettingsRoute()
+
+    @Serializable
+    data class CategoryToolbar(val highlightKey: String? = null) : SettingsRoute()
+
+    @Serializable
+    data class CategoryAutofill(val highlightKey: String? = null) : SettingsRoute()
+
+    @Serializable
+    data class CategoryPhysical(val highlightKey: String? = null) : SettingsRoute()
+
+    @Serializable
+    data class CategoryKeyStyle(val highlightKey: String? = null) : SettingsRoute()
+
+    @Serializable
+    data class CategorySize(val highlightKey: String? = null) : SettingsRoute()
+
+    @Serializable
+    data class CategoryBackup(val highlightKey: String? = null) : SettingsRoute()
+
+    @Serializable
     data class CategoryTablet(val highlightKey: String? = null) : SettingsRoute()
 
     @Serializable
     data object KeySwipe : SettingsRoute()
+
+    @Serializable
+    data object QuickActions : SettingsRoute()
 
     @Serializable
     data object Schemas : SettingsRoute()
@@ -307,12 +339,37 @@ sealed class SettingsRoute : Parcelable {
                 label = ctx.getString(R.string.ifb_cat_about)
             }
 
+            fragment<CategoryGesturesFragment, CategoryGestures> {
+                label = ctx.getString(R.string.ifb_cat_gestures)
+            }
+            fragment<CategoryToolbarFragment, CategoryToolbar> {
+                label = ctx.getString(R.string.ifb_cat_toolbar)
+            }
+            fragment<CategoryAutofillFragment, CategoryAutofill> {
+                label = ctx.getString(R.string.ifb_cat_autofill)
+            }
+            fragment<CategoryPhysicalFragment, CategoryPhysical> {
+                label = ctx.getString(R.string.ifb_cat_physical)
+            }
+            fragment<CategoryKeyStyleFragment, CategoryKeyStyle> {
+                label = ctx.getString(R.string.ifb_cat_keystyle)
+            }
+            fragment<CategorySizeFragment, CategorySize> {
+                label = ctx.getString(R.string.ifb_cat_size)
+            }
+            fragment<CategoryBackupFragment, CategoryBackup> {
+                label = ctx.getString(R.string.ifb_cat_backup)
+            }
+
             fragment<CategoryTabletFragment, CategoryTablet> {
                 label = ctx.getString(R.string.ifb_cat_tablet)
             }
 
             fragment<KeySwipeFragment, KeySwipe> {
                 label = ctx.getString(R.string.ifb_route_swipe_actions)
+            }
+            fragment<QuickActionFragment, QuickActions> {
+                label = ctx.getString(R.string.ifb_route_quick_actions)
             }
             fragment<SchemaFragment, Schemas> {
                 label = ctx.getString(R.string.ifb_route_schemas)

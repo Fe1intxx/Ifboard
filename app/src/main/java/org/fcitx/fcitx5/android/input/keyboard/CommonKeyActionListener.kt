@@ -174,7 +174,10 @@ class CommonKeyActionListener :
                 }
                 is CommitAction -> service.postFcitxJob {
                     if (!commitRawForCompletion(action.text)) commitAndReset()
-                    service.lifecycleScope.launch { service.commitText(action.text) }
+                    service.lifecycleScope.launch {
+                        // 符号页点出来的单个符号算打字，表情和整段的不算
+                        if (action.text.length == 1) service.commitTyped(action.text) else service.commitText(action.text)
+                    }
                 }
                 is QuickPhraseAction -> service.postFcitxJob {
                     commitAndReset()
@@ -196,6 +199,9 @@ class CommonKeyActionListener :
                                     enumerateIme()
                                 }
                             }
+                        }
+                        LangSwitchBehavior.LastUsed -> onMain {
+                            (windowManager.getEssentialWindow(KeyboardWindow) as KeyboardWindow).switchToLastUsedIme()
                         }
                         LangSwitchBehavior.ToggleActivate -> {
                             service.postFcitxJob {

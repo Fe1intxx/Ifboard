@@ -38,7 +38,7 @@ sealed class ClipboardInstructionUi(override val ctx: Context, protected val the
 
         val enableButton = androidStyles.button.borderless {
             setText(R.string.clipboard_enable)
-            setTextColor(theme.genericActiveBackgroundColor)
+            setTextColor(theme.accentTextColor)
             typeface = android.graphics.Typeface.DEFAULT_BOLD
             isClickable = true
         }

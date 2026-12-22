@@ -78,13 +78,13 @@ class CategoryDictionaryFragment : CategoryPreferenceFragment() {
             addKeyedPreference(
                 key = "ifb_gram_update",
                 title = "检查语法模型更新",
-                summary = "下载可以在后台继续，中断了会接着下。GitHub 连不上时自动改用国内镜像"
+                summary = "可以在后台下载，中断了会接着下"
             ) { checkGramUpdate() }
 
             gramDeletePref = addKeyedPreference(
                 key = "ifb_gram_delete",
                 title = "删除语法模型",
-                summary = "释放约 400 MB 空间，候选排序会回到不用语法模型的状态"
+                summary = "腾出约 400 MB"
             ) {
                 AlertDialog.Builder(ctx)
                     .setTitle("删除语法模型？")
@@ -103,14 +103,14 @@ class CategoryDictionaryFragment : CategoryPreferenceFragment() {
             addKeyedPreference(
                 key = "ifb_dict_completions",
                 title = "个人补全词条",
-                summary = "邮箱、地址等常打的内容：打到前 4 个字母就出现在候选里，和电脑端同步。常打的新词（如 Ifboard）会自动学习"
+                summary = "邮箱、地址等，打出前 4 个字母就出现在候选里"
             ) {
                 ctx.startActivity(android.content.Intent(ctx, org.fcitx.fcitx5.android.ifboard.CompletionsActivity::class.java))
             }
             addKeyedPreference(
                 key = "ifb_dict_learned_words",
                 title = "学到的词",
-                summary = "查看或删除打字时学到的中文和英文词，删除会同步到其他设备"
+                summary = "查看或删除，删除会同步到其他设备"
             ) {
                 ctx.startActivity(android.content.Intent(ctx, org.fcitx.fcitx5.android.ifboard.LearnedWordsActivity::class.java))
             }
@@ -123,18 +123,18 @@ class CategoryDictionaryFragment : CategoryPreferenceFragment() {
             }
         }
 
-        screen.addSection("Fcitx 自带拼音（用上面的输入方案时不需要）") {
+        screen.addSection("Fcitx 自带拼音") {
             addKeyedPreference(
                 key = "ifb_dict_custom_phrase",
                 title = "拼音自定义短语",
-                summary = "添加或编辑置顶候选短语"
+                summary = "置顶的候选短语"
             ) {
                 navigateWithAnim(SettingsRoute.PinyinCustomPhrase)
             }
             addKeyedPreference(
                 key = "ifb_dict_pinyin_dict",
                 titleRes = R.string.pinyin_dict,
-                summary = "导入或管理扩展词库与细胞词库（.dict / .scel）"
+                summary = "导入 .dict、.scel 词库"
             ) {
                 navigateWithAnim(SettingsRoute.PinyinDict(""))
             }
@@ -144,12 +144,12 @@ class CategoryDictionaryFragment : CategoryPreferenceFragment() {
             addKeyedPreference(
                 key = "ifb_dict_rime_deploy",
                 title = "重新部署词库",
-                summary = "改完自定义短语、词典或方案配置后点此重新编译加载"
+                summary = "改完短语、词典或方案后点一下"
             ) { pref ->
                 pref.summary = "正在重新部署…"
                 viewLifecycleOwner.lifecycleScope.launch {
                     withContext(Dispatchers.IO) { IfboardSync.rimeDeploy() }
-                    pref.summary = "改完自定义短语、词典或方案配置后点此重新编译加载"
+                    pref.summary = "改完短语、词典或方案后点一下"
                     this@CategoryDictionaryFragment.context?.let { Toast.makeText(it, "已重新部署", Toast.LENGTH_SHORT).show() }
                 }
             }

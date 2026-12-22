@@ -79,15 +79,15 @@ class CategoryCommonFragment : CategoryPreferenceFragment(AppPrefs.getInstance()
         when {
             !enabled -> {
                 pref.title = "尚未启用 Ifboard 键盘"
-                pref.summary = "点此打开系统「语言与输入法」勾选 Ifboard，再切为当前输入法"
+                pref.summary = "在系统设置里勾选 Ifboard"
             }
             !selected -> {
                 pref.title = "已启用，尚未设为默认输入法"
-                pref.summary = "点此弹出系统输入法选择器并选中 Ifboard"
+                pref.summary = "点这里选中 Ifboard"
             }
             else -> {
                 pref.title = "Ifboard 键盘已就绪"
-                pref.summary = "当前已选为默认输入法；点此可随时切换其他输入法"
+                pref.summary = "点这里可以切换到别的输入法"
             }
         }
     }

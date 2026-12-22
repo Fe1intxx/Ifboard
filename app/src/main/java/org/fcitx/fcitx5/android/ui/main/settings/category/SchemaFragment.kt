@@ -353,7 +353,7 @@ class SchemaFragment : Fragment() {
                 }
                 setTextSize(TypedValue.COMPLEX_UNIT_SP, 13f)
                 gravity = Gravity.CENTER
-                setTextColor(if (isDl) p.brandInk else Color.WHITE)
+                setTextColor(if (isDl) p.brandInk else p.onBrand)
                 setPadding(dp(14f), dp(6f), dp(14f), dp(6f))
                 background = WarmPaperUi.pillRipple(ctx, if (isDl) p.brandSoft else p.brand)
                 setOnClickListener {

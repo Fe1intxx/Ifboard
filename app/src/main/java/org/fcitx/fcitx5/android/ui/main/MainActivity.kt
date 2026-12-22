@@ -7,6 +7,8 @@ package org.fcitx.fcitx5.android.ui.main
 import android.Manifest
 import android.content.Intent
 import android.content.pm.PackageManager
+import android.graphics.Color
+import android.graphics.drawable.ColorDrawable
 import android.os.Build
 import android.os.Bundle
 import android.view.View
@@ -75,7 +77,14 @@ class MainActivity : AppCompatActivity() {
                     v: View,
                     savedInstanceState: Bundle?
                 ) {
+                    // 切换时两页叠在一起，都要有底色才不会透出对方的字
+                    if (f.parentFragment === navHost && (v.background == null || (v.background as? ColorDrawable)?.color == Color.TRANSPARENT)) {
+                        v.setBackgroundColor(WarmPaperUi.palette(v.context).canvas)
+                    }
                     if (f !is PaddingPreferenceFragment && f !is MainFragment && f.parentFragment === navHost) {
+                        // 这类页面没有大标题，顶栏上的标题一直显示
+                        toolbarView.setTag(R.id.ifb_toolbar_owner, null)
+                        WarmPaperUi.setToolbarScroll(toolbarView, 0)
                         val applyTop = {
                             val h = toolbarView.height
                             if (h > 0) v.topPadding = h
@@ -94,11 +103,14 @@ class MainActivity : AppCompatActivity() {
             binding.toolbar.elevation = 0f // Material 3: flat top app bar
         }
         navController.addOnDestinationChangedListener { _, dest, _ ->
-            dest.label?.let { viewModel.setToolbarTitle(it.toString()) }
             val isHome = dest.hasRoute<SettingsRoute.Index>()
-            supportActionBar?.setDisplayHomeAsUpEnabled(!isHome)
+            // 回首页时顶栏正在淡出，这时改字会看到它跳一下
+            if (!isHome) {
+                dest.label?.let { viewModel.setToolbarTitle(it.toString()) }
+                supportActionBar?.setDisplayHomeAsUpEnabled(true)
+            }
             // 首页的大标题跟着内容一起滚动，不占一条顶栏
-            binding.toolbar.visibility = if (isHome) View.INVISIBLE else View.VISIBLE
+            fadeToolbar(!isHome)
             if (dest.hasRoute<SettingsRoute.Theme>()) {
                 viewModel.disableToolbarShadow()
             } else {
@@ -120,6 +132,31 @@ class MainActivity : AppCompatActivity() {
                 }
             }
         })
+    }
+
+    private var toolbarShown: Boolean? = null
+
+    /** 顶栏跟着页面一起淡入淡出 */
+    private fun fadeToolbar(show: Boolean) {
+        if (toolbarShown == show) return
+        val first = toolbarShown == null
+        toolbarShown = show
+        toolbarView.animate().cancel()
+        if (first || AppPrefs.getInstance().advanced.disableAnimation.getValue()) {
+            toolbarView.alpha = 1f
+            toolbarView.visibility = if (show) View.VISIBLE else View.INVISIBLE
+            return
+        }
+        if (show) {
+            if (toolbarView.visibility != View.VISIBLE) toolbarView.alpha = 0f
+            toolbarView.visibility = View.VISIBLE
+            toolbarView.animate().alpha(1f).setDuration(180).withEndAction(null)
+        } else {
+            toolbarView.animate().alpha(0f).setDuration(180).withEndAction {
+                toolbarView.visibility = View.INVISIBLE
+                toolbarView.alpha = 1f
+            }
+        }
     }
 
     private var routeFromKeyboard = false

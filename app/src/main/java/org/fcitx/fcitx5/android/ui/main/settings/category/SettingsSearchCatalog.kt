@@ -49,22 +49,7 @@ enum class SettingsCategory(
         R.string.ifb_cat_candidates,
         "候选与表情",
         R.drawable.ic_ifb_cat_candidates,
-        "候选栏样式、表情",
-        "输入"
-    ),
-    Keys(
-        R.string.ifb_cat_keys,
-        "按键与手势",
-        R.drawable.ic_ifb_cat_keys,
-        "滑行、长按空格、下滑动作",
-        "输入"
-    ),
-    /** 只在平板上出现 */
-    Tablet(
-        R.string.ifb_cat_tablet,
-        "平板",
-        R.drawable.ic_ifb_cat_tablet,
-        "双指移动光标、左右分体键盘",
+        "候选栏样式、表情肤色",
         "输入"
     ),
     Voice(
@@ -74,19 +59,76 @@ enum class SettingsCategory(
         "离线识别与语音按钮",
         "输入"
     ),
-    Appearance(
-        R.string.ifb_cat_appearance,
-        "外观",
-        R.drawable.ic_ifb_cat_appearance,
-        "主题、键盘大小、按键样式",
-        "外观与反馈"
+    Gestures(
+        R.string.ifb_cat_gestures,
+        "滑行与手势",
+        R.drawable.ic_ifb_cat_gestures,
+        "滑行输入、空格滑动、字母键上下滑",
+        "按键"
+    ),
+    Keys(
+        R.string.ifb_cat_keys,
+        "按键与纠错",
+        R.drawable.ic_ifb_cat_keys,
+        "盲打纠正、长按快慢、大写键帽",
+        "按键"
     ),
     Feedback(
         R.string.ifb_cat_feedback,
         "声音与振动",
         R.drawable.ic_ifb_cat_feedback,
         "振动、按键音、按键气泡",
-        "外观与反馈"
+        "按键"
+    ),
+    Toolbar(
+        R.string.ifb_cat_toolbar,
+        "菜单栏与面板",
+        R.drawable.ic_ifb_cat_toolbar,
+        "菜单栏、返回键位置、悬浮键盘",
+        "键盘功能"
+    ),
+    Autofill(
+        R.string.ifb_cat_autofill,
+        "密码与自动填充",
+        R.drawable.ic_ifb_cat_autofill,
+        "密码管理器建议、密码框数字行",
+        "键盘功能"
+    ),
+    Physical(
+        R.string.ifb_cat_physical,
+        "实体键盘",
+        R.drawable.ic_ifb_cat_physical,
+        "快捷键、悬浮候选窗",
+        "键盘功能"
+    ),
+    /** 只在平板上出现 */
+    Tablet(
+        R.string.ifb_cat_tablet,
+        "平板",
+        R.drawable.ic_ifb_cat_tablet,
+        "双指移动光标、左右分体键盘",
+        "键盘功能"
+    ),
+    Appearance(
+        R.string.ifb_cat_appearance,
+        "主题与颜色",
+        R.drawable.ic_ifb_cat_appearance,
+        "键盘主题、跟随应用、设置界面主色",
+        "外观"
+    ),
+    KeyStyle(
+        R.string.ifb_cat_keystyle,
+        "按键样式",
+        R.drawable.ic_ifb_cat_keystyle,
+        "按键形状、边框、间距",
+        "外观"
+    ),
+    Size(
+        R.string.ifb_cat_size,
+        "键盘大小",
+        R.drawable.ic_ifb_cat_size,
+        "高度和四周留白",
+        "外观"
     ),
     Clipboard(
         R.string.ifb_cat_clipboard,
@@ -102,33 +144,58 @@ enum class SettingsCategory(
         "剪贴板、词库和文件互通",
         "剪贴板与同步"
     ),
+    Backup(
+        R.string.ifb_cat_backup,
+        "备份与恢复",
+        R.drawable.ic_ifb_cat_backup,
+        "换手机、改坏设置时用得上",
+        "数据与帮助"
+    ),
     Advanced(
         R.string.ifb_cat_advanced,
-        "备份与高级",
+        "兼容与排查",
         R.drawable.ic_ifb_cat_advanced,
-        "备份恢复、兼容选项、日志",
-        "其他"
+        "兼容开关、日志、引擎模块",
+        "数据与帮助"
     ),
     About(
         R.string.ifb_cat_about,
         "关于与帮助",
         R.drawable.ic_ifb_cat_about,
         "检查更新、新手引导、常见问题",
-        "其他"
+        "数据与帮助"
     );
+
+    /** 首页图标的颜色，同组一样；null 用主色 */
+    val hue: Int?
+        get() = when (group) {
+            "按键" -> 0xff4f7cac.toInt()
+            "键盘功能" -> 0xff5c8a5e.toInt()
+            "外观" -> 0xff8468b0.toInt()
+            "剪贴板与同步" -> 0xffb98324.toInt()
+            "数据与帮助" -> 0xff6b6e73.toInt()
+            else -> null
+        }
 
     fun route(highlightKey: String? = null): SettingsRoute = when (this) {
         Common -> SettingsRoute.CategoryCommon(highlightKey)
         Languages -> SettingsRoute.CategoryLanguages(highlightKey)
         Dictionary -> SettingsRoute.CategoryDictionary(highlightKey)
         Candidates -> SettingsRoute.CategoryCandidates(highlightKey)
-        Keys -> SettingsRoute.CategoryKeys(highlightKey)
-        Tablet -> SettingsRoute.CategoryTablet(highlightKey)
         Voice -> SettingsRoute.CategoryVoice(highlightKey)
-        Appearance -> SettingsRoute.CategoryAppearance(highlightKey)
+        Gestures -> SettingsRoute.CategoryGestures(highlightKey)
+        Keys -> SettingsRoute.CategoryKeys(highlightKey)
         Feedback -> SettingsRoute.CategoryFeedback(highlightKey)
+        Toolbar -> SettingsRoute.CategoryToolbar(highlightKey)
+        Autofill -> SettingsRoute.CategoryAutofill(highlightKey)
+        Physical -> SettingsRoute.CategoryPhysical(highlightKey)
+        Tablet -> SettingsRoute.CategoryTablet(highlightKey)
+        Appearance -> SettingsRoute.CategoryAppearance(highlightKey)
+        KeyStyle -> SettingsRoute.CategoryKeyStyle(highlightKey)
+        Size -> SettingsRoute.CategorySize(highlightKey)
         Clipboard -> SettingsRoute.CategoryClipboard(highlightKey)
         Sync -> SettingsRoute.CategorySync(highlightKey)
+        Backup -> SettingsRoute.CategoryBackup(highlightKey)
         Advanced -> SettingsRoute.CategoryAdvanced(highlightKey)
         About -> SettingsRoute.CategoryAbout(highlightKey)
     }
@@ -280,12 +347,21 @@ object SettingsSearchCatalog {
 
         SearchableSettingItem(
             id = "keys_swipe_actions",
-            category = SettingsCategory.Keys,
-            sectionTitle = "滑动与长按",
+            category = SettingsCategory.Gestures,
+            sectionTitle = "字母键",
             title = "字母键上滑 / 下滑",
             subtitle = "往哪边滑、滑多远，给字母键指定滑动时做什么，或输入自定义文字和符号",
             targetKey = "ifb_keys_swipe_actions",
             keywords = "下滑 滑动 手势 自定义 快捷 全选 复制 粘贴 撤销 swipe gesture xh zdy ss"
+        ),
+        SearchableSettingItem(
+            id = "keys_auto_pair",
+            category = SettingsCategory.Languages,
+            sectionTitle = "标点",
+            title = "成对符号自动补全",
+            subtitle = "打左括号、左引号时补上右边的，光标停在中间",
+            targetKey = "ifb_auto_pair",
+            keywords = "括号 引号 书名号 成对 配对 补全 标点 符号 光标 pair bracket quote kh yh cdfh"
         ),
         SearchableSettingItem(
             id = "keys_auto_space",
@@ -343,8 +419,8 @@ object SettingsSearchCatalog {
         ),
         SearchableSettingItem(
             id = "keys_space_swipe",
-            category = SettingsCategory.Keys,
-            sectionTitle = "滑动与长按",
+            category = SettingsCategory.Gestures,
+            sectionTitle = "空格键",
             title = "在空格键上滑动移动光标",
             subtitle = "在空格键上左右划动控制文本光标",
             targetKey = "space_swipe_move_cursor",
@@ -352,8 +428,8 @@ object SettingsSearchCatalog {
         ),
         SearchableSettingItem(
             id = "keys_space_long_press",
-            category = SettingsCategory.Keys,
-            sectionTitle = "滑动与长按",
+            category = SettingsCategory.Gestures,
+            sectionTitle = "空格键",
             title = "长按空格键行为",
             subtitle = "设置长按空格键时触发的动作",
             targetKey = "space_long_press_behavior",
@@ -361,8 +437,8 @@ object SettingsSearchCatalog {
         ),
         SearchableSettingItem(
             id = "keys_swipe_symbol",
-            category = SettingsCategory.Keys,
-            sectionTitle = "滑动与长按",
+            category = SettingsCategory.Gestures,
+            sectionTitle = "字母键",
             title = "往哪个方向滑",
             subtitle = "字母键上滑还是下滑输入符号与数字（自定义动作也按这个方向）",
             targetKey = "ifb_keys_swipe_actions",
@@ -371,7 +447,7 @@ object SettingsSearchCatalog {
         SearchableSettingItem(
             id = "keys_long_press_delay",
             category = SettingsCategory.Keys,
-            sectionTitle = "滑动与长按",
+            sectionTitle = "按键",
             title = "长按延迟",
             subtitle = "调节按住多久触发长按弹出字符（100~700 ms）",
             targetKey = "keyboard_long_press_delay",
@@ -380,7 +456,7 @@ object SettingsSearchCatalog {
         SearchableSettingItem(
             id = "keys_expand_area",
             category = SettingsCategory.Keys,
-            sectionTitle = "滑动与长按",
+            sectionTitle = "防误触",
             title = "边缘空白并入边缘按键",
             subtitle = "把每行两端的空白热区算进最边缘的按键",
             targetKey = "expand_keypress_area",
@@ -388,8 +464,8 @@ object SettingsSearchCatalog {
         ),
         SearchableSettingItem(
             id = "keys_glide",
-            category = SettingsCategory.Keys,
-            sectionTitle = "滑动与长按",
+            category = SettingsCategory.Gestures,
+            sectionTitle = "滑行输入",
             title = "滑行输入",
             subtitle = "划过字母连词输入（支持全拼、小鹤双拼与英文）",
             targetKey = "glide_typing",
@@ -397,8 +473,8 @@ object SettingsSearchCatalog {
         ),
         SearchableSettingItem(
             id = "keys_glide_trail",
-            category = SettingsCategory.Keys,
-            sectionTitle = "滑动与长按",
+            category = SettingsCategory.Gestures,
+            sectionTitle = "滑行输入",
             title = "显示滑行轨迹",
             subtitle = "滑行输入时显示渐隐轨迹线",
             targetKey = "glide_typing_trail",
@@ -414,9 +490,18 @@ object SettingsSearchCatalog {
             keywords = "布局 键位 英文 英语 英式 滑行 clearflow kasroz qwerty dvorak colemak workman layout yw bj"
         ),
         SearchableSettingItem(
+            id = "keys_quick_actions",
+            category = SettingsCategory.Toolbar,
+            sectionTitle = "菜单栏",
+            title = "调整菜单栏和磁贴",
+            subtitle = "放哪些按钮、什么顺序，不用的可以隐藏",
+            targetKey = "ifb_quick_actions",
+            keywords = "磁贴 菜单栏 工具栏 按钮 图标 顺序 排序 隐藏 自定义 编辑 简繁 tile toolbar ct cdl"
+        ),
+        SearchableSettingItem(
             id = "keys_expand_toolbar",
-            category = SettingsCategory.Keys,
-            sectionTitle = "键盘行为",
+            category = SettingsCategory.Toolbar,
+            sectionTitle = "菜单栏",
             title = "默认展开工具栏",
             subtitle = "空闲时始终在键盘顶部显示工具栏",
             targetKey = "expand_toolbar_by_default",
@@ -424,8 +509,8 @@ object SettingsSearchCatalog {
         ),
         SearchableSettingItem(
             id = "keys_panel_back_right",
-            category = SettingsCategory.Keys,
-            sectionTitle = "键盘行为",
+            category = SettingsCategory.Toolbar,
+            sectionTitle = "面板",
             title = "面板返回键放在右边",
             subtitle = "剪贴板、文本编辑、表情等面板顶上的返回键放到右边",
             targetKey = "ifb_panel_back_right",
@@ -433,8 +518,8 @@ object SettingsSearchCatalog {
         ),
         SearchableSettingItem(
             id = "keys_remember_number_pad",
-            category = SettingsCategory.Keys,
-            sectionTitle = "键盘行为",
+            category = SettingsCategory.Toolbar,
+            sectionTitle = "面板",
             title = "记住上次用的数字键盘",
             subtitle = "按 ?123 时打开上次用的符号页或九宫格数字",
             targetKey = "ifb_remember_number_pad",
@@ -442,8 +527,8 @@ object SettingsSearchCatalog {
         ),
         SearchableSettingItem(
             id = "keys_num_row_password",
-            category = SettingsCategory.Keys,
-            sectionTitle = "键盘行为",
+            category = SettingsCategory.Autofill,
+            sectionTitle = "密码框",
             title = "密码框工具栏显示数字行",
             subtitle = "输入密码时在工具栏位置展示一排数字键",
             targetKey = "toolbar_num_row_on_password",
@@ -451,8 +536,8 @@ object SettingsSearchCatalog {
         ),
         SearchableSettingItem(
             id = "keys_inline_suggestions",
-            category = SettingsCategory.Keys,
-            sectionTitle = "键盘行为",
+            category = SettingsCategory.Autofill,
+            sectionTitle = "自动填充",
             title = "内联自动填充建议",
             subtitle = "允许密码管理器（如 Bitwarden）在键盘顶部显示账号建议",
             targetKey = "inline_suggestions",
@@ -460,8 +545,8 @@ object SettingsSearchCatalog {
         ),
         SearchableSettingItem(
             id = "keys_inline_suggestions_compact",
-            category = SettingsCategory.Keys,
-            sectionTitle = "键盘行为",
+            category = SettingsCategory.Autofill,
+            sectionTitle = "自动填充",
             title = "把自动填充缩成一个图标",
             subtitle = "不占满菜单栏，点图标才展开账号建议",
             targetKey = "ifb_inline_suggestions_compact",
@@ -469,8 +554,8 @@ object SettingsSearchCatalog {
         ),
         SearchableSettingItem(
             id = "keys_inline_suggestions_place",
-            category = SettingsCategory.Keys,
-            sectionTitle = "键盘行为",
+            category = SettingsCategory.Autofill,
+            sectionTitle = "自动填充",
             title = "自动填充图标顶替哪个按钮",
             subtitle = "语音键，或语音键左边第一个按钮",
             targetKey = "ifb_inline_suggestions_place",
@@ -478,8 +563,8 @@ object SettingsSearchCatalog {
         ),
         SearchableSettingItem(
             id = "keys_reset_on_focus",
-            category = SettingsCategory.Keys,
-            sectionTitle = "键盘行为",
+            category = SettingsCategory.Toolbar,
+            sectionTitle = "面板",
             title = "切换输入框时重置到字母键盘",
             subtitle = "切到其他输入框时自动回到字母主键盘",
             targetKey = "reset_keyboard_on_focus_change",
@@ -497,7 +582,7 @@ object SettingsSearchCatalog {
         SearchableSettingItem(
             id = "keys_uppercase",
             category = SettingsCategory.Keys,
-            sectionTitle = "键盘行为",
+            sectionTitle = "按键",
             title = "键帽始终显示大写字母",
             subtitle = "键帽固定显示大写，实际输入仍遵循大小写状态",
             targetKey = "keep_keyboard_letters_uppercase",
@@ -505,8 +590,8 @@ object SettingsSearchCatalog {
         ),
         SearchableSettingItem(
             id = "keys_floating",
-            category = SettingsCategory.Keys,
-            sectionTitle = "键盘行为",
+            category = SettingsCategory.Toolbar,
+            sectionTitle = "键盘形态",
             title = "悬浮键盘",
             subtitle = "将虚拟键盘切换为可自由拖动的悬浮窗口",
             targetKey = "floating_keyboard",
@@ -577,8 +662,8 @@ object SettingsSearchCatalog {
         ),
         SearchableSettingItem(
             id = "keys_global_hotkey",
-            category = SettingsCategory.Keys,
-            sectionTitle = "实体键盘与快捷键",
+            category = SettingsCategory.Physical,
+            sectionTitle = "快捷键",
             title = "全局选项与实体键盘快捷键",
             subtitle = "配置外接键盘的翻页、中英切换快捷键与默认状态",
             targetKey = "ifb_keys_global_config",
@@ -624,7 +709,7 @@ object SettingsSearchCatalog {
         SearchableSettingItem(
             id = "cand_touch_model",
             category = SettingsCategory.Keys,
-            sectionTitle = "盲打与误触",
+            sectionTitle = "防误触",
             title = "触摸习惯（邻键纠错）",
             subtitle = "查看或重置拼音打字落点偏移自动学习模型",
             targetKey = "ifb_touch_model",
@@ -641,8 +726,8 @@ object SettingsSearchCatalog {
         ),
         SearchableSettingItem(
             id = "cand_win_mode",
-            category = SettingsCategory.Candidates,
-            sectionTitle = "实体键盘悬浮候选窗",
+            category = SettingsCategory.Physical,
+            sectionTitle = "悬浮候选窗",
             title = "显示悬浮候选窗口",
             subtitle = "连接实体键盘时控制是否显示悬浮候选窗",
             targetKey = "show_candidates_window",
@@ -650,8 +735,8 @@ object SettingsSearchCatalog {
         ),
         SearchableSettingItem(
             id = "cand_win_orientation",
-            category = SettingsCategory.Candidates,
-            sectionTitle = "实体键盘悬浮候选窗",
+            category = SettingsCategory.Physical,
+            sectionTitle = "悬浮候选窗",
             title = "悬浮候选窗排列方向",
             subtitle = "设置实体键盘候选窗横向或纵向排布",
             targetKey = "candidates_window_orientation",
@@ -659,8 +744,8 @@ object SettingsSearchCatalog {
         ),
         SearchableSettingItem(
             id = "cand_win_min_width",
-            category = SettingsCategory.Candidates,
-            sectionTitle = "实体键盘悬浮候选窗",
+            category = SettingsCategory.Physical,
+            sectionTitle = "悬浮候选窗",
             title = "悬浮候选窗最小宽度",
             subtitle = "调整实体键盘悬浮候选窗的最小宽度",
             targetKey = "candidates_window_min_width",
@@ -668,8 +753,8 @@ object SettingsSearchCatalog {
         ),
         SearchableSettingItem(
             id = "cand_win_padding",
-            category = SettingsCategory.Candidates,
-            sectionTitle = "实体键盘悬浮候选窗",
+            category = SettingsCategory.Physical,
+            sectionTitle = "悬浮候选窗",
             title = "悬浮候选窗内边距",
             subtitle = "调整实体键盘悬浮候选窗的四周内边距",
             targetKey = "candidates_window_padding",
@@ -677,8 +762,8 @@ object SettingsSearchCatalog {
         ),
         SearchableSettingItem(
             id = "cand_win_font_size",
-            category = SettingsCategory.Candidates,
-            sectionTitle = "实体键盘悬浮候选窗",
+            category = SettingsCategory.Physical,
+            sectionTitle = "悬浮候选窗",
             title = "悬浮候选窗字号",
             subtitle = "调整实体键盘候选词字体大小",
             targetKey = "candidates_window_font_size",
@@ -686,8 +771,8 @@ object SettingsSearchCatalog {
         ),
         SearchableSettingItem(
             id = "cand_win_radius",
-            category = SettingsCategory.Candidates,
-            sectionTitle = "实体键盘悬浮候选窗",
+            category = SettingsCategory.Physical,
+            sectionTitle = "悬浮候选窗",
             title = "悬浮候选窗圆角",
             subtitle = "调整实体键盘悬浮候选窗的圆角半径",
             targetKey = "candidates_window_radius",
@@ -695,8 +780,8 @@ object SettingsSearchCatalog {
         ),
         SearchableSettingItem(
             id = "cand_win_item_pad",
-            category = SettingsCategory.Candidates,
-            sectionTitle = "实体键盘悬浮候选窗",
+            category = SettingsCategory.Physical,
+            sectionTitle = "悬浮候选窗",
             title = "悬浮候选词条间距",
             subtitle = "分别调整候选词上下与左右内边距",
             targetKey = "candidates_item_padding_vertical",
@@ -724,7 +809,7 @@ object SettingsSearchCatalog {
         SearchableSettingItem(
             id = "look_theme_gallery",
             category = SettingsCategory.Appearance,
-            sectionTitle = "主题与配色",
+            sectionTitle = "键盘主题",
             title = "键盘主题皮肤与预览",
             subtitle = "浏览预设皮肤、动态取色（Monet）与自定义背景皮肤",
             targetKey = "ifb_look_theme_gallery",
@@ -733,7 +818,7 @@ object SettingsSearchCatalog {
         SearchableSettingItem(
             id = "look_follow_dark",
             category = SettingsCategory.Appearance,
-            sectionTitle = "主题与配色",
+            sectionTitle = "键盘主题",
             title = "跟随系统深浅色模式",
             subtitle = "系统切换深色或浅色外观时自动切换键盘主题",
             targetKey = "follow_system_dark_mode",
@@ -742,7 +827,7 @@ object SettingsSearchCatalog {
         SearchableSettingItem(
             id = "look_light_theme",
             category = SettingsCategory.Appearance,
-            sectionTitle = "主题与配色",
+            sectionTitle = "键盘主题",
             title = "浅色模式主题",
             subtitle = "指定手机处于浅色外观时使用的键盘皮肤",
             targetKey = "light_mode_theme",
@@ -751,7 +836,7 @@ object SettingsSearchCatalog {
         SearchableSettingItem(
             id = "look_dark_theme",
             category = SettingsCategory.Appearance,
-            sectionTitle = "主题与配色",
+            sectionTitle = "键盘主题",
             title = "深色模式主题",
             subtitle = "指定手机处于深色外观时使用的键盘皮肤",
             targetKey = "dark_mode_theme",
@@ -759,8 +844,8 @@ object SettingsSearchCatalog {
         ),
         SearchableSettingItem(
             id = "look_kb_height",
-            category = SettingsCategory.Appearance,
-            sectionTitle = "键盘尺寸与边距",
+            category = SettingsCategory.Size,
+            sectionTitle = "高度",
             title = "键盘高度（竖屏 / 横屏）",
             subtitle = "分别调节竖屏与横屏时的虚拟键盘高度",
             targetKey = "keyboard_height_percent",
@@ -768,8 +853,8 @@ object SettingsSearchCatalog {
         ),
         SearchableSettingItem(
             id = "look_kb_height_base",
-            category = SettingsCategory.Appearance,
-            sectionTitle = "键盘尺寸与边距",
+            category = SettingsCategory.Size,
+            sectionTitle = "高度",
             title = "键盘高度计算基准",
             subtitle = "选择固定高度（对齐 Gboard）或按屏幕高度比例计算",
             targetKey = "keyboard_height_percent_base",
@@ -777,8 +862,8 @@ object SettingsSearchCatalog {
         ),
         SearchableSettingItem(
             id = "look_kb_side_pad",
-            category = SettingsCategory.Appearance,
-            sectionTitle = "键盘尺寸与边距",
+            category = SettingsCategory.Size,
+            sectionTitle = "留白",
             title = "键盘左右边距",
             subtitle = "调节键盘两侧与屏幕边缘之间的留白",
             targetKey = "keyboard_side_padding",
@@ -786,8 +871,8 @@ object SettingsSearchCatalog {
         ),
         SearchableSettingItem(
             id = "look_kb_bottom_pad",
-            category = SettingsCategory.Appearance,
-            sectionTitle = "键盘尺寸与边距",
+            category = SettingsCategory.Size,
+            sectionTitle = "留白",
             title = "键盘底部边距",
             subtitle = "调节键盘底部与屏幕下边缘的距离",
             targetKey = "keyboard_bottom_padding",
@@ -795,8 +880,8 @@ object SettingsSearchCatalog {
         ),
         SearchableSettingItem(
             id = "look_key_border",
-            category = SettingsCategory.Appearance,
-            sectionTitle = "按键样式与圆角",
+            category = SettingsCategory.KeyStyle,
+            sectionTitle = "边框与间距",
             title = "按键边框",
             subtitle = "按键显示为独立圆角块或隐藏底色",
             targetKey = "key_border",
@@ -804,17 +889,62 @@ object SettingsSearchCatalog {
         ),
         SearchableSettingItem(
             id = "look_key_border_stroke",
-            category = SettingsCategory.Appearance,
-            sectionTitle = "按键样式与圆角",
+            category = SettingsCategory.KeyStyle,
+            sectionTitle = "边框与间距",
             title = "按键边缘细描边",
             subtitle = "开启按键边框时在键帽边缘加一圈细描边",
             targetKey = "key_border_stroke",
             keywords = "描边 边框 线条 stroke mb"
         ),
         SearchableSettingItem(
+            id = "look_follow_host",
+            category = SettingsCategory.Appearance,
+            sectionTitle = "跟随应用",
+            title = "键盘颜色跟随应用",
+            subtitle = "按正在输入的应用自动选深浅和底色",
+            targetKey = "ifb_follow_host_appearance",
+            keywords = "取色 跟随应用 深色 浅色 背景 颜色 协调 qs gsyy"
+        ),
+        SearchableSettingItem(
+            id = "look_keep_key_color",
+            category = SettingsCategory.Appearance,
+            sectionTitle = "跟随应用",
+            title = "功能键保留主题色",
+            subtitle = "关掉后功能键和回车键也用页面的色调",
+            targetKey = "ifb_keep_key_color",
+            keywords = "主题色 按键也跟随应用 保留 功能键 回车 取色 跟随应用 颜色 zts"
+        ),
+        SearchableSettingItem(
+            id = "look_panel_corners",
+            category = SettingsCategory.Appearance,
+            sectionTitle = "面板质感",
+            title = "键盘顶部圆角",
+            subtitle = "键盘上面两个角是圆的还是直的",
+            targetKey = "ifb_panel_corners",
+            keywords = "圆角 直角 面板 顶部 边缘 外观 dbyj yj"
+        ),
+        SearchableSettingItem(
+            id = "look_border_beam",
+            category = SettingsCategory.Appearance,
+            sectionTitle = "边框流光",
+            title = "边框流光",
+            subtitle = "键盘边缘走一圈淡淡的光，可以一直亮着，颜色能选",
+            targetKey = "ifb_border_beam",
+            keywords = "流光 跑马灯 边框 发光 光效 动画 边缘 bklg pmd"
+        ),
+        SearchableSettingItem(
+            id = "look_exact_color",
+            category = SettingsCategory.Appearance,
+            sectionTitle = "跟随应用",
+            title = "精确取色",
+            subtitle = "键盘带一点应用的颜色，边缘和页面接得上，需要无障碍权限",
+            targetKey = "ifb_exact_color",
+            keywords = "取色 吸色 颜色 背景 无障碍 截屏 协调 jqqs qs"
+        ),
+        SearchableSettingItem(
             id = "look_glass_effect",
             category = SettingsCategory.Appearance,
-            sectionTitle = "按键样式与圆角",
+            sectionTitle = "面板质感",
             title = "液态玻璃效果",
             subtitle = "键盘背景与长按弹窗采用模糊半透明液态玻璃质感",
             targetKey = "ifb_glass_effect",
@@ -822,8 +952,8 @@ object SettingsSearchCatalog {
         ),
         SearchableSettingItem(
             id = "look_key_margin_h",
-            category = SettingsCategory.Appearance,
-            sectionTitle = "按键样式与圆角",
+            category = SettingsCategory.KeyStyle,
+            sectionTitle = "边框与间距",
             title = "按键水平间距",
             subtitle = "调节相邻按键之间的左右缝隙",
             targetKey = "key_horizontal_margin",
@@ -831,8 +961,8 @@ object SettingsSearchCatalog {
         ),
         SearchableSettingItem(
             id = "look_key_margin_v",
-            category = SettingsCategory.Appearance,
-            sectionTitle = "按键样式与圆角",
+            category = SettingsCategory.KeyStyle,
+            sectionTitle = "边框与间距",
             title = "按键垂直间距",
             subtitle = "调节相邻行按键之间的上下缝隙",
             targetKey = "key_vertical_margin",
@@ -840,8 +970,8 @@ object SettingsSearchCatalog {
         ),
         SearchableSettingItem(
             id = "look_letter_key_shape",
-            category = SettingsCategory.Appearance,
-            sectionTitle = "按键样式与圆角",
+            category = SettingsCategory.KeyStyle,
+            sectionTitle = "形状",
             title = "字母键盘按键形状",
             subtitle = "圆角（Gboard 样式）、方角、大圆角，或自定义",
             targetKey = "ifb_letter_key_shape",
@@ -849,8 +979,8 @@ object SettingsSearchCatalog {
         ),
         SearchableSettingItem(
             id = "look_grid_key_shape",
-            category = SettingsCategory.Appearance,
-            sectionTitle = "按键样式与圆角",
+            category = SettingsCategory.KeyStyle,
+            sectionTitle = "形状",
             title = "九键和九宫格数字按键形状",
             subtitle = "默认方角，可换成圆角或大圆角",
             targetKey = "ifb_grid_key_shape",
@@ -858,8 +988,8 @@ object SettingsSearchCatalog {
         ),
         SearchableSettingItem(
             id = "look_key_radius",
-            category = SettingsCategory.Appearance,
-            sectionTitle = "按键样式与圆角",
+            category = SettingsCategory.KeyStyle,
+            sectionTitle = "形状",
             title = "按键圆角大小",
             subtitle = "按键形状选「自定义」时调节圆角半径",
             targetKey = "key_radius",
@@ -867,8 +997,8 @@ object SettingsSearchCatalog {
         ),
         SearchableSettingItem(
             id = "look_key_pill",
-            category = SettingsCategory.Appearance,
-            sectionTitle = "按键样式与圆角",
+            category = SettingsCategory.KeyStyle,
+            sectionTitle = "形状",
             title = "回车和 ?123 用胶囊形",
             subtitle = "按键形状选「自定义」时生效",
             targetKey = "ifb_key_pill_shape",
@@ -876,8 +1006,8 @@ object SettingsSearchCatalog {
         ),
         SearchableSettingItem(
             id = "look_text_edit_radius",
-            category = SettingsCategory.Appearance,
-            sectionTitle = "按键样式与圆角",
+            category = SettingsCategory.KeyStyle,
+            sectionTitle = "面板圆角",
             title = "文本编辑按钮圆角",
             subtitle = "调节文本编辑面板中功能按钮的圆角大小",
             targetKey = "text_editing_button_radius",
@@ -885,8 +1015,8 @@ object SettingsSearchCatalog {
         ),
         SearchableSettingItem(
             id = "look_clip_radius",
-            category = SettingsCategory.Appearance,
-            sectionTitle = "按键样式与圆角",
+            category = SettingsCategory.KeyStyle,
+            sectionTitle = "面板圆角",
             title = "剪贴板条目圆角",
             subtitle = "调节键盘剪贴板卡片条目的圆角半径",
             targetKey = "clipboard_entry_radius",
@@ -894,8 +1024,8 @@ object SettingsSearchCatalog {
         ),
         SearchableSettingItem(
             id = "look_punct_pos",
-            category = SettingsCategory.Appearance,
-            sectionTitle = "按键样式与圆角",
+            category = SettingsCategory.KeyStyle,
+            sectionTitle = "角标与效果",
             title = "字母键副标显示位置",
             subtitle = "控制字母键帽上数字或符号小提示的显示位置",
             targetKey = "punctuation_position",
@@ -904,7 +1034,7 @@ object SettingsSearchCatalog {
         SearchableSettingItem(
             id = "look_navbar_bg",
             category = SettingsCategory.Appearance,
-            sectionTitle = "按键样式与圆角",
+            sectionTitle = "面板质感",
             title = "系统导航栏背景",
             subtitle = "控制底部系统导航栏区域是否跟随键盘主题色",
             targetKey = "navbar_background",
@@ -912,17 +1042,35 @@ object SettingsSearchCatalog {
         ),
         SearchableSettingItem(
             id = "look_ripple",
-            category = SettingsCategory.Appearance,
-            sectionTitle = "动效",
+            category = SettingsCategory.KeyStyle,
+            sectionTitle = "角标与效果",
             title = "按键水波纹",
             subtitle = "按下按键时显示水波纹涟漪动效",
             targetKey = "key_ripple_effect",
             keywords = "水波纹 波纹 涟漪 动画 动效 ripple sbw"
         ),
         SearchableSettingItem(
+            id = "look_app_accent",
+            category = SettingsCategory.Appearance,
+            sectionTitle = "主色和动画",
+            title = "主色",
+            subtitle = "按钮、开关和图标的颜色，可以动态取色或自己调",
+            targetKey = "ifb_app_accent",
+            keywords = "主色 强调色 主题色 颜色 壁纸 莫奈 动态取色 自定义 调色 取色器 色盘 accent color monet zs ztys"
+        ),
+        SearchableSettingItem(
+            id = "look_accent_on_keyboard",
+            category = SettingsCategory.Appearance,
+            sectionTitle = "主色和动画",
+            title = "键盘也用这个颜色",
+            subtitle = "键盘菜单里打开的磁贴和开关用主色",
+            targetKey = "ifb_accent_on_keyboard",
+            keywords = "磁贴 开启颜色 主色 强调色 菜单 面板 动态取色 tile accent ct"
+        ),
+        SearchableSettingItem(
             id = "look_disable_anim",
             category = SettingsCategory.Appearance,
-            sectionTitle = "动效",
+            sectionTitle = "主色和动画",
             title = "关闭过渡动画",
             subtitle = "关闭键盘与设置里的动态过渡效果，更省电更跟手",
             targetKey = "disable_animation",
@@ -1030,8 +1178,8 @@ object SettingsSearchCatalog {
         ),
         SearchableSettingItem(
             id = "keys_swipe_distance",
-            category = SettingsCategory.Keys,
-            sectionTitle = "滑动与长按",
+            category = SettingsCategory.Gestures,
+            sectionTitle = "字母键",
             title = "要滑多远",
             subtitle = "在「字母键上滑 / 下滑」里调，容易误触就选长一点",
             targetKey = "ifb_keys_swipe_actions",
@@ -1039,8 +1187,8 @@ object SettingsSearchCatalog {
         ),
         SearchableSettingItem(
             id = "keys_glide_sensitivity",
-            category = SettingsCategory.Keys,
-            sectionTitle = "滑动与长按",
+            category = SettingsCategory.Gestures,
+            sectionTitle = "滑行输入",
             title = "滑行输入触发灵敏度",
             subtitle = "总是误触成滑行就调低",
             targetKey = "glide_sensitivity",
@@ -1049,7 +1197,7 @@ object SettingsSearchCatalog {
         SearchableSettingItem(
             id = "keys_smart_target",
             category = SettingsCategory.Keys,
-            sectionTitle = "盲打与误触",
+            sectionTitle = "防误触",
             title = "盲打纠正",
             subtitle = "点在两个键中间时，猜你想按哪个键",
             targetKey = "ifb_smart_target",
@@ -1057,7 +1205,7 @@ object SettingsSearchCatalog {
         ),
         SearchableSettingItem(
             id = "adv_cloud_backup",
-            category = SettingsCategory.Advanced,
+            category = SettingsCategory.Backup,
             sectionTitle = "备份与恢复",
             title = "备份到云端",
             subtitle = "存到同步用的云端，换手机时取回",
@@ -1066,7 +1214,7 @@ object SettingsSearchCatalog {
         ),
         SearchableSettingItem(
             id = "adv_cloud_restore",
-            category = SettingsCategory.Advanced,
+            category = SettingsCategory.Backup,
             sectionTitle = "备份与恢复",
             title = "从云端恢复",
             subtitle = "选一份以前的备份",
@@ -1375,7 +1523,7 @@ object SettingsSearchCatalog {
         SearchableSettingItem(
             id = "adv_ignore_cursor",
             category = SettingsCategory.Advanced,
-            sectionTitle = "兼容与系统集成",
+            sectionTitle = "兼容",
             title = "忽略系统光标",
             subtitle = "不读取应用报告的光标位置，仅在光标错乱时开启",
             targetKey = "ignore_system_cursor",
@@ -1384,7 +1532,7 @@ object SettingsSearchCatalog {
         SearchableSettingItem(
             id = "adv_hide_key_config",
             category = SettingsCategory.Advanced,
-            sectionTitle = "兼容与系统集成",
+            sectionTitle = "兼容",
             title = "隐藏快捷键配置",
             subtitle = "在 Fcitx 配置页中隐藏实体键盘快捷键项",
             targetKey = "hide_key_config",
@@ -1393,7 +1541,7 @@ object SettingsSearchCatalog {
         SearchableSettingItem(
             id = "adv_vivo_workaround",
             category = SettingsCategory.Advanced,
-            sectionTitle = "兼容与系统集成",
+            sectionTitle = "兼容",
             title = "解决 vivo 按键检测问题",
             subtitle = "部分 vivo OriginOS 机型按键无响应时开启",
             targetKey = "vivo_keypress_workaround",
@@ -1402,7 +1550,7 @@ object SettingsSearchCatalog {
         SearchableSettingItem(
             id = "adv_ignore_insets",
             category = SettingsCategory.Advanced,
-            sectionTitle = "兼容与系统集成",
+            sectionTitle = "兼容",
             title = "忽略系统窗口边距",
             subtitle = "忽略系统导航栏占位，仅在键盘位置异常时尝试",
             targetKey = "ignore_system_window_insets",
@@ -1410,7 +1558,7 @@ object SettingsSearchCatalog {
         ),
         SearchableSettingItem(
             id = "adv_browse_data",
-            category = SettingsCategory.Advanced,
+            category = SettingsCategory.Backup,
             sectionTitle = "备份与恢复",
             title = "浏览用户数据目录",
             subtitle = "用系统文件管理器访问全部配置与词库文件",
@@ -1419,7 +1567,7 @@ object SettingsSearchCatalog {
         ),
         SearchableSettingItem(
             id = "adv_export_data",
-            category = SettingsCategory.Advanced,
+            category = SettingsCategory.Backup,
             sectionTitle = "备份与恢复",
             title = "导出用户数据",
             subtitle = "将词库、主题和配置完整打包导出为 ZIP 备份",
@@ -1428,7 +1576,7 @@ object SettingsSearchCatalog {
         ),
         SearchableSettingItem(
             id = "adv_import_data",
-            category = SettingsCategory.Advanced,
+            category = SettingsCategory.Backup,
             sectionTitle = "备份与恢复",
             title = "导入用户数据",
             subtitle = "从 ZIP 备份文件恢复全部设置与个人词库",
@@ -1438,7 +1586,7 @@ object SettingsSearchCatalog {
         SearchableSettingItem(
             id = "adv_addons",
             category = SettingsCategory.Advanced,
-            sectionTitle = "专家选项（Fcitx 引擎）",
+            sectionTitle = "引擎模块",
             title = "附加组件",
             subtitle = "Rime 引擎、云拼音、标点等 Fcitx 模块开关与配置",
             targetKey = "ifb_adv_addons",
@@ -1447,7 +1595,7 @@ object SettingsSearchCatalog {
         SearchableSettingItem(
             id = "adv_plugins",
             category = SettingsCategory.Advanced,
-            sectionTitle = "专家选项（Fcitx 引擎）",
+            sectionTitle = "引擎模块",
             title = "插件",
             subtitle = "查看已安装的扩展词库与功能插件",
             targetKey = "ifb_adv_plugins",
@@ -1456,7 +1604,7 @@ object SettingsSearchCatalog {
         SearchableSettingItem(
             id = "adv_realtime_log",
             category = SettingsCategory.Advanced,
-            sectionTitle = "故障排查与开发者",
+            sectionTitle = "排查问题",
             title = "实时日志",
             subtitle = "查看运行日志，排查分词、滑行、同步与异常问题",
             targetKey = "ifb_adv_log",
@@ -1465,7 +1613,7 @@ object SettingsSearchCatalog {
         SearchableSettingItem(
             id = "adv_restart_engine",
             category = SettingsCategory.Advanced,
-            sectionTitle = "故障排查与开发者",
+            sectionTitle = "排查问题",
             title = "重启输入引擎",
             subtitle = "重新加载底层 Fcitx / Rime 服务（保留配置与词库）",
             targetKey = "ifb_adv_restart_fcitx",
@@ -1474,7 +1622,7 @@ object SettingsSearchCatalog {
         SearchableSettingItem(
             id = "adv_developer",
             category = SettingsCategory.Advanced,
-            sectionTitle = "故障排查与开发者",
+            sectionTitle = "排查问题",
             title = "开发者选项",
             subtitle = "详细日志、EditorInfo 检查器、重置运行数据与堆内存转储",
             targetKey = "ifb_adv_developer",

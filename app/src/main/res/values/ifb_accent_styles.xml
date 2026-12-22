@@ -1,0 +1,175 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- 换主色时叠在页面主题上面（见 AppAccent），系统控件和弹窗的颜色才会一起变 -->
+<resources>
+    <style name="ThemeOverlay.Ifboard.Accent.Coral" parent="">
+        <item name="colorPrimary">@color/ifb_accent_coral</item>
+        <item name="colorSecondary">@color/ifb_accent_coral_ink</item>
+        <item name="colorPrimaryContainer">@color/ifb_accent_coral_soft</item>
+        <item name="colorOnPrimaryContainer">@color/ifb_accent_coral_ink</item>
+        <item name="colorSecondaryContainer">@color/ifb_accent_coral_soft</item>
+        <item name="colorOnSecondaryContainer">@color/ifb_accent_coral_ink</item>
+        <item name="alertDialogTheme">@style/Theme.Ifboard.AlertDialog.Coral</item>
+        <item name="android:alertDialogTheme">@style/Theme.Ifboard.AlertDialog.Coral</item>
+        <item name="materialAlertDialogTheme">@style/ThemeOverlay.Ifboard.AlertDialog.Coral</item>
+    </style>
+    <style name="Theme.Ifboard.AlertDialog.Coral">
+        <item name="colorPrimary">@color/ifb_accent_coral</item>
+        <item name="colorSecondary">@color/ifb_accent_coral</item>
+        <item name="colorControlActivated">@color/ifb_accent_coral</item>
+    </style>
+    <style name="ThemeOverlay.Ifboard.AlertDialog.Coral">
+        <item name="colorPrimary">@color/ifb_accent_coral</item>
+        <item name="colorSecondary">@color/ifb_accent_coral</item>
+        <item name="colorControlActivated">@color/ifb_accent_coral</item>
+    </style>
+    <style name="ThemeOverlay.Ifboard.Accent.Teal" parent="">
+        <item name="colorPrimary">@color/ifb_accent_teal</item>
+        <item name="colorSecondary">@color/ifb_accent_teal_ink</item>
+        <item name="colorPrimaryContainer">@color/ifb_accent_teal_soft</item>
+        <item name="colorOnPrimaryContainer">@color/ifb_accent_teal_ink</item>
+        <item name="colorSecondaryContainer">@color/ifb_accent_teal_soft</item>
+        <item name="colorOnSecondaryContainer">@color/ifb_accent_teal_ink</item>
+        <item name="alertDialogTheme">@style/Theme.Ifboard.AlertDialog.Teal</item>
+        <item name="android:alertDialogTheme">@style/Theme.Ifboard.AlertDialog.Teal</item>
+        <item name="materialAlertDialogTheme">@style/ThemeOverlay.Ifboard.AlertDialog.Teal</item>
+    </style>
+    <style name="Theme.Ifboard.AlertDialog.Teal">
+        <item name="colorPrimary">@color/ifb_accent_teal</item>
+        <item name="colorSecondary">@color/ifb_accent_teal</item>
+        <item name="colorControlActivated">@color/ifb_accent_teal</item>
+    </style>
+    <style name="ThemeOverlay.Ifboard.AlertDialog.Teal">
+        <item name="colorPrimary">@color/ifb_accent_teal</item>
+        <item name="colorSecondary">@color/ifb_accent_teal</item>
+        <item name="colorControlActivated">@color/ifb_accent_teal</item>
+    </style>
+    <style name="ThemeOverlay.Ifboard.Accent.Green" parent="">
+        <item name="colorPrimary">@color/ifb_accent_green</item>
+        <item name="colorSecondary">@color/ifb_accent_green_ink</item>
+        <item name="colorPrimaryContainer">@color/ifb_accent_green_soft</item>
+        <item name="colorOnPrimaryContainer">@color/ifb_accent_green_ink</item>
+        <item name="colorSecondaryContainer">@color/ifb_accent_green_soft</item>
+        <item name="colorOnSecondaryContainer">@color/ifb_accent_green_ink</item>
+        <item name="alertDialogTheme">@style/Theme.Ifboard.AlertDialog.Green</item>
+        <item name="android:alertDialogTheme">@style/Theme.Ifboard.AlertDialog.Green</item>
+        <item name="materialAlertDialogTheme">@style/ThemeOverlay.Ifboard.AlertDialog.Green</item>
+    </style>
+    <style name="Theme.Ifboard.AlertDialog.Green">
+        <item name="colorPrimary">@color/ifb_accent_green</item>
+        <item name="colorSecondary">@color/ifb_accent_green</item>
+        <item name="colorControlActivated">@color/ifb_accent_green</item>
+    </style>
+    <style name="ThemeOverlay.Ifboard.AlertDialog.Green">
+        <item name="colorPrimary">@color/ifb_accent_green</item>
+        <item name="colorSecondary">@color/ifb_accent_green</item>
+        <item name="colorControlActivated">@color/ifb_accent_green</item>
+    </style>
+    <style name="ThemeOverlay.Ifboard.Accent.Blue" parent="">
+        <item name="colorPrimary">@color/ifb_accent_blue</item>
+        <item name="colorSecondary">@color/ifb_accent_blue_ink</item>
+        <item name="colorPrimaryContainer">@color/ifb_accent_blue_soft</item>
+        <item name="colorOnPrimaryContainer">@color/ifb_accent_blue_ink</item>
+        <item name="colorSecondaryContainer">@color/ifb_accent_blue_soft</item>
+        <item name="colorOnSecondaryContainer">@color/ifb_accent_blue_ink</item>
+        <item name="alertDialogTheme">@style/Theme.Ifboard.AlertDialog.Blue</item>
+        <item name="android:alertDialogTheme">@style/Theme.Ifboard.AlertDialog.Blue</item>
+        <item name="materialAlertDialogTheme">@style/ThemeOverlay.Ifboard.AlertDialog.Blue</item>
+    </style>
+    <style name="Theme.Ifboard.AlertDialog.Blue">
+        <item name="colorPrimary">@color/ifb_accent_blue</item>
+        <item name="colorSecondary">@color/ifb_accent_blue</item>
+        <item name="colorControlActivated">@color/ifb_accent_blue</item>
+    </style>
+    <style name="ThemeOverlay.Ifboard.AlertDialog.Blue">
+        <item name="colorPrimary">@color/ifb_accent_blue</item>
+        <item name="colorSecondary">@color/ifb_accent_blue</item>
+        <item name="colorControlActivated">@color/ifb_accent_blue</item>
+    </style>
+    <style name="ThemeOverlay.Ifboard.Accent.Violet" parent="">
+        <item name="colorPrimary">@color/ifb_accent_violet</item>
+        <item name="colorSecondary">@color/ifb_accent_violet_ink</item>
+        <item name="colorPrimaryContainer">@color/ifb_accent_violet_soft</item>
+        <item name="colorOnPrimaryContainer">@color/ifb_accent_violet_ink</item>
+        <item name="colorSecondaryContainer">@color/ifb_accent_violet_soft</item>
+        <item name="colorOnSecondaryContainer">@color/ifb_accent_violet_ink</item>
+        <item name="alertDialogTheme">@style/Theme.Ifboard.AlertDialog.Violet</item>
+        <item name="android:alertDialogTheme">@style/Theme.Ifboard.AlertDialog.Violet</item>
+        <item name="materialAlertDialogTheme">@style/ThemeOverlay.Ifboard.AlertDialog.Violet</item>
+    </style>
+    <style name="Theme.Ifboard.AlertDialog.Violet">
+        <item name="colorPrimary">@color/ifb_accent_violet</item>
+        <item name="colorSecondary">@color/ifb_accent_violet</item>
+        <item name="colorControlActivated">@color/ifb_accent_violet</item>
+    </style>
+    <style name="ThemeOverlay.Ifboard.AlertDialog.Violet">
+        <item name="colorPrimary">@color/ifb_accent_violet</item>
+        <item name="colorSecondary">@color/ifb_accent_violet</item>
+        <item name="colorControlActivated">@color/ifb_accent_violet</item>
+    </style>
+    <style name="ThemeOverlay.Ifboard.Accent.Rose" parent="">
+        <item name="colorPrimary">@color/ifb_accent_rose</item>
+        <item name="colorSecondary">@color/ifb_accent_rose_ink</item>
+        <item name="colorPrimaryContainer">@color/ifb_accent_rose_soft</item>
+        <item name="colorOnPrimaryContainer">@color/ifb_accent_rose_ink</item>
+        <item name="colorSecondaryContainer">@color/ifb_accent_rose_soft</item>
+        <item name="colorOnSecondaryContainer">@color/ifb_accent_rose_ink</item>
+        <item name="alertDialogTheme">@style/Theme.Ifboard.AlertDialog.Rose</item>
+        <item name="android:alertDialogTheme">@style/Theme.Ifboard.AlertDialog.Rose</item>
+        <item name="materialAlertDialogTheme">@style/ThemeOverlay.Ifboard.AlertDialog.Rose</item>
+    </style>
+    <style name="Theme.Ifboard.AlertDialog.Rose">
+        <item name="colorPrimary">@color/ifb_accent_rose</item>
+        <item name="colorSecondary">@color/ifb_accent_rose</item>
+        <item name="colorControlActivated">@color/ifb_accent_rose</item>
+    </style>
+    <style name="ThemeOverlay.Ifboard.AlertDialog.Rose">
+        <item name="colorPrimary">@color/ifb_accent_rose</item>
+        <item name="colorSecondary">@color/ifb_accent_rose</item>
+        <item name="colorControlActivated">@color/ifb_accent_rose</item>
+    </style>
+    <style name="ThemeOverlay.Ifboard.Accent.Amber" parent="">
+        <item name="colorPrimary">@color/ifb_accent_amber</item>
+        <item name="colorSecondary">@color/ifb_accent_amber_ink</item>
+        <item name="colorPrimaryContainer">@color/ifb_accent_amber_soft</item>
+        <item name="colorOnPrimaryContainer">@color/ifb_accent_amber_ink</item>
+        <item name="colorSecondaryContainer">@color/ifb_accent_amber_soft</item>
+        <item name="colorOnSecondaryContainer">@color/ifb_accent_amber_ink</item>
+        <item name="alertDialogTheme">@style/Theme.Ifboard.AlertDialog.Amber</item>
+        <item name="android:alertDialogTheme">@style/Theme.Ifboard.AlertDialog.Amber</item>
+        <item name="materialAlertDialogTheme">@style/ThemeOverlay.Ifboard.AlertDialog.Amber</item>
+    </style>
+    <style name="Theme.Ifboard.AlertDialog.Amber">
+        <item name="colorPrimary">@color/ifb_accent_amber</item>
+        <item name="colorSecondary">@color/ifb_accent_amber</item>
+        <item name="colorControlActivated">@color/ifb_accent_amber</item>
+    </style>
+    <style name="ThemeOverlay.Ifboard.AlertDialog.Amber">
+        <item name="colorPrimary">@color/ifb_accent_amber</item>
+        <item name="colorSecondary">@color/ifb_accent_amber</item>
+        <item name="colorControlActivated">@color/ifb_accent_amber</item>
+    </style>
+    <style name="ThemeOverlay.Ifboard.Accent.Custom" parent="">
+        <item name="colorPrimary">@color/ifb_accent_custom</item>
+        <item name="colorOnPrimary">@color/ifb_accent_custom_on</item>
+        <item name="colorSecondary">@color/ifb_accent_custom_ink</item>
+        <item name="colorPrimaryContainer">@color/ifb_accent_custom_soft</item>
+        <item name="colorOnPrimaryContainer">@color/ifb_accent_custom_ink</item>
+        <item name="colorSecondaryContainer">@color/ifb_accent_custom_soft</item>
+        <item name="colorOnSecondaryContainer">@color/ifb_accent_custom_ink</item>
+        <item name="alertDialogTheme">@style/Theme.Ifboard.AlertDialog.Custom</item>
+        <item name="android:alertDialogTheme">@style/Theme.Ifboard.AlertDialog.Custom</item>
+        <item name="materialAlertDialogTheme">@style/ThemeOverlay.Ifboard.AlertDialog.Custom</item>
+    </style>
+    <style name="Theme.Ifboard.AlertDialog.Custom">
+        <item name="colorPrimary">@color/ifb_accent_custom</item>
+        <item name="colorOnPrimary">@color/ifb_accent_custom_on</item>
+        <item name="colorSecondary">@color/ifb_accent_custom</item>
+        <item name="colorControlActivated">@color/ifb_accent_custom</item>
+    </style>
+    <style name="ThemeOverlay.Ifboard.AlertDialog.Custom">
+        <item name="colorPrimary">@color/ifb_accent_custom</item>
+        <item name="colorOnPrimary">@color/ifb_accent_custom_on</item>
+        <item name="colorSecondary">@color/ifb_accent_custom</item>
+        <item name="colorControlActivated">@color/ifb_accent_custom</item>
+    </style>
+</resources>

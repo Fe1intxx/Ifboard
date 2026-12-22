@@ -19,6 +19,7 @@ import org.fcitx.fcitx5.android.input.candidates.horizontal.HorizontalCandidateM
 import org.fcitx.fcitx5.android.input.keyboard.KeyboardHeightPercentBase
 import org.fcitx.fcitx5.android.input.keyboard.LangSwitchBehavior
 import org.fcitx.fcitx5.android.input.keyboard.SpaceLongPressBehavior
+import org.fcitx.fcitx5.android.ui.common.AppAccent
 import org.fcitx.fcitx5.android.input.keyboard.DeviceType
 import org.fcitx.fcitx5.android.input.keyboard.GlideSensitivity
 import org.fcitx.fcitx5.android.input.keyboard.SmartTargetLevel
@@ -52,6 +53,10 @@ class AppPrefs(private val sharedPreferences: SharedPreferences) {
         val oneHandedMode = string("one_handed_mode", "off")
         /** 上次单手模式用的那一侧，再次开启时回到这一侧 */
         val oneHandedLastSide = string("one_handed_last_side", "right")
+        /** 现在用的和上一次用的输入法，格式见 RecentInputMethods */
+        val recentInputMethods = string("ifb_recent_input_methods", "")
+        /** 主色选「自己调」时的颜色，见 AppAccent */
+        val accentColor = int("ifb_app_accent_color", 0xffcc785c.toInt())
         /** 字母键下滑的自定义动作，格式见 KeySwipeActions */
         val keySwipeActions = string("key_swipe_actions", "")
         /** 下滑动作的总开关，默认关；关掉时保留已经设好的动作 */
@@ -62,6 +67,8 @@ class AppPrefs(private val sharedPreferences: SharedPreferences) {
         val ignoreSystemCursor = switch(R.string.ignore_sys_cursor, "ignore_system_cursor", false)
         val hideKeyConfig = switch(R.string.hide_key_config, "hide_key_config", true)
         val disableAnimation = switch(R.string.disable_animation, "disable_animation", false)
+        /** 设置界面的主色；键盘用不用看 ThemePrefs.accentOnKeyboard */
+        val appAccent = enumList(R.string.ifb_accent_title, "ifb_app_accent", AppAccent.Coral)
         val vivoKeypressWorkaround = switch(
             R.string.vivo_keypress_workaround,
             "vivo_keypress_workaround",
@@ -260,6 +267,8 @@ class AppPrefs(private val sharedPreferences: SharedPreferences) {
             switch(R.string.gb_double_space_period, "gb_double_space_period", false)
         val autoSpaceAfterPeriod =
             switch(R.string.auto_space_after_period, "auto_space_after_period", false)
+        val autoPairSymbols =
+            switch(R.string.ifb_auto_pair, "ifb_auto_pair", false)
         val showLangSwitchKey =
             switch(R.string.show_lang_switch_key, "show_lang_switch_key", true)
         val langSwitchKeyBehavior = enumList(

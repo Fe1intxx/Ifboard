@@ -14,6 +14,7 @@ import org.fcitx.fcitx5.android.R
 import org.fcitx.fcitx5.android.data.prefs.ManagedPreference
 import org.fcitx.fcitx5.android.data.prefs.ManagedPreferenceCategory
 import org.fcitx.fcitx5.android.data.prefs.ManagedPreferenceEnum
+import org.fcitx.fcitx5.android.input.BorderBeam
 
 class ThemePrefs(sharedPreferences: SharedPreferences) :
     ManagedPreferenceCategory(R.string.theme, sharedPreferences) {
@@ -41,12 +42,56 @@ class ThemePrefs(sharedPreferences: SharedPreferences) :
         enableUiOn = { keyBorder.getValue() }
     )
 
+    // Ifboard: 键盘像一块面板那样，顶部两个角是圆的
+    val panelCorners = switch(
+        R.string.ifb_panel_corners, "ifb_panel_corners", true,
+        summary = R.string.ifb_panel_corners_summary
+    )
+
     val keyRippleEffect = switch(R.string.key_ripple_effect, "key_ripple_effect", true)
 
     // Ifboard liquid glass: blurred translucent keyboard background and long-press popups
     val glassEffect = switch(
         R.string.ifb_glass_effect, "ifb_glass_effect", true,
         summary = R.string.ifb_glass_effect_summary
+    )
+
+    // Ifboard: 键盘弹出时边缘走一圈光（见 BorderBeam）
+    val borderBeam = switch(
+        R.string.ifb_border_beam, "ifb_border_beam", false,
+        summary = R.string.ifb_border_beam_summary
+    )
+
+    val borderBeamMode = enumList(
+        R.string.ifb_beam_mode, "ifb_border_beam_mode", BorderBeam.Mode.Once,
+        enableUiOn = { borderBeam.getValue() }
+    )
+
+    val borderBeamColor = enumList(
+        R.string.ifb_beam_color, "ifb_border_beam_color", BorderBeam.Tint.Accent,
+        enableUiOn = { borderBeam.getValue() }
+    )
+
+    /** 流光颜色选「自己调」时用；在 CategoryAppearanceFragment 里选 */
+    val borderBeamCustom = ManagedPreference.PInt(sharedPreferences, "ifb_border_beam_custom", 0xff5b8def.toInt()).apply { register() }
+
+    // Ifboard: 键盘深浅跟着当前应用的输入框走（见 HostAppearance）
+    val followHostAppearance = switch(
+        R.string.ifb_follow_host, "ifb_follow_host_appearance", true,
+        summary = R.string.ifb_follow_host_summary
+    )
+
+    // Ifboard: 功能键、回车键保留主题色；关掉后整块键盘都跟着页面
+    val keepKeyColor = switch(
+        R.string.ifb_keep_key_color, "ifb_keep_key_color", true,
+        summary = R.string.ifb_keep_key_color_summary,
+        enableUiOn = { followHostAppearance.getValue() }
+    )
+
+    // Ifboard: 菜单里打开的磁贴、开关用设置里选的主色；关掉用键盘主题自己的（默认主题是壁纸取色）
+    val accentOnKeyboard = switch(
+        R.string.ifb_accent_on_keyboard, "ifb_accent_on_keyboard", true,
+        summary = R.string.ifb_accent_on_keyboard_summary
     )
 
     val keyHorizontalMargin: ManagedPreference.PInt

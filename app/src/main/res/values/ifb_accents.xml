@@ -1,0 +1,30 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- 设置界面可选的主色：fill 上面放白字，ink 当文字和图标，soft 是浅底 -->
+<resources>
+    <color name="ifb_accent_coral">#CC785C</color>
+    <color name="ifb_accent_coral_ink">#A9583E</color>
+    <color name="ifb_accent_coral_soft">#EDD8CC</color>
+    <color name="ifb_accent_teal">#3D8D7F</color>
+    <color name="ifb_accent_teal_ink">#2A6E62</color>
+    <color name="ifb_accent_teal_soft">#D0DCD3</color>
+    <color name="ifb_accent_green">#5C8A5E</color>
+    <color name="ifb_accent_green_ink">#40683F</color>
+    <color name="ifb_accent_green_soft">#D6DCCC</color>
+    <color name="ifb_accent_blue">#4F7CAC</color>
+    <color name="ifb_accent_blue_ink">#355F8C</color>
+    <color name="ifb_accent_blue_soft">#D4D9DC</color>
+    <color name="ifb_accent_violet">#8468B0</color>
+    <color name="ifb_accent_violet_ink">#65499A</color>
+    <color name="ifb_accent_violet_soft">#DED5DD</color>
+    <color name="ifb_accent_rose">#B85A7A</color>
+    <color name="ifb_accent_rose_ink">#963C5E</color>
+    <color name="ifb_accent_rose_soft">#E9D2D2</color>
+    <color name="ifb_accent_amber">#B0742A</color>
+    <color name="ifb_accent_amber_ink">#85540F</color>
+    <color name="ifb_accent_amber_soft">#E7D7C2</color>
+    <!-- 动态取色和自己调的：运行时换成真正的颜色（见 AppAccent），所以不能有夜间版本 -->
+    <color name="ifb_accent_custom">#CC785C</color>
+    <color name="ifb_accent_custom_on">#FFFFFF</color>
+    <color name="ifb_accent_custom_ink">#A9583E</color>
+    <color name="ifb_accent_custom_soft">#EDD8CC</color>
+</resources>

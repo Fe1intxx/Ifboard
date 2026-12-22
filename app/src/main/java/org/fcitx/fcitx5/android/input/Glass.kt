@@ -5,9 +5,11 @@
  */
 package org.fcitx.fcitx5.android.input
 
+import android.content.Context
 import android.graphics.RenderEffect
 import android.graphics.Shader
 import android.graphics.drawable.Drawable
+import android.graphics.drawable.GradientDrawable
 import android.os.Build
 import android.view.View
 import android.view.WindowManager
@@ -17,15 +19,52 @@ import org.fcitx.fcitx5.android.data.theme.ThemeManager
 import org.lsposed.hiddenapibypass.HiddenApiBypass
 import timber.log.Timber
 import java.lang.reflect.Method
+import java.util.function.Consumer
 
 object Glass {
 
     val enabled: Boolean
         get() = Build.VERSION.SDK_INT >= Build.VERSION_CODES.S && ThemeManager.prefs.glassEffect.getValue()
 
+    /**
+     * 盯着系统的跨窗口模糊开关。省电、发热时系统会临时关掉模糊，玻璃背景只剩没模糊的半透明；
+     * 重新打开后，关闭期间建好的键盘又一直不透明。状态变了就用 [onChange] 重建键盘。
+     */
+    class Watcher(context: Context, private val onChange: () -> Unit) {
+        private val wm = context.getSystemService(WindowManager::class.java)
+        private var listener: Consumer<Boolean>? = null
+
+        fun start() {
+            stop()
+            if (Build.VERSION.SDK_INT < Build.VERSION_CODES.S || !enabled || wm == null) return
+            // 注册时会立刻回调一次当前状态，和建键盘时的状态一样就不用管
+            val initial = wm.isCrossWindowBlurEnabled
+            listener = Consumer<Boolean> { if (it != initial && listener != null) onChange() }
+                .also { wm.addCrossWindowBlurEnabledListener(it) }
+        }
+
+        fun stop() {
+            val l = listener ?: return
+            listener = null
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) wm?.removeCrossWindowBlurEnabledListener(l)
+        }
+    }
+
+    /** 面板颜色盖在模糊的画面上，平时盖这么浓 */
+    const val ALPHA = 0.70f
+
+    /**
+     * 跟随应用、但没有截图可看时：有的应用（淘宝）页面是深色，让位后露出来的窗口底色却是纯白，
+     * 只能按最坏的情况盖浓，再透就把深色键盘冲成一片雾灰
+     */
+    const val ALPHA_UNSEEN = 0.92f
+
+    /** 后面垫的颜色和面板差得太多时，最浓到这里 */
+    const val ALPHA_MAX = 0.98f
+
     /** translucent version of a surface color (template "standard" glass: ~70% opacity) */
     @ColorInt
-    fun tint(@ColorInt color: Int, alpha: Float = 0.70f): Int =
+    fun tint(@ColorInt color: Int, alpha: Float = ALPHA): Int =
         ColorUtils.setAlphaComponent(color, (alpha * 255).toInt())
 
     private var exempted = false
@@ -68,6 +107,7 @@ object Glass {
     fun applyBackgroundBlur(
         view: View,
         @ColorInt color: Int,
+        alpha: Float = ALPHA,
         radiusDp: Int = 28,
         cornerRadiusDp: Float = 0f,
         topCornerRadiusDp: Float? = null,
@@ -101,7 +141,7 @@ object Glass {
             }
             val px = (radiusDp * density).toInt()
             mSetBlurRadius?.invoke(d, px)
-            mSetColor?.invoke(d, tint(color))
+            mSetColor?.invoke(d, tint(color, alpha))
             if (topCornerRadiusDp != null && mSetCornerRadius4 != null) {
                 val topPx = topCornerRadiusDp * density
                 runCatching {
@@ -120,13 +160,35 @@ object Glass {
         }.onFailure { Timber.w(it, "background blur unavailable") }.getOrDefault(false)
     }
 
+    private const val SHEEN_DARK = 0x12
+    private const val SHEEN_LIGHT = 0x59
+
+    /** 高光最浓的地方（最上沿）有多浓 */
+    fun sheenTop(dark: Boolean) = (if (dark) SHEEN_DARK else SHEEN_LIGHT) / 255f
+
+    /** 玻璃上半截的一层高光，盖在模糊背景上面、按键下面 */
+    fun sheen(dark: Boolean): Drawable {
+        val top = (if (dark) SHEEN_DARK else SHEEN_LIGHT) shl 24 or 0xffffff
+        return GradientDrawable(GradientDrawable.Orientation.TOP_BOTTOM, intArrayOf(top, 0x00ffffff, 0x00ffffff))
+    }
+
+    /** 只改玻璃的浓淡，不重建键盘 */
+    fun retint(view: View, @ColorInt color: Int, alpha: Float) {
+        val d = view.background ?: return
+        if (!ensureBlurMethods(d)) return
+        runCatching { mSetColor?.invoke(d, tint(color, alpha)) }
+        view.invalidate()
+    }
+
     /** Update blur corner radius in place when switching between docked and floating mode */
-    fun updateCornerRadius(view: View, cornerRadiusDp: Float) {
+    fun updateCornerRadius(view: View, cornerRadiusDp: Float, topCornerRadiusDp: Float? = null) {
         val d = view.background ?: return
         if (!ensureBlurMethods(d)) return
         runCatching {
             val px = cornerRadiusDp * view.resources.displayMetrics.density
-            mSetCornerRadius1?.invoke(d, px)
+            val top = topCornerRadiusDp?.times(view.resources.displayMetrics.density)
+            if (top != null && mSetCornerRadius4 != null) mSetCornerRadius4!!.invoke(d, top, top, 0f, 0f)
+            else mSetCornerRadius1?.invoke(d, px)
             mInvalidateBlurRegion?.invoke(d)
             view.invalidate()
         }

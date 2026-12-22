@@ -364,8 +364,8 @@ object IfboardSync {
     private const val CLOUD_BASE = "Ifboard"
     /** 已经把 WebDAV 上的旧数据合并进 Cloudflare */
     private const val PREF_CF_MIGRATED = "ifb_cf_store_migrated"
-    /** 收到 "files" 通知触发的同步，两次至少间隔这么久（防止几台设备互相触发） */
-    private const val NOTIFY_SYNC_COOLDOWN_MS = 30L * 60 * 1000L
+    /** 收到 "files" 通知触发的同步，两次至少间隔这么久；这次同步的上传也不再通知别的设备（防止几台设备互相触发） */
+    private const val NOTIFY_SYNC_COOLDOWN_MS = 4L * 60 * 60 * 1000L
     private const val NOTIFY_SYNC_DELAY_MS = 15_000L
     private val cloudMutex = Mutex()
     private val lastNotifySyncMs = AtomicLong(0L)
@@ -475,14 +475,15 @@ object IfboardSync {
         return r
     }
 
-    suspend fun cloudSync(ctx: Context): Result = withContext(Dispatchers.IO) {
+    /** [quiet]：上传不通知其他设备，收到通知后做的同步用 */
+    suspend fun cloudSync(ctx: Context, quiet: Boolean = false): Result = withContext(Dispatchers.IO) {
         val access = ClipSync.cloudAccess() ?: error("请先填写云中转地址并完成剪贴板配对")
         val id = installationId(ctx) ?: error("还没有生成本机的 Rime 设备号，请先打一会儿字")
         cloudMutex.withLock {
             val sp = PreferenceManager.getDefaultSharedPreferences(ctx)
             // 第一次：先从 WebDAV 拉旧数据并合并到本机，再整体写进 Cloudflare
             var migrated = sp.getBoolean(PREF_CF_MIGRATED, false)
-            val store = CloudStore(access)
+            val store = CloudStore(access, quiet)
             // 别的设备已经把设置搬到 Cloudflare 了：不要再让 WebDAV 上的旧内容经本机盖过去
             if (!migrated && SettingsSync.countCloudSettings(store, CLOUD_BASE) > 0) migrated = true
             if (!migrated && webdavConfigured(sp)) {
@@ -600,7 +601,7 @@ object IfboardSync {
             if (!autoSyncRunning.compareAndSet(false, true)) return@launch
             lastNotifySyncMs.set(System.currentTimeMillis())
             try {
-                cloudSync(app)
+                cloudSync(app, quiet = true)
                 PreferenceManager.getDefaultSharedPreferences(app).edit()
                     .putLong("ifb_webdav_last", System.currentTimeMillis()).apply()
             } catch (e: Exception) {

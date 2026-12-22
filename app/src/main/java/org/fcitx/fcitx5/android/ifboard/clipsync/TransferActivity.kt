@@ -542,7 +542,7 @@ class TransferActivity : AppCompatActivity() {
         textSize = 14.5f
         gravity = Gravity.CENTER
         setPadding(dp(20f), dp(11f), dp(20f), dp(11f))
-        setTextColor(if (primary) android.graphics.Color.WHITE else p.text)
+        setTextColor(if (primary) p.onBrand else p.text)
         background = if (primary) WarmPaperUi.pillRipple(context, p.brand)
         else WarmPaperUi.pillRipple(context, p.cardBg, p.borderStrong, 1f)
         isClickable = true

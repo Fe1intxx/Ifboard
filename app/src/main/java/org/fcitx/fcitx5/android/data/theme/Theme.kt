@@ -55,6 +55,9 @@ sealed class Theme : Parcelable {
     abstract val genericActiveBackgroundColor: Int
     abstract val genericActiveForegroundColor: Int
 
+    /** 强调色直接当文字用时的颜色 */
+    val accentTextColor: Int get() = PlateColor.legible(genericActiveBackgroundColor, barColor, keyTextColor)
+
     open fun backgroundDrawable(keyBorder: Boolean = false): Drawable {
         return ColorDrawable(if (keyBorder) backgroundColor else keyboardColor)
     }
@@ -327,6 +330,44 @@ sealed class Theme : Parcelable {
             genericActiveBackgroundColor = primary,
             genericActiveForegroundColor = onPrimary
         )
+
+        /** 不知道应用是什么颜色时的面板：按最常见的纯白、近黑页面来配 */
+        fun onNeutralPlate(keepKeys: Boolean = true) =
+            onPlate(Plate(PlateColor.neutralPage(isDark)), keepKeys)
+
+        /**
+         * 键盘做成一块独立的中性面板，只带一点点页面 [plate] 的颜色。
+         * 不去和页面同色：彩色页面上整片同色会糊成一团，壁纸色的功能键放在别的颜色上也会打架。
+         * 按键用半透明的白，面板偏什么颜色它就跟着偏，始终是一套。
+         * @param keepKeys 功能键和回车键保留主题的色相，只往页面靠一点；false 时整块键盘都跟着页面
+         */
+        fun onPlate(plate: Plate, keepKeys: Boolean = true): Monet {
+            val panel = PlateColor.panel(plate, isDark)
+            val white = 0xffffffff.toInt()
+            val text = if (isDark) white else 0xff1a1a1a.toInt()
+            val key = if (isDark) 0x2affffff else white
+            return copy(
+                backgroundColor = panel,
+                barColor = panel,
+                keyboardColor = panel,
+                keyBackgroundColor = key,
+                keyTextColor = text,
+                candidateTextColor = text,
+                candidateLabelColor = text,
+                candidateCommentColor = PlateColor.blend(panel, text, 0.65),
+                altKeyBackgroundColor = if (keepKeys) PlateColor.settle(altKeyBackgroundColor, panel) else if (isDark) key else 0x1a000000,
+                altKeyTextColor = if (keepKeys) altKeyTextColor else text,
+                accentKeyBackgroundColor = if (keepKeys) PlateColor.settle(accentKeyBackgroundColor, panel) else if (isDark) 0x5affffff else 0x33000000,
+                accentKeyTextColor = if (keepKeys) accentKeyTextColor else text,
+                keyPressHighlightColor = if (isDark) 0x33ffffff else 0x1f000000,
+                keyShadowColor = 0x00000000,
+                popupBackgroundColor = if (isDark) PlateColor.blend(panel, white, 0.18) else white,
+                popupTextColor = text,
+                spaceBarColor = key,
+                dividerColor = if (isDark) 0x1fffffff else 0x1f000000,
+                clipboardEntryColor = key
+            )
+        }
 
         @OptIn(ExperimentalStdlibApi::class)
         fun toCustom() = Custom(

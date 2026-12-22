@@ -94,7 +94,7 @@ class InputMethodSwitchWindow : InputWindow.ExtendedInputWindow<InputMethodSwitc
             setPadding(dp(16), dp(8), dp(14), dp(8))
             background = GradientDrawable().apply {
                 cornerRadius = dp(20f)
-                setColor(if (selected) theme.genericActiveBackgroundColor else theme.keyBackgroundColor.alpha(0.82f))
+                setColor(if (selected) theme.genericActiveBackgroundColor else theme.keyBackgroundColor.fainter(0.82f))
             }
             isClickable = true
             setOnClickListener { onClick() }
@@ -142,7 +142,7 @@ class InputMethodSwitchWindow : InputWindow.ExtendedInputWindow<InputMethodSwitc
             setPadding(dp(8), dp(6), dp(8), dp(8))
             background = GradientDrawable().apply {
                 cornerRadius = dp(22f)
-                setColor(theme.keyBackgroundColor.alpha(0.45f))
+                setColor(theme.keyBackgroundColor.fainter(0.45f))
             }
         }
         container.addView(TextView(context).apply {
@@ -480,4 +480,7 @@ class InputMethodSwitchWindow : InputWindow.ExtendedInputWindow<InputMethodSwitc
             return null
         }
     }
+
+    /** 按键底色本身可能就是半透明的，只能在它的基础上减淡，直接设透明度会变成一块亮灰 */
+    private fun Int.fainter(ratio: Float) = alpha((this ushr 24) / 255f * ratio)
 }

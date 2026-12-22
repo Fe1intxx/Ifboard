@@ -32,9 +32,12 @@ import android.view.inputmethod.InputConnection
 import android.view.inputmethod.InputMethodSubtype
 import android.widget.FrameLayout
 import android.widget.inline.InlinePresentationSpec
+import androidx.core.view.ViewCompat
+import androidx.core.view.WindowInsetsCompat
 import androidx.annotation.Keep
 import androidx.annotation.RequiresApi
 import androidx.autofill.inline.UiVersions
+import androidx.core.graphics.ColorUtils
 import androidx.autofill.inline.common.ImageViewStyle
 import androidx.autofill.inline.common.TextViewStyle
 import androidx.autofill.inline.common.ViewStyle
@@ -153,11 +156,19 @@ class FcitxInputMethodService : LifecycleInputMethodService() {
         prefs.keyboard.candidateShowPinyin,
     )
 
+    private var inputViewStarted = false
+
     private fun replaceInputView(theme: Theme): InputView {
+        val oldInputView = inputView
         val newInputView = InputView(this, fcitx, theme)
         setInputView(newInputView)
         inputDeviceMgr.setInputView(newInputView)
         inputView = newInputView
+        // 键盘开着时重建：新键盘还不知道现在是什么输入框，不补上的话搜索键会变回车、麦克风会消失
+        if (inputViewStarted) currentInputEditorInfo?.let { newInputView.startInput(it, capabilityFlags) }
+        if (inputViewStarted && oldInputView != null && Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+            newInputView.adoptInlineSuggestions(oldInputView)
+        }
         return newInputView
     }
 
@@ -190,8 +201,16 @@ class FcitxInputMethodService : LifecycleInputMethodService() {
 
     @Keep
     private val onThemeChangeListener = ThemeManager.OnThemeChangeListener {
+        val old = inputView
+        val before = if (HostAppearance.switching && old != null && !old.isFloating) PlateFade.snapshot(old.keyboardView, old.theme.backgroundColor.takeIf { old.glass != null }) else null
+        val at = old?.boundsOfKeyboard()
+        val flip = old != null && old.theme.isDark != it.isDark
         replaceInputViews(it)
+        if (before != null && at != null) inputView?.let { v -> PlateFade.run(v, before, at, flip) }
     }
+
+    /** 系统临时开关了跨窗口模糊（省电、发热等）：重建键盘，让玻璃和不透明底板切换过来 */
+    fun onBlurAvailabilityChanged() = replaceInputViews(ThemeManager.activeTheme)
 
     /**
      * Post a fcitx operation to [jobs] to be executed
@@ -340,14 +359,18 @@ class FcitxInputMethodService : LifecycleInputMethodService() {
     private fun handleFcitxEvent(event: FcitxEvent<*>) {
         when (event) {
             is FcitxEvent.CommitStringEvent -> {
-                commitText(event.data.text, event.data.cursor)
+                if (event.data.cursor == -1) commitTyped(event.data.text)
+                else commitText(event.data.text, event.data.cursor)
             }
             is FcitxEvent.KeyEvent -> event.data.let event@{
                 if (it.states.virtual) {
                     // KeyEvent from virtual keyboard
                     when (it.sym.sym) {
                         FcitxKeyMapping.FcitxKey_BackSpace ->
-                            if (textInterceptor?.onBackspace() != true) handleBackspaceKey()
+                            if (textInterceptor?.onBackspace() != true) {
+                                removeEmptyPair()
+                                handleBackspaceKey()
+                            }
                         FcitxKeyMapping.FcitxKey_Return ->
                             if (textInterceptor?.onReturn() != true) handleReturnKey()
                         FcitxKeyMapping.FcitxKey_Left -> handleArrowKey(KeyEvent.KEYCODE_DPAD_LEFT)
@@ -355,7 +378,7 @@ class FcitxInputMethodService : LifecycleInputMethodService() {
                         FcitxKeyMapping.FcitxKey_Up -> handleVerticalArrow(KeyEvent.KEYCODE_DPAD_UP)
                         FcitxKeyMapping.FcitxKey_Down -> handleVerticalArrow(KeyEvent.KEYCODE_DPAD_DOWN)
                         else -> if (it.unicode > 0) {
-                            commitText(Character.toString(it.unicode))
+                            commitTyped(Character.toString(it.unicode))
                         } else {
                             Timber.w("Unhandled Virtual KeyEvent: $it")
                         }
@@ -407,6 +430,13 @@ class FcitxInputMethodService : LifecycleInputMethodService() {
                         if (!it.up) commitText(" ")
                         return@event
                     }
+                    // 括号引号要成对补全，也得走提交文本
+                    if (autoPairSymbols && it.unicode in 1..0xffff && AutoPair.concerns(it.unicode.toChar()) &&
+                        it.states.metaState == 0
+                    ) {
+                        if (!it.up) commitTyped(Character.toString(it.unicode))
+                        return@event
+                    }
                     // simulate key event
                     val keyCode = it.sym.keyCode
                     if (keyCode != KeyEvent.KEYCODE_UNKNOWN) {
@@ -420,7 +450,7 @@ class FcitxInputMethodService : LifecycleInputMethodService() {
                     } else {
                         // no matching keyCode, commit character once on key down
                         if (!it.up && it.unicode > 0) {
-                            commitText(Character.toString(it.unicode))
+                            commitTyped(Character.toString(it.unicode))
                         } else {
                             Timber.w("Unhandled Fcitx KeyEvent: $it")
                         }
@@ -816,6 +846,46 @@ class FcitxInputMethodService : LifecycleInputMethodService() {
         return "$text "
     }
 
+    private val autoPairSymbols by prefs.keyboard.autoPairSymbols
+    private val autoPair = AutoPair()
+
+    /** 用户自己打出来的字符：结尾是括号、引号时按需要成对补全。粘贴、语音等整段的文字不走这里 */
+    fun commitTyped(text: String) {
+        val mark = text.lastOrNull()
+        val ic = currentInputConnection
+        if (!autoPairSymbols || mark == null || ic == null || textInterceptor != null || !AutoPair.concerns(mark) ||
+            selection.latest.isNotEmpty() && composing.isEmpty() || !editorAllowsAutoSpace()
+        ) return commitText(text)
+        val composingLen = if (composing.isEmpty()) 0 else (selection.latest.start - composing.start).coerceAtLeast(0)
+        val before = ic.getTextBeforeCursor(PAIR_LOOK_BACK + composingLen, 0)?.dropLast(composingLen)?.toString().orEmpty()
+        val body = text.dropLast(1)
+        val step = autoPair.onType(mark, before + body, ic.getTextAfterCursor(1, 0) ?: "")
+        val typed: (String) -> Unit = { commitText(it) }
+        ic.withBatchEdit {
+            when (step) {
+                AutoPair.Step.Plain -> typed(text)
+                is AutoPair.Step.Open -> {
+                    typed(body + step.open)
+                    // 第二个参数 0：光标留在补上去的符号前面
+                    ic.commitText(step.close.toString(), 0)
+                }
+                is AutoPair.Step.Close -> {
+                    ic.deleteSurroundingText(0, 1)
+                    typed(body + step.close)
+                }
+            }
+        }
+    }
+
+    /** 光标夹在刚补好的一对中间时按退格：先去掉右半边，左半边照常删 */
+    private fun removeEmptyPair() {
+        if (!autoPairSymbols || autoPair.idle || selection.latest.isNotEmpty()) return
+        val ic = currentInputConnection ?: return
+        if (autoPair.onBackspace(ic.getTextBeforeCursor(1, 0)?.lastOrNull(), ic.getTextAfterCursor(1, 0)?.firstOrNull())) {
+            ic.deleteSurroundingText(0, 1)
+        }
+    }
+
     fun commitText(text: String, cursor: Int = -1) {
         textInterceptor?.let { it.onCommit(text); return }
         val ic = currentInputConnection ?: return
@@ -987,13 +1057,22 @@ class FcitxInputMethodService : LifecycleInputMethodService() {
         }
     }
 
+    override fun onWindowHidden() {
+        super.onWindowHidden()
+        HostAppearance.onWindowVisible(false)
+        inputView?.stopBeam()
+    }
+
     override fun onWindowShown() {
         super.onWindowShown()
+        HostAppearance.onWindowVisible(true)
+        ExactColorKeeper.check(this)
         window.window?.let {
             navbarMgr.evaluate(it, inputDeviceMgr.isVirtualKeyboard)
         }
         // 键盘重新显示时也确认一次边距（锁屏 / 分屏切换后可能是旧值）
         inputView?.requestApplyInsets()
+        inputView?.playBeam()
         ClipboardManager.syncFromSystemClipboard()
         try {
             highlightColor = styledColorCompat(android.R.attr.colorAccent).alpha(0.4f)
@@ -1074,10 +1153,17 @@ class FcitxInputMethodService : LifecycleInputMethodService() {
                 // 悬浮 ⇄ 停靠过渡动画期间键盘带着平移量：按最终位置算，免得应用区域被临时压缩露出黑底
                 inputViewLocation[1] -= kv.translationY.toInt()
             }
+            val overlap = view?.cornerOverlap ?: 0
+            HostAppearance.onInsets()
             outInsets.apply {
-                contentTopInsets = inputViewLocation[1]
-                visibleTopInsets = inputViewLocation[1]
+                contentTopInsets = inputViewLocation[1] + overlap
+                visibleTopInsets = inputViewLocation[1] + overlap
                 touchableInsets = Insets.TOUCHABLE_INSETS_VISIBLE
+                if (overlap > 0) {
+                    // 多铺的那一窄条看着是键盘，点上去也得是键盘
+                    touchableInsets = Insets.TOUCHABLE_INSETS_REGION
+                    touchableRegion.set(0, inputViewLocation[1], decorView.width, decorView.height)
+                }
             }
         } else {
             val n = decorView.findViewById<View>(android.R.id.navigationBarBackground)?.height ?: 0
@@ -1201,6 +1287,11 @@ class FcitxInputMethodService : LifecycleInputMethodService() {
     override fun onStartInput(attribute: EditorInfo, restarting: Boolean) {
         // 换了输入框：不再跟踪上一个框里的网址后缀
         resetDomainTracking()
+        if (!restarting) autoPair.reset()
+        // 在键盘显示之前就去要字色，尽量不让人看到换色
+        if (!attribute.isTypeNull()) {
+            HostAppearance.onStart(attribute, currentInputConnection)
+        }
         // update selection as soon as possible
         // sometimes when restarting input, onUpdateSelection happens before onStartInput, and
         // initialSel{Start,End} is outdated. but it's the client app's responsibility to send
@@ -1246,6 +1337,11 @@ class FcitxInputMethodService : LifecycleInputMethodService() {
             // because onStartInputView will always be called after onStartInput,
             // editorInfo and capFlags should be up-to-date
             inputView?.startInput(info, capabilityFlags, restarting)
+            inputView?.refreshCorners()
+            inputViewStarted = true
+            val navBar = ViewCompat.getRootWindowInsets(decorView)
+                ?.getInsets(WindowInsetsCompat.Type.navigationBars())?.bottom ?: 0
+            HostAppearance.onShown(decorView, navBar, resources.configuration.orientation == Configuration.ORIENTATION_LANDSCAPE) { inputView }
         } else {
             if (currentInputConnection?.monitorCursorAnchor() != true) {
                 if (!decorLocationUpdated) {
@@ -1301,6 +1397,7 @@ class FcitxInputMethodService : LifecycleInputMethodService() {
     private val anchorPosition = floatArrayOf(0f, 0f, 0f, 0f)
 
     override fun onUpdateCursorAnchorInfo(info: CursorAnchorInfo) {
+        if (HostAppearance.onCursorAnchorInfo(this, info, currentInputConnection, inputDeviceMgr.isVirtualKeyboard)) inputView?.invalidate()
         if (inputDeviceMgr.isVirtualKeyboard) return
         val bounds = info.getCharacterBounds(0)
         if (bounds != null) {
@@ -1480,9 +1577,9 @@ class FcitxInputMethodService : LifecycleInputMethodService() {
         // ignore inline suggestion when disabled by user || using physical keyboard with floating candidates view
         if (!inlineSuggestions || !inputDeviceMgr.isVirtualKeyboard) return null
         val theme = ThemeManager.activeTheme
-        val chipDrawable =
-            if (theme.isDark) R.drawable.bkg_inline_suggestion_dark else R.drawable.bkg_inline_suggestion_light
-        val chipBg = Icon.createWithResource(this, chipDrawable).setTint(theme.keyTextColor)
+        // 样式在这时就定死了，而键盘可能随后才读到页面颜色、换了深浅。底色和文字同时给，怎么换都看得清
+        val chipColor = ColorUtils.compositeColors(theme.keyBackgroundColor, ColorUtils.setAlphaComponent(theme.barColor, 255))
+        val chipBg = Icon.createWithResource(this, R.drawable.bkg_inline_suggestion).setTint(chipColor)
         val style = InlineSuggestionUi.newStyleBuilder()
             .setSingleIconChipStyle(
                 ViewStyle.Builder()
@@ -1541,6 +1638,8 @@ class FcitxInputMethodService : LifecycleInputMethodService() {
     override fun onFinishInputView(finishingInput: Boolean) {
         Timber.d("onFinishInputView: finishingInput=$finishingInput")
         decorLocationUpdated = false
+        inputViewStarted = false
+        HostAppearance.onFinish()
         inputDeviceMgr.onFinishInputView()
         currentInputConnection?.apply {
             finishComposingText()
@@ -1619,6 +1718,9 @@ class FcitxInputMethodService : LifecycleInputMethodService() {
     companion object {
         /** 判断是否在输入邮箱 / 账号时往前看的字符数 */
         private const val AccountScanChars = 200
+
+        /** 判断引号有没有关上时往前看的字符数 */
+        private const val PAIR_LOOK_BACK = 80
         private val AccountFieldHint = Regex(
             "邮箱|郵箱|电邮|账号|帐号|賬號|用户名|用戶名|登录名|密码|密碼|手机号|手機號|网址|網址|链接|域名|" +
                 "e-?mail|mail|user ?name|user ?id|account|login|sign ?in|password|passcode|\\bpin\\b|url|website|domain|phone",

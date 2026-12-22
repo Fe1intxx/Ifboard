@@ -217,7 +217,7 @@ class CompletionsActivity : AppCompatActivity() {
         // 右下角添加 FAB
         fab = ImageButton(this).apply {
             setImageResource(R.drawable.ic_baseline_plus_24)
-            imageTintList = ColorStateList.valueOf(Color.WHITE)
+            imageTintList = ColorStateList.valueOf(p.onBrand)
             scaleType = ImageView.ScaleType.CENTER_INSIDE
             contentDescription = "添加词条"
             elevation = dpf(6f)
@@ -694,7 +694,7 @@ class CompletionsActivity : AppCompatActivity() {
             textSize = 15f
             typeface = Typeface.DEFAULT_BOLD
             gravity = Gravity.CENTER
-            setTextColor(Color.WHITE)
+            setTextColor(p.onBrand)
             setPadding(dp(20f), dp(12f), dp(20f), dp(12f))
             background = WarmPaperUi.pillRipple(this@CompletionsActivity, p.brand)
             setOnClickListener { openEditorSheet(editing = null) }
@@ -832,7 +832,7 @@ class CompletionsActivity : AppCompatActivity() {
             typeface = Typeface.DEFAULT_BOLD
             maxLines = 1
             ellipsize = TextUtils.TruncateAt.END
-            setTextColor(Color.WHITE)
+            setTextColor(p.onBrand)
             setPadding(dp(12f), dp(5f), dp(12f), dp(5f))
             background = WarmPaperUi.pillDrawable(this@CompletionsActivity, p.brand)
         }
@@ -895,7 +895,7 @@ class CompletionsActivity : AppCompatActivity() {
             text = "保存"
             textSize = 14.5f
             typeface = Typeface.DEFAULT_BOLD
-            setTextColor(Color.WHITE)
+            setTextColor(p.onBrand)
             gravity = Gravity.CENTER
             setPadding(dp(22f), dp(10f), dp(22f), dp(10f))
             background = WarmPaperUi.pillRipple(this@CompletionsActivity, p.brand)
@@ -1156,7 +1156,7 @@ class CompletionsActivity : AppCompatActivity() {
             holder.checkDot.visibility = if (selectionMode) View.VISIBLE else View.GONE
             if (selectionMode) {
                 holder.checkDot.text = if (selected) "✓" else ""
-                holder.checkDot.setTextColor(Color.WHITE)
+                holder.checkDot.setTextColor(p.onBrand)
                 holder.checkDot.background = WarmPaperUi.pillDrawable(
                     this@CompletionsActivity,
                     if (selected) p.brand else p.surface,

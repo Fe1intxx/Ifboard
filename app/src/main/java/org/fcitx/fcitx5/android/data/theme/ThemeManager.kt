@@ -11,11 +11,22 @@ import androidx.annotation.RequiresApi
 import androidx.core.content.edit
 import androidx.preference.PreferenceManager
 import org.fcitx.fcitx5.android.data.prefs.AppPrefs
+import org.fcitx.fcitx5.android.ui.common.AppAccent
+import org.fcitx.fcitx5.android.data.prefs.ManagedPreference
+import org.fcitx.fcitx5.android.FcitxApplication
 import org.fcitx.fcitx5.android.data.prefs.ManagedPreferenceProvider
 import org.fcitx.fcitx5.android.data.theme.ThemeManager.activeTheme
 import org.fcitx.fcitx5.android.utils.WeakHashSet
 import org.fcitx.fcitx5.android.utils.appContext
 import org.fcitx.fcitx5.android.utils.isDarkMode
+
+/**
+ * 当前应用的样子
+ * @param dark 输入框是不是深色底；null 表示不知道，跟随系统
+ * @param wallpaper 应用自己跟着壁纸变色，键盘保留壁纸色底板才搭
+ * @param plate 从屏幕上取到的、紧挨着键盘上沿外面的颜色；没开精确取色或取不到时为 null
+ */
+data class HostLook(val dark: Boolean? = null, val wallpaper: Boolean = false, val plate: Plate? = null)
 
 object ThemeManager {
 
@@ -68,6 +79,25 @@ object ThemeManager {
 
     private var isDarkMode = false
 
+    val isSystemDark: Boolean
+        get() = isDarkMode
+
+    var hostLook = HostLook()
+        private set
+
+    /** 系统是深色、应用却是浅色（或反过来）：应用给键盘让出来的地方，露出的多半是对不上的窗口底色 */
+    val hostMismatch get() = prefs.followHostAppearance.getValue() && hostLook.dark?.let { it != isDarkMode } == true
+
+    fun setHostLook(look: HostLook) {
+        if (hostLook == look) return
+        val plateChanged = hostLook.plate != look.plate
+        val before = _activeTheme
+        hostLook = look
+        activeTheme = evaluateActiveTheme()
+        // 面板颜色凑巧一样，但圆角外面要补的页面颜色变了
+        if (plateChanged && before == _activeTheme && (before is Theme.Monet || prefs.panelCorners.getValue())) fireChange()
+    }
+
     private val onChangeListeners = WeakHashSet<OnThemeChangeListener>()
 
     fun addOnChangedListener(listener: OnThemeChangeListener) {
@@ -109,36 +139,76 @@ object ThemeManager {
         // which calls `fireChange()`.
         // `activateTheme`'s setter would also trigger `fireChange()` when theme actually changes.
         // write to backing property directly to avoid unnecessary `fireChange()`
-        _activeTheme = theme
+        _activeTheme = theme.withPlate().withAccent()
         prefs.normalModeTheme.setValue(theme)
     }
 
-    private fun evaluateActiveTheme(): Theme {
+    private val keepKeys get() = prefs.keepKeyColor.getValue()
+
+    private fun evaluateActiveTheme() = pickTheme().withAccent()
+
+    /** 和面板颜色一样只动壁纸取色主题 */
+    private fun Theme.withAccent(): Theme {
+        if (this !is Theme.Monet || !prefs.accentOnKeyboard.getValue()) return this
+        val tones = AppAccent.current.tones(FcitxApplication.getInstance(), isDark)
+        return copy(genericActiveBackgroundColor = tones.fill, genericActiveForegroundColor = tones.on)
+    }
+
+    private fun pickTheme(): Theme {
+        val followHost = prefs.followHostAppearance.getValue()
+        val plate = hostLook.plate
+        if (followHost && plate != null && prefs.followSystemDayNightTheme.getValue()) {
+            val base = (if (PlateColor.isDark(plate.color, hostLook.dark)) prefs.darkModeTheme else prefs.lightModeTheme).getValue()
+            if (base is Theme.Monet) return base.onPlate(plate, keepKeys)
+        }
         return if (prefs.followSystemDayNightTheme.getValue()) {
-            if (isDarkMode) prefs.darkModeTheme else prefs.lightModeTheme
+            val dark = if (followHost) hostLook.dark ?: isDarkMode else isDarkMode
+            if (dark) prefs.darkModeTheme else prefs.lightModeTheme
         } else {
             prefs.normalModeTheme
-        }.getValue()
+        }.getValue().withPlate()
     }
+
+    /** 只动壁纸取色主题；用户自己挑的预设、自定义主题保持原样 */
+    private fun Theme.withPlate() =
+        if (prefs.followHostAppearance.getValue() && this is Theme.Monet && !hostLook.wallpaper) onNeutralPlate(keepKeys) else this
 
     @Keep
     private val onThemePrefsChange = ManagedPreferenceProvider.OnChangeListener { key ->
-        if (prefs.dayNightModePrefNames.contains(key)) {
+        if (key == prefs.accentOnKeyboard.key || key == prefs.keepKeyColor.key || prefs.dayNightModePrefNames.contains(key)) {
             activeTheme = evaluateActiveTheme()
         } else {
+            if (key == prefs.followHostAppearance.key) {
+                hostLook = HostLook()
+                _activeTheme = evaluateActiveTheme()
+            }
             fireChange()
         }
+    }
+
+    @Keep
+    private val onAccentChange = ManagedPreference.OnChangeListener<AppAccent> { _, _ ->
+        activeTheme = evaluateActiveTheme()
+    }
+
+    @Keep
+    private val onAccentColorChange = ManagedPreference.OnChangeListener<Int> { _, _ ->
+        activeTheme = evaluateActiveTheme()
     }
 
     fun init(configuration: Configuration) {
         isDarkMode = configuration.isDarkMode()
         // fire all `OnThemeChangedListener`s on theme preferences change
         prefs.registerOnChangeListener(onThemePrefsChange)
+        AppPrefs.getInstance().advanced.appAccent.registerOnChangeListener(onAccentChange)
+        AppPrefs.getInstance().internal.accentColor.registerOnChangeListener(onAccentColorChange)
         _activeTheme = evaluateActiveTheme()
     }
 
     fun onSystemPlatteChange(newConfig: Configuration) {
         isDarkMode = newConfig.isDarkMode()
+        // 应用多半会跟着系统一起变，等它重新报字色
+        hostLook = HostLook()
         monetThemes = listOf(ThemeMonet.getLight(), ThemeMonet.getDark())
         // `ManagedThemePreference` finds a theme with same name in `getAllThemes()`
         // thus `evaluateActiveTheme()` should be called after updating `monetThemes`

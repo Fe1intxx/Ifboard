@@ -13,6 +13,7 @@ import android.view.Gravity
 import android.view.animation.AlphaAnimation
 import android.view.animation.AnimationSet
 import android.view.animation.TranslateAnimation
+import android.widget.FrameLayout
 import android.widget.Space
 import android.widget.ViewAnimator
 import org.fcitx.fcitx5.android.R
@@ -87,14 +88,27 @@ class IdleUi(
         visibility = View.GONE
     }
 
+    /** 密码框里菜单栏换成了数字行：图标排在数字后面，不然没有地方点 */
+    val autofillNumberKey = ToolButton(ctx, R.drawable.ic_gb_key, theme).apply {
+        contentDescription = "显示自动填充"
+        visibility = View.GONE
+    }
+
     fun setAutofillApp(app: AutofillApp) {
-        for (b in listOf(autofillSlot, autofillKey)) {
+        for (b in listOf(autofillSlot, autofillKey, autofillNumberKey)) {
             b.setAppIcon(app.newIcon(), R.drawable.ic_gb_key, theme)
             b.contentDescription = app.label?.let { "显示 $it 的建议" } ?: "显示自动填充"
         }
     }
 
     fun setAutofillKeyVisible(visible: Boolean, state: State = currentState) {
+        val onNumbers = visible && state == State.NumberRow
+        if (onNumbers != (autofillNumberKey.visibility == View.VISIBLE)) {
+            autofillNumberKey.visibility = if (onNumbers) View.VISIBLE else View.GONE
+            numberRow.layoutParams = (numberRow.layoutParams as FrameLayout.LayoutParams).apply {
+                marginEnd = if (onNumbers) ctx.dp(KawaiiBarComponent.HEIGHT) else 0
+            }
+        }
         val onVoice = visible && autofillPlace == AutofillPlace.VoiceKey
         val key = if (visible && !onVoice && state == State.Toolbar) buttonsUi.lastKey() else null
         val beside = !buttonsUi.setStandIn(key, autofillSlot) && visible
@@ -173,6 +187,8 @@ class IdleUi(
     override val root = frameLayout {
         add(idleBody, lParams(matchParent, matchParent))
         add(numberRow, lParams(matchParent, matchParent))
+        val size = dp(KawaiiBarComponent.HEIGHT)
+        add(autofillNumberKey, lParams(size, size, Gravity.END or Gravity.CENTER_VERTICAL))
     }
 
     fun privateMode(activate: Boolean = true) {

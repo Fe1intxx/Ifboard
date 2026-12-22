@@ -12,6 +12,7 @@ import android.util.Size
 import android.view.Gravity
 import android.view.KeyEvent
 import android.view.View
+import android.widget.Toast
 import android.view.ViewGroup
 import android.view.inputmethod.EditorInfo
 import android.view.inputmethod.InlineSuggestion
@@ -431,6 +432,12 @@ class KawaiiBarComponent : UniqueViewComponent<KawaiiBarComponent, FrameLayout>(
                     val current = quickActions.allEntries(lastStatusActions)[entry.orderKey] ?: entry
                     quickActions.perform(current, v)
                 }
+                // 只有图标，不认得时按住看名字
+                btn.setOnLongClickListener {
+                    val current = quickActions.allEntries(lastStatusActions)[entry.orderKey] ?: entry
+                    Toast.makeText(context, current.label, Toast.LENGTH_SHORT).show()
+                    true
+                }
             }
         }
         // 菜单栏最右边的按钮可能变了，图标要换地方
@@ -523,7 +530,8 @@ class KawaiiBarComponent : UniqueViewComponent<KawaiiBarComponent, FrameLayout>(
                 onGestureListener = swipeHideKeyboardCallback
             }
             inlineSuggestionsBar.onSwipedAway = { setInlineShown(false) }
-            for (b in listOf(autofillKey, autofillSlot)) b.setOnClickListener {
+            for (b in listOf(autofillKey, autofillSlot, autofillNumberKey)) b.setOnClickListener {
+                numberRowState = NumberRowState.Auto
                 // 刚复制的内容提示排在前面，点了就让位
                 isClipboardFresh = false
                 setInlineShown(true)
@@ -971,9 +979,8 @@ class KawaiiBarComponent : UniqueViewComponent<KawaiiBarComponent, FrameLayout>(
             }
         }
         service.lifecycleScope.launch {
-            idleUi.inlineSuggestionsBar.setPinnedView(
-                pinned?.let { inflateInlineContentView(it) }
-            )
+            val view = pinned?.let { inflateInlineContentView(it) }
+            current().idleUi.inlineSuggestionsBar.setPinnedView(view)
         }
         service.lifecycleScope.launch {
             val views = scrollable.map { s ->
@@ -981,12 +988,31 @@ class KawaiiBarComponent : UniqueViewComponent<KawaiiBarComponent, FrameLayout>(
                     inflateInlineContentView(s)
                 }
             }.awaitAll()
-            idleUi.inlineSuggestionsBar.setScrollableViews(views)
+            current().idleUi.inlineSuggestionsBar.setScrollableViews(views)
         }
         isInlineSuggestionPresent = true
         loadAutofillApp()
         evalIdleUiState()
         return true
+    }
+
+    /** 键盘重建后接替这一个的菜单栏；建议还在路上时重建了，要送到新的那边 */
+    private var successor: KawaiiBarComponent? = null
+
+    private fun current(): KawaiiBarComponent {
+        var bar = this
+        while (true) bar = bar.successor ?: return bar
+    }
+
+    @RequiresApi(Build.VERSION_CODES.R)
+    fun adoptInlineSuggestions(old: KawaiiBarComponent) {
+        if (!old.isInlineSuggestionPresent) return
+        old.successor = this
+        idleUi.inlineSuggestionsBar.adopt(old.idleUi.inlineSuggestionsBar)
+        isInlineSuggestionPresent = true
+        inlineChoice = old.inlineChoice
+        loadAutofillApp()
+        evalIdleUiState()
     }
 
     @RequiresApi(Build.VERSION_CODES.R)

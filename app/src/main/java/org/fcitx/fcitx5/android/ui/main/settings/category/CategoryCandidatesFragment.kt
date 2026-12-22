@@ -11,7 +11,6 @@ import org.fcitx.fcitx5.android.utils.lazyRoute
 
 class CategoryCandidatesFragment : CategoryPreferenceFragment(
     AppPrefs.getInstance().keyboard,
-    AppPrefs.getInstance().candidates,
     AppPrefs.getInstance().symbols
 ) {
 
@@ -30,10 +29,6 @@ class CategoryCandidatesFragment : CategoryPreferenceFragment(
                 "expanded_candidate_style",
                 "expanded_candidate_grid_span_count_portrait"
             )
-        }
-
-        screen.addSection("实体键盘悬浮候选窗") {
-            addAllManaged(prefs.candidates)
         }
 
         screen.addSection("表情与符号") {

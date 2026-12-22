@@ -1,0 +1,8 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- 新页面带着底色盖上来，下面的旧页面不动，中间不会露出空白。不能写 startOffset：等待的那几帧会先整张画出来 -->
+<set xmlns:android="http://schemas.android.com/apk/res/android" android:ordering="together">
+    <objectAnimator android:propertyName="alpha" android:valueFrom="0" android:valueTo="1" android:valueType="floatType"
+        android:duration="180" android:interpolator="@android:interpolator/linear" />
+    <objectAnimator android:propertyName="translationX" android:valueFrom="40dp" android:valueTo="0dp" android:valueType="floatType"
+        android:duration="320" android:interpolator="@interpolator/m3_sys_motion_easing_emphasized_decelerate" />
+</set>
