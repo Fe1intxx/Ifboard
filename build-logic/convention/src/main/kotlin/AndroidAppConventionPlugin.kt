@@ -43,7 +43,7 @@ class AndroidAppConventionPlugin : AndroidBaseConventionPlugin() {
                 release {
                     isMinifyEnabled = true
                     isShrinkResources = true
-                    signingConfig = signingConfigs.fromProjectEnv(target)
+                    signingConfig = signingConfigs.fromProjectEnv(target) ?: signingConfigs.getByName("debug")
                     proguardFile(getDefaultProguardFile("proguard-android-optimize.txt"))
                 }
                 debug {
