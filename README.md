@@ -106,3 +106,5 @@ Ifboard 的安卓版最初从 [Fcitx5 for Android（小企鹅输入法）](https
 - 英文词频 `ifboard/data/ifb_en_freq.tsv` 取自 [AOSP LatinIME](https://android.googlesource.com/platform/packages/inputmethods/LatinIME/) `en_US_wordlist`（Apache-2.0，见 `ifboard/data/NOTICE.LatinIME`）
 - [Google Sans](https://github.com/googlefonts/googlesans)（SIL OFL 1.1）、[Material Symbols](https://github.com/google/material-design-icons)（Apache-2.0）
 - 本项目与 Google、Gboard 无关联；文中提及仅用于描述交互与尺寸参照标准。
+
+<!-- fork build v0 trigger 2026-12-23 -->
