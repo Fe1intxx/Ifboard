@@ -91,7 +91,11 @@ object ExactColorKeeper {
         val notice = NotificationCompat.Builder(ctx, CHANNEL)
             .setSmallIcon(R.drawable.ic_baseline_palette_24)
             .setContentTitle("精确取色被系统关掉了")
-            .setContentText("点这里，把「Ifboard 精确取色」重新打开")
+            .setContentText("点这里重新打开：往下翻，在「已下载的应用」或「已下载的服务」里")
+            .setStyle(
+                NotificationCompat.BigTextStyle()
+                    .bigText("点这里重新打开：往下翻，在「已下载的应用」或「已下载的服务」里找到「Ifboard 精确取色」")
+            )
             .setContentIntent(open)
             .setAutoCancel(true)
             .build()

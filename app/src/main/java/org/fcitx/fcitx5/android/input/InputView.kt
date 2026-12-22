@@ -46,6 +46,7 @@ import org.fcitx.fcitx5.android.data.prefs.ManagedPreference
 import org.fcitx.fcitx5.android.data.prefs.ManagedPreferenceProvider
 import org.fcitx.fcitx5.android.data.theme.Theme
 import org.fcitx.fcitx5.android.data.theme.Plate
+import org.fcitx.fcitx5.android.data.theme.PlateColor
 import org.fcitx.fcitx5.android.data.theme.ThemeManager
 import org.fcitx.fcitx5.android.input.bar.KawaiiBarComponent
 import org.fcitx.fcitx5.android.input.broadcast.InputBroadcaster
@@ -610,11 +611,16 @@ class InputView(
         invalidate()
     }
 
-    /** 露面后看到的颜色和补在圆角外面的不一样：只重画那两小块，不打断打字 */
-    fun recolorCorners(plate: Plate) {
-        if (cornerPlate == plate) return
+    /**
+     * 露面后看到的颜色和补在圆角外面的不一样：只重画那两小块，不打断打字
+     * @return 有没有变
+     */
+    fun recolorCorners(plate: Plate): Boolean {
+        val old = cornerPlate
+        if (old != null && PlateColor.near(old.left, plate.left, 1) && PlateColor.near(old.right, plate.right, 1)) return false
         cornerPlate = plate
         invalidate()
+        return true
     }
 
     private val beam by lazy { if (BorderBeam.enabled) BorderBeam(keyboardView, windowManager.view, theme.isDark) else null }
@@ -1272,6 +1278,7 @@ class InputView(
     fun startInput(info: EditorInfo, capFlags: CapabilityFlags, restarting: Boolean = false) {
         broadcaster.onStartInput(info, capFlags)
         returnKeyDrawable.updateDrawableOnEditorInfo(info)
+        keyboardWindow.refreshLayoutSettings()
         if (focusChangeResetKeyboard || !restarting) {
             windowManager.attachWindow(KeyboardWindow)
         }

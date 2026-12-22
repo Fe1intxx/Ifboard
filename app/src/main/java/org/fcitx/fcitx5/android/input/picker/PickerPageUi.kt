@@ -51,7 +51,9 @@ class PickerPageUi(
     override val ctx: Context,
     theme: Theme,
     private val density: Density,
-    bordered: Boolean = false
+    bordered: Boolean = false,
+    /** 一行放几个；只有一行一行滚动的列表会比 [Density.columnCount] 多 */
+    private val columns: Int = density.columnCount
 ) : Ui {
 
     enum class Density(
@@ -89,7 +91,7 @@ class PickerPageUi(
         border = if (bordered) Border.On else Border.Off
     )
 
-    private val keyViews = Array(density.pageSize) {
+    private val keyViews = Array(if (density.rowCount == 1) columns else density.pageSize) {
         TextKeyView(ctx, theme, keyAppearance).apply {
             if (density == Density.Medium || density == Density.EmojiRow) {
                 mainText.paint.style = android.graphics.Paint.Style.FILL
@@ -125,7 +127,7 @@ class PickerPageUi(
     }
 
     override val root = constraintLayout {
-        val columnCount = density.columnCount
+        val columnCount = columns
         val rowCount = density.rowCount
         val keyWidth = 1f / columnCount
         keyViews.forEachIndexed { i, keyView ->

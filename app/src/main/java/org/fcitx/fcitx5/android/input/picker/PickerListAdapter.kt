@@ -23,7 +23,8 @@ class PickerListAdapter(
     private val bordered: Boolean,
     private val policy: PickerPolicy,
     /** how many rows fit in the visible area */
-    private val visibleRows: Float
+    private val visibleRows: Float,
+    private var columns: Int
 ) : RecyclerView.Adapter<PickerListAdapter.ViewHolder>() {
 
     class ViewHolder(val ui: PickerPageUi) : RecyclerView.ViewHolder(ui.root) {
@@ -32,9 +33,11 @@ class PickerListAdapter(
 
     private data class Row(val items: List<String>, val recent: Boolean)
 
-    private val columns = density.columnCount
+    // 多记几个：横屏一行放得多，转回竖屏再转回来时不会少
+    private val recentlyUsed = RecentlyUsed.of(recentlyUsedFileName, MaxColumns * RecentRows)
 
-    private val recentlyUsed = RecentlyUsed.of(recentlyUsedFileName, columns * RecentRows)
+    private fun recentRows() =
+        recentlyUsed.items.take(columns * RecentRows).chunked(columns).map { Row(it, true) }
 
     private val rows = mutableListOf<Row>()
     private val categoryRows = mutableListOf<Row>()
@@ -69,7 +72,7 @@ class PickerListAdapter(
     }
 
     private fun rebuildAllRows() {
-        val recentRows = recentlyUsed.items.chunked(columns).map { Row(it, true) }
+        val recentRows = recentRows()
         recentRowCount = recentRows.size
         rows.clear()
         rows.addAll(recentRows)
@@ -79,16 +82,17 @@ class PickerListAdapter(
 
     /** rebuild rows (recently used may have changed; full rebuild only when policy changed) */
     @SuppressLint("NotifyDataSetChanged")
-    fun refresh() {
+    fun refresh(newColumns: Int) {
         val newKey = policy.invalidateKey()
-        if (newKey != lastInvalidateKey) {
+        if (newKey != lastInvalidateKey || newColumns != columns) {
             lastInvalidateKey = newKey
+            columns = newColumns
             rebuildCategories()
             rebuildAllRows()
             notifyDataSetChanged()
             return
         }
-        val newRecent = recentlyUsed.items.chunked(columns).map { Row(it, true) }
+        val newRecent = recentRows()
         val oldCount = recentRowCount
         val newCount = newRecent.size
         if (oldCount == newCount) {
@@ -139,8 +143,11 @@ class PickerListAdapter(
 
     override fun getItemCount() = rows.size
 
+    // 一行放几个变了，旧的行不能再用
+    override fun getItemViewType(position: Int) = columns
+
     override fun onCreateViewHolder(parent: ViewGroup, viewType: Int): ViewHolder {
-        val ui = PickerPageUi(parent.context, theme, density, bordered)
+        val ui = PickerPageUi(parent.context, theme, density, bordered, viewType)
         val h = ((parent.height - parent.paddingTop - parent.paddingBottom) / visibleRows).toInt()
         // 横屏面板矮：行高不低于表情原尺寸所需高度，多出来的行靠滚动查看
         val rowHeight = maxOf(h, ui.naturalRowHeight())
@@ -167,5 +174,12 @@ class PickerListAdapter(
 
     companion object {
         const val RecentRows = 2
+        const val MaxColumns = 20
+
+        /** 每个表情大约占这么宽：手机竖屏正好 8 个，平板和横屏按宽度多放，不会稀稀拉拉 */
+        fun columnsFor(density: PickerPageUi.Density, widthDp: Float): Int {
+            val each = if (density == PickerPageUi.Density.EmoticonRow) 140f else 60f
+            return (widthDp / each).toInt().coerceIn(density.columnCount, MaxColumns)
+        }
     }
 }

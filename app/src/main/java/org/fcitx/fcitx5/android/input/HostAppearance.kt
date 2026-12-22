@@ -178,6 +178,10 @@ object HostAppearance {
         currentPkg = pkg
         currentField = info.fieldId
         textDark = null
+        // 键盘画出来之前先去读，第一次就能用上
+        if (pkg != null && tight && HostColorService.instance == null && !drawsBehindKeyboard(pkg)) {
+            declaredPage(pkg, hostDark(pkg, ThemeManager.isSystemDark))
+        }
         lookPending = false
         if (!ThemeManager.prefs.followHostAppearance.getValue()) return
         apply(pkg?.let(::lookFor) ?: HostLook())
@@ -220,6 +224,7 @@ object HostAppearance {
     fun onFinish() {
         waitingFor = null
         main.removeCallbacks(sampleTask)
+        main.removeCallbacks(lateTask)
     }
 
     // ---------------------------------------------------------------- 精确取色
@@ -250,6 +255,7 @@ object HostAppearance {
     private var topKey = "top"
     private var lastShot = 0L
     private val sampleTask = Runnable { sample() }
+    private val lateTask = Runnable { lookAgain() }
 
     fun onWindowVisible(visible: Boolean) {
         windowVisible = visible
@@ -307,9 +313,48 @@ object HostAppearance {
         // 精确取色是被系统关掉的，不是用户不要了：上次在这个输入框看到的颜色多半还对。网页的输入框都是同一个编号，不能算
         if (!webField && HostColorService.instance == null) lostPlate(pkg)?.let { return it }
         if (drawsBehindKeyboard(pkg)) return null
-        // 键盘的深浅可以单独指定，这里要看应用自己的
-        return Plate(likelyColor(textDark ?: sp.getString(autoKey(pkg), null)?.let(::decode)?.dark ?: dark))
+        val hostDark = hostDark(pkg, dark)
+        val page = declaredPage(pkg, hostDark)
+        return if (page == AppPage.SHOW_THROUGH) null else Plate(page ?: likelyColor(hostDark))
     }
+
+    /** 键盘的深浅可以单独指定，这里要看应用自己的 */
+    private fun hostDark(pkg: String, keyboardDark: Boolean) =
+        textDark ?: sp.getString(autoKey(pkg), null)?.let(::decode)?.dark ?: keyboardDark
+
+    private fun pageKey(pkg: String, dark: Boolean) =
+        "window|$pkg|${if (ThemeManager.isSystemDark) "night" else "day"}|$dark"
+
+    /** 应用在主题里写明的底色，或者 [AppPage.SHOW_THROUGH]；读过的记着，应用更新后重读 */
+    private fun declaredPage(pkg: String, dark: Boolean): Int? {
+        val key = pageKey(pkg, dark)
+        pages[key]?.let { return it.takeIf { c -> c != UNDECLARED } }
+        if (!pagesAsked.add(key)) return null
+        val night = ThemeManager.isSystemDark
+        pageReader.execute {
+            val app = FcitxApplication.getInstance()
+            val version = runCatching { app.packageManager.getPackageInfo(pkg, 0).lastUpdateTime }.getOrDefault(0L)
+            val saved = sp.getString(key, null)?.split('|')?.takeIf { it.size == 2 && it[0] == version.toString() }
+            val color = saved?.get(1)?.toIntOrNull() ?: (AppPage.read(app, pkg, dark, night) ?: UNDECLARED).also {
+                sp.edit {
+                    putString(key, "$version|$it")
+                    trim("window|")
+                }
+            }
+            HostColorService.trace { "page $pkg dark=$dark ${Integer.toHexString(color)}" }
+            main.post {
+                pages[key] = color
+                if (color != UNDECLARED && pkg == currentPkg) keyboard()?.invalidate()
+            }
+        }
+        return null
+    }
+
+    private val pages = HashMap<String, Int>()
+    private val pagesAsked = HashSet<String>()
+
+    /** 不和 [worker] 共用：那个可能正等着应用答复 */
+    private val pageReader by lazy { Executors.newSingleThreadExecutor() }
 
     /** 多数应用输入栏的浅灰白、深灰 */
     private fun likelyColor(dark: Boolean) = if (dark) 0xff181818.toInt() else 0xfffafafa.toInt()
@@ -409,6 +454,8 @@ object HostAppearance {
                 }
             }
         }
+        main.removeCallbacks(lateTask)
+        main.postDelayed(lateTask, LATE_MS)
         // 等弹出动画走完
         scheduleSample(if (now - shownAt < SETTLE_MS) shownAt + SETTLE_MS - now else RETRY_MS)
     }
@@ -499,6 +546,34 @@ object HostAppearance {
                         keyboard()?.let { it.fadeGlassTo(glassAlpha(it.theme.backgroundColor)) }
                     }
                 }
+            }
+        }
+    }
+
+    /**
+     * 键盘弹出以后页面才从网络加载完，圆角外面补的颜色就过时了：晚一点再看一眼，只重涂两个角，不动键盘。
+     * 每次弹出都看一次：按「连着几次没变」来省的话，浏览器里换个网页就补不上了
+     */
+    private fun lookAgain() {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.R || !windowVisible || !seen || overlapCorners) return
+        val service = HostColorService.instance ?: return
+        val pkg = currentPkg ?: return
+        val key = plateKey(pkg)
+        val view = keyboard() ?: return
+        val theme = ThemeManager.activeTheme as? Theme.Monet ?: return
+        val rect = keyboardBounds() ?: return
+        val now = SystemClock.uptimeMillis()
+        if (now - lastShot < SHOT_INTERVAL_MS) {
+            main.postDelayed(lateTask, lastShot + SHOT_INTERVAL_MS - now)
+            return
+        }
+        lastShot = now
+        service.sampleAbove(rect, theme.backgroundColor, view.glass, Glass.sheenTop(theme.isDark), view.glassSeams()) { r ->
+            main.post {
+                if (!windowVisible || currentPkg != pkg || plateKey(pkg) != key || keyboard() !== view || keyboardBounds() != rect) return@post
+                val plate = (r as? HostColorService.Result.Sampled)?.plate?.takeIf { it.cleanSides } ?: return@post
+                val changed = view.recolorCorners(plate)
+                HostColorService.trace { "late ${plate.encode()} changed $changed" }
             }
         }
     }
@@ -618,6 +693,12 @@ object HostAppearance {
     /** 弹出动画差不多走完的时间 */
     private const val SETTLE_MS = 350L
     private const val RETRY_MS = 150L
+
+    /** 晚看的那一眼：多数页面这时已经加载完 */
+    private const val LATE_MS = 1500L
+
+    /** 应用没有写明底色 */
+    private const val UNDECLARED = 0
 
     /** 玻璃后面不是一个颜色，是真实画面。真的颜色都不透明，不会是 0 */
     private const val PICTURE = 0

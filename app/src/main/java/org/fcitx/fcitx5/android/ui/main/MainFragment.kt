@@ -8,7 +8,6 @@ package org.fcitx.fcitx5.android.ui.main
 import android.content.Context
 import android.content.res.ColorStateList
 import android.graphics.Color
-import android.graphics.Typeface
 import android.graphics.drawable.ColorDrawable
 import android.graphics.drawable.GradientDrawable
 import android.graphics.drawable.RippleDrawable
@@ -57,6 +56,7 @@ import org.fcitx.fcitx5.android.ifboard.UpdateUi
 import org.fcitx.fcitx5.android.ifboard.WanxiangDict
 import org.fcitx.fcitx5.android.ifboard.clipsync.ClipSync
 import org.fcitx.fcitx5.android.ui.common.WarmPaperUi
+import org.fcitx.fcitx5.android.ui.common.ifLogoBadge
 import org.fcitx.fcitx5.android.ui.main.settings.category.SearchableSettingItem
 import org.fcitx.fcitx5.android.ui.main.settings.category.SettingsCategory
 import org.fcitx.fcitx5.android.ui.main.settings.category.SettingsSearchCatalog
@@ -473,7 +473,7 @@ class MainFragment : Fragment() {
         val p = WarmPaperUi.palette(ctx)
         val (row, note) = buildRow(
             ctx, p, R.drawable.ic_baseline_check_24, p.brand, "键盘已就绪", first = true, last = true,
-            badge = buildIfLogoBadge(ctx, if (inSidebar) 32f else 36f)
+            badge = ifLogoBadge(ctx, if (inSidebar) 32f else 36f)
         ) { open(SettingsCategory.Common) }
         categoryRows[SettingsCategory.Common] = row
         statusText = note
@@ -813,44 +813,6 @@ class MainFragment : Fragment() {
             setColor(fill)
         }
 
-
-    /** Ifboard 的图标 */
-    private fun buildIfLogoBadge(ctx: Context, sizeDp: Float): View {
-        val sizePx = dp(ctx, sizeDp)
-        val inset = dp(ctx, sizeDp * 0.14f)
-        val inner = FrameLayout(ctx).apply {
-            background = GradientDrawable().apply {
-                cornerRadius = WarmPaperUi.dpf(ctx, sizeDp * 0.18f)
-                setColor(0xFFFAF9F5.toInt())
-            }
-        }
-        inner.addView(TextView(ctx).apply {
-            text = "If"
-            typeface = Typeface.create(Typeface.SERIF, Typeface.BOLD)
-            // 图标里的字不跟系统字号变大，否则会撑出框
-            setTextSize(TypedValue.COMPLEX_UNIT_DIP, sizeDp * 0.39f)
-            setTextColor(0xFFC6613F.toInt())
-            gravity = Gravity.CENTER
-            includeFontPadding = false
-        }, FrameLayout.LayoutParams(-1, -1))
-        val dotSize = dp(ctx, sizeDp * 0.12f)
-        inner.addView(View(ctx).apply { background = circleDrawable(0xFF7D8B6A.toInt()) },
-            FrameLayout.LayoutParams(dotSize, dotSize, Gravity.TOP or Gravity.END).apply {
-                topMargin = dp(ctx, sizeDp * 0.11f)
-                marginEnd = topMargin
-            })
-        return FrameLayout(ctx).apply {
-            background = GradientDrawable(
-                GradientDrawable.Orientation.TOP_BOTTOM, intArrayOf(0xFFE38667.toInt(), 0xFFBC5736.toInt())
-            ).apply { cornerRadius = WarmPaperUi.dpf(ctx, sizeDp * 0.27f) }
-            addView(inner, FrameLayout.LayoutParams(sizePx - inset * 2, sizePx - inset * 2, Gravity.CENTER))
-        }
-    }
-
-    private fun circleDrawable(color: Int): GradientDrawable = GradientDrawable().apply {
-        shape = GradientDrawable.OVAL
-        setColor(color)
-    }
 
     private fun dp(ctx: Context, value: Float): Int = WarmPaperUi.dp(ctx, value)
 

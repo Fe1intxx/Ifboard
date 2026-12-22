@@ -41,7 +41,7 @@ import org.fcitx.fcitx5.android.utils.parcelable
 import org.fcitx.fcitx5.android.utils.startActivity
 import splitties.views.topPadding
 
-class MainActivity : AppCompatActivity() {
+open class MainActivity : AppCompatActivity() {
 
     private val viewModel: MainViewModel by viewModels()
 
@@ -246,12 +246,16 @@ class MainActivity : AppCompatActivity() {
 
     private var routeFromKeyboard = false
 
+    /** 从新手引导里打开的：不弹那几个首次询问，引导后面会问到 */
+    protected open val fromGuide = false
+
     /** 引导页刚要打开：这些弹窗等走完引导回来再问，免得压在下面，引导里还会重复问 */
     private var setupOpening = false
     private var notificationAsked = false
 
     override fun onResume() {
         super.onResume()
+        if (fromGuide) return
         if (setupOpening) {
             setupOpening = false
             return

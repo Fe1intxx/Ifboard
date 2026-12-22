@@ -95,7 +95,7 @@ class HostColorService : AccessibilityService() {
         }
         val edge = PlateColor.aboveRim(jump) { PlateColor.median(bmp.row(it, left, right)) }
         // 多取几行，躲开应用自己画的分隔线
-        Result.Sampled(PlateColor.plateOf(listOf(2, 6, 12).map { bmp.row(edge - it, left, right) }) {
+        Result.Sampled(PlateColor.plateOf(listOf(2, 6, 12).map { bmp.row(edge - it, left, right) }, side = cornerSide()) {
             (2 until edge / 4 step 16).fold(IntArray(0)) { acc, dy -> acc + bmp.row(edge - dy, left, right) }
         }, glass?.let { bmp.glassColor(keyboard, panel, it, seams) }, glass != null && bmp.picture(keyboard, panel, glass, seams))
     }
@@ -111,7 +111,8 @@ class HostColorService : AccessibilityService() {
         capture({ onResult(guess) }) { bmp ->
             fun at(y: Int): Plate? {
                 if (y < bmp.height / 3 || y > bmp.height || bmp.isBlank(y)) return null
-                return PlateColor.plateOf(listOf(3, 8, 14).map { bmp.row(y - it, 0, bmp.width) }, framed = false).takeIf { it.solid }
+                return PlateColor.plateOf(listOf(3, 8, 14).map { bmp.row(y - it, 0, bmp.width) }, framed = false, side = cornerSide())
+                    .takeIf { it.solid }
             }
             guess = Guess(at(bmp.height - navBar), at(line))
             Result.Sampled(guess.bottom)
@@ -124,10 +125,13 @@ class HostColorService : AccessibilityService() {
      */
     data class Guess(val bottom: Plate?, val line: Plate?)
 
+    /** 圆角的外半边在 [row] 里是几个像素 */
+    private fun cornerSide() = (PanelCorners.RADIUS_DP * resources.displayMetrics.density / 2 / ROW_STEP).toInt().coerceAtLeast(4)
+
     private fun Bitmap.row(y: Int, left: Int, right: Int): IntArray {
         val line = IntArray(right - left)
         getPixels(line, 0, line.size, left, y, line.size, 1)
-        return IntArray((line.size + 3) / 4) { line[it * 4] }
+        return IntArray((line.size + ROW_STEP - 1) / ROW_STEP) { line[it * ROW_STEP] }
     }
 
     /** 下半截的几条横缝，两头让开流光照得到的地方 */
@@ -211,6 +215,9 @@ class HostColorService : AccessibilityService() {
 
         /** 服务会断开重连，读到一半的截图还要有地方跑完 */
         private val worker by lazy { Executors.newSingleThreadExecutor() }
+
+        /** 一行里隔几个像素取一个 */
+        private const val ROW_STEP = 4
 
         /** 找键盘上沿时，从算出来的位置往下、往上各看多少像素 */
         private const val SLACK_BELOW = 20

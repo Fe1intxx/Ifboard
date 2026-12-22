@@ -273,10 +273,16 @@ object PlateColor {
      * @param framed 两头干净又同色、中间不一样时，认两头的：中间是输入框、图标或卡片搁在页面上。
      *   微信输入栏就这样，以前当成图片去看上面一大片，看到的是聊天背景图，整块键盘跟着变绿。
      *   键盘还没露面时猜颜色别开，那一行多半是正文，不是输入栏
+     * @param side 两头各看几个像素；圆角外面露出来的地方大半贴着屏幕边，横屏时看太宽会取到旁边的卡片
      * @param around 更大一片，上沿是图片时用它的中位数，几个白图标带不偏
      */
-    fun plateOf(rows: List<IntArray>, framed: Boolean = true, around: () -> IntArray = { IntArray(0) }): Plate {
-        val end = rows.first().size / 16 // 和圆角差不多宽
+    fun plateOf(
+        rows: List<IntArray>,
+        framed: Boolean = true,
+        side: Int = Int.MAX_VALUE,
+        around: () -> IntArray = { IntArray(0) }
+    ): Plate {
+        val end = min(side, rows.first().size / 16).coerceAtLeast(1)
         val all = rows.fold(IntArray(0)) { acc, r -> acc + r }
         val color = dominant(all)
         // 中间一个颜色、两头露着别的（悬浮的输入条、卡片），圆角外面就不能用中间的颜色补

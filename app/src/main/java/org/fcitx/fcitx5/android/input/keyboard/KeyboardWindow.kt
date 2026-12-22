@@ -454,6 +454,26 @@ class KeyboardWindow : InputWindow.SimpleInputWindow<KeyboardWindow>(), Essentia
         currentKeyboard?.onReturnDrawableUpdate(resourceId)
     }
 
+    /** 上次排版时用的设置：分不分开、数字区放哪 */
+    private var layoutSettings: List<Any>? = null
+
+    /**
+     * 键盘视图是缓存着的，尺寸没变系统就不会重新测量。在设置里改了分开、数字区或设备类型，
+     * 下次弹出要自己要求重排一遍，不然看着还是老样子
+     */
+    fun refreshLayoutSettings() {
+        val now = with(AppPrefs.getInstance().keyboard) {
+            listOf(
+                DeviceType.isTablet, tabletSplit.getValue(), tabletSplitGap.getValue(),
+                landscapeSplit.getValue(), landscapeGap.getValue(),
+                sidePad.getValue(), sidePadWidth.getValue(), sidePadOrder.getValue()
+            )
+        }
+        if (now == layoutSettings) return
+        layoutSettings = now
+        currentKeyboard?.requestLayout()
+    }
+
     override fun onAttached() {
         syncTextLayout(fcitx.runImmediately { inputMethodEntryCached })
         currentKeyboard?.let {

@@ -4,6 +4,7 @@
  */
 package org.fcitx.fcitx5.android.utils
 
+import android.app.Activity
 import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
@@ -41,7 +42,8 @@ object InputMethodUtil {
 
     fun startSettingsActivity(context: Context) =
         context.startActivity(Intent(Settings.ACTION_INPUT_METHOD_SETTINGS).apply {
-            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            // 从界面里打开时叠在自己上面，按返回就回来；另开一个任务的话，会回到系统设置里不相干的页面
+            if (context !is Activity) addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
         })
 
     fun showPicker() = appContext.inputMethodManager.showInputMethodPicker()

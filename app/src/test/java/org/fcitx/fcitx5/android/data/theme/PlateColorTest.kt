@@ -185,6 +185,19 @@ class PlateColorTest {
     }
 
     @Test
+    fun landscapeCornersTakeThePageNotTheCard() {
+        // vivo 横屏设置页实测：2376 宽，右边只有约 50 像素是页面，再往里是卡片
+        val row = IntArray(594) { if (it < 220) c(0xff1e1d1a) else if (it < 581) c(0xff282623) else c(0xff181715) }
+        val plate = PlateColor.plateOf(listOf(row, row, row), side = 9)
+        assertEquals(c(0xff1e1d1a), plate.left)
+        assertEquals(c(0xff181715), plate.right)
+        assertTrue(plate.cleanSides)
+        // 竖屏卡片离屏幕边 36 像素：两头都是页面，就认页面
+        val card = IntArray(270) { if (it in 9..260) c(0xff282623) else c(0xff181715) }
+        assertEquals(Plate(c(0xff181715)), PlateColor.plateOf(listOf(card, card, card), side = 9))
+    }
+
+    @Test
     fun glassKnowsAPictureFromAWindowBackground() {
         val panel = c(0xff29231f)
         val wallpaper = listOf(0xff1f1612, 0xffc06335, 0xffdeccb7, 0xff1f1612, 0xffc06335).map(::c)

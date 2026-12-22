@@ -159,11 +159,18 @@ class PickerWindow(
         }
     }
 
+    /** 悬浮、单手时键盘比屏幕窄，按键盘自己的宽度算 */
+    private fun columns(): Int {
+        val metrics = context.resources.displayMetrics
+        val width = windowManager.view.width.takeIf { it > 0 } ?: metrics.widthPixels
+        return PickerListAdapter.columnsFor(density, width / metrics.density)
+    }
+
     private fun PickerLayout.setupVerticalList(bordered: Boolean) {
         val rows = if (density == PickerPageUi.Density.EmoticonRow) 3.5f else 4.15f
         pickerListAdapter = PickerListAdapter(
             theme, keyActionListener, popupActionListener, data,
-            density, key.name, bordered, policy, rows
+            density, key.name, bordered, policy, rows, columns()
         )
         tabsUi.apply {
             setOnBackClickListener { windowManager.attachWindow(KeyboardWindow) }
@@ -201,7 +208,7 @@ class PickerWindow(
     override fun onAttached() {
         pickerLayout.embeddedKeyboard.also {
             if (vertical) {
-                pickerListAdapter.refresh()
+                pickerListAdapter.refresh(columns())
                 pickerLayout.listLayoutManager.scrollToPositionWithOffset(0, 0)
                 pickerLayout.tabsUi.activateTab(pickerListAdapter.getCategoryIndexOfRow(0))
             } else {

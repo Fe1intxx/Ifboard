@@ -110,6 +110,9 @@ object RimeSchemas {
         "stroke" to BuiltinMeta(Category.Stroke, "用 h s p n z 打横竖撇捺折，不会拼音也能查字")
     )
 
+    /** 方案文件里写的是繁体名字，界面上统一用简体 */
+    private val plainNames = mapOf("stroke" to "五笔画", "luna_pinyin" to "明月拼音（繁体）")
+
     /** 只给别的方案当依赖、单独启用没有意义的方案 */
     private val helperOnly = setOf(
         "melt_eng", "radical_pinyin", "luna_pinyin_fluency", "luna_pinyin_simp",
@@ -160,7 +163,7 @@ object RimeSchemas {
         val catalogById = catalog.associateBy { it.id }
         fun fileOf(id: String) = File(if (id in user) userDir else sharedDir, id + SUFFIX)
         val builtin = builtinMeta.filterKeys { it in user || it in shared }
-            .map { (id, meta) -> Schema(id, nameOf(fileOf(id)) ?: id, meta.note, true, meta.category) }
+            .map { (id, meta) -> Schema(id, plainNames[id] ?: nameOf(fileOf(id)) ?: id, meta.note, true, meta.category) }
         val downloadedFromCatalog = catalog.filter { it.id !in builtinMeta && it.id in user }
             .map { c -> Schema(c.id, c.name.ifBlank { nameOf(fileOf(c.id)) ?: c.id }, c.note, false, c.resolvedCategory) }
         val own = (user - builtinMeta.keys - catalogById.keys - helperOnly).sorted()

@@ -11,6 +11,7 @@ import android.graphics.drawable.GradientDrawable
 import android.graphics.drawable.RippleDrawable
 import android.text.InputType
 import android.view.Gravity
+import android.view.View
 import android.view.inputmethod.EditorInfo
 import android.widget.EditText
 import android.widget.LinearLayout
@@ -121,6 +122,23 @@ class GuideUi(private val context: Context) {
             setOnClickListener { sw.toggle() }
         }
         to.addView(row, LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = dp(8f) })
+    }
+
+    /** 默认收起的一组选项，点标题展开。返回放选项的地方 */
+    fun fold(to: LinearLayout, title: String, note: String): LinearLayout {
+        val inside = LinearLayout(context).apply {
+            orientation = LinearLayout.VERTICAL
+            visibility = View.GONE
+        }
+        lateinit var head: Card
+        head = card(to, "$title  ▾", note) {
+            val open = inside.visibility != View.VISIBLE
+            inside.visibility = if (open) View.VISIBLE else View.GONE
+            head.title.text = if (open) "$title  ▴" else "$title  ▾"
+            head.note.text = if (open) "点这里收起" else note
+        }
+        to.addView(inside, LinearLayout.LayoutParams(-1, -2))
+        return inside
     }
 
     fun button(to: LinearLayout, text: String, primary: Boolean, onClick: () -> Unit): TextView {

@@ -38,6 +38,7 @@ import org.fcitx.fcitx5.android.daemon.FcitxDaemon
 import org.fcitx.fcitx5.android.data.InputFeedbacks.InputFeedbackMode
 import org.fcitx.fcitx5.android.data.prefs.AppPrefs
 import org.fcitx.fcitx5.android.input.status.QuickActionLayout
+import org.fcitx.fcitx5.android.input.keyboard.DeviceType
 import org.fcitx.fcitx5.android.input.keyboard.KeyboardCatalog
 import org.fcitx.fcitx5.android.input.keyboard.SpaceLongPressBehavior
 import org.fcitx.fcitx5.android.data.prefs.ManagedPreference
@@ -92,12 +93,19 @@ class SetupGuideFragment : Fragment() {
     private fun LinearLayout.card(title: String, note: String, onClick: (() -> Unit)? = null) =
         ui.card(this, title, note, onClick)
 
+    /** 看完返回还是引导这一页 */
+    private fun openSettings(route: SettingsRoute) = startActivity(
+        AppUtil.mainIntent(requireContext(), route).setClass(requireContext(), GuideSettingsActivity::class.java)
+    )
+
     private fun GuideUi.Card.select(on: Boolean) = ui.select(this, on)
 
     // ---------------------------------------------------------------- 打字方式
 
     private var typingFcitx: FcitxConnection? = null
     private var typingRefreshImes: (() -> Unit)? = null
+    private var typingRefreshSchemas: (() -> Unit)? = null
+    private var typingLeft = false
 
     private fun buildTyping(column: LinearLayout) = with(column) {
         heading("你平时怎么打字？", "可以同时选多种，以后随时在「输入方案与语言」里更换。不确定就保持默认。")
@@ -131,6 +139,7 @@ class SetupGuideFragment : Fragment() {
         lateinit var fullCard: GuideUi.Card
         lateinit var t9Card: GuideUi.Card
         lateinit var doubleCard: GuideUi.Card
+        lateinit var otherCard: GuideUi.Card
         val doubleSubContainer = LinearLayout(context).apply {
             orientation = LinearLayout.VERTICAL
             setPadding(dp(12f), 0, 0, dp(4f))
@@ -163,6 +172,12 @@ class SetupGuideFragment : Fragment() {
             }
             doubleSubContainer.visibility = if (doubleSubVisible) View.VISIBLE else View.GONE
             doubleSubCards.forEach { (id, c) -> c.select(id in selectedSchemas) }
+            val others = selectedSchemas.filter { it != "rime_ice" && it != "t9" && it !in doublePinyinIds }
+            otherCard.select(others.isNotEmpty())
+            otherCard.note.text = if (others.isEmpty()) "注音、仓颉、五笔、笔画、粤拼等，点按挑选" else {
+                val names = RimeSchemas.list(app).associate { it.id to it.name }
+                "已选：${others.joinToString("、") { names[it] ?: it }} · 点按更换"
+            }
         }
 
         fullCard = card("全拼（26 键）", "逐个打出完整拼音，例如 nihao → 你好") {
@@ -229,7 +244,19 @@ class SetupGuideFragment : Fragment() {
                 renderChinese()
             }
         }
+        otherCard = card("不用拼音，或用别的方案", "") {
+            openSettings(SettingsRoute.Schemas)
+        }
         renderChinese()
+        // 在方案页里增减过，回来要照实显示；不然再点这一页的卡片会把刚加的覆盖掉
+        typingRefreshSchemas = {
+            val now = RimeSchemas.enabled(app)
+            if (now.isNotEmpty() && now != selectedSchemas.toList()) {
+                selectedSchemas.clear()
+                selectedSchemas.addAll(now)
+                renderChinese()
+            }
+        }
         // 一个都没点就下一步的，也按页面上高亮的那样启用
         if (fresh && initialEnabled != selectedSchemas.toList()) confirmShown = {
             if (RimeSchemas.enabled(app) == initialEnabled && RimeSchemas.setEnabled(app, selectedSchemas.toList())) pendingDeploy = true
@@ -327,7 +354,7 @@ class SetupGuideFragment : Fragment() {
 
         ui.label(column, "更多语言")
         moreCard = column.card("更多语言和键盘", "") {
-            startActivity(AppUtil.mainIntent(requireContext(), SettingsRoute.KeyboardStore))
+            openSettings(SettingsRoute.KeyboardStore)
         }
 
         syncFromFcitx()
@@ -335,6 +362,7 @@ class SetupGuideFragment : Fragment() {
 
     override fun onDestroyView() {
         typingRefreshImes = null
+        typingRefreshSchemas = null
         confirmShown = null
         syncStatus = null
         syncCard = null
@@ -349,6 +377,7 @@ class SetupGuideFragment : Fragment() {
     /** 离开这一页时才部署，来回点选不会反复编译词库 */
     override fun onPause() {
         super.onPause()
+        typingLeft = true
         confirmShown?.invoke()
         confirmShown = null
         if (!pendingDeploy) return
@@ -417,7 +446,10 @@ class SetupGuideFragment : Fragment() {
                 requireContext(), "下载离线语音", OfflineVoiceModel.SIZE, alreadyConfirmedSize = true
             ) { OfflineVoiceModel.start(app) }
         }
-        ui.label(this, "以后再装：设置 →「词库与联想」和「语音输入」。下载时可以继续下一步。")
+        ui.label(
+            this, "以后再装：设置 →「词库与联想」和「语音输入」。下载时可以继续下一步。\n\n" +
+                "从别的输入法换过来？以前的词库（搜狗 .scel、文本）也能在「词库与联想」里导入。"
+        )
 
         /** 已经配好、正在下载或空间不够时，收起用不上的按钮 */
         fun renderLinks() {
@@ -486,10 +518,10 @@ class SetupGuideFragment : Fragment() {
     // ---------------------------------------------------------------- 小偏好
 
     private fun buildHabits(column: LinearLayout) = with(column) {
-        heading("一些小习惯", "按你的喜好打开或关掉，改了立刻生效。设置里还有更多。")
+        heading("一些小习惯", "默认就很好用，不改也行。改了立刻生效，以后在设置里都能再调。")
         val kb = AppPrefs.getInstance().keyboard
-        fun switch(title: String, note: String, pref: ManagedPreference<Boolean>) =
-            ui.toggle(this, title, note, pref.getValue()) { pref.setValue(it) }
+        fun switch(title: String, note: String, pref: ManagedPreference<Boolean>, to: LinearLayout = this) =
+            ui.toggle(to, title, note, pref.getValue()) { pref.setValue(it) }
         // 关掉就是完全不响，打开就不管系统里的触感和提示音开关
         fun feedback(title: String, note: String, pref: ManagedPreference<InputFeedbackMode>) =
             ui.toggle(this, title, note, pref.getValue() != InputFeedbackMode.Disabled) {
@@ -502,32 +534,33 @@ class SetupGuideFragment : Fragment() {
             requireContext().getSystemService(WindowManager::class.java)?.isCrossWindowBlurEnabled == true
         if (blur) switch("液态玻璃效果", "键盘像磨砂玻璃，透出一点后面的颜色；关掉更省电", ThemeManager.prefs.glassEffect)
         switch("键盘顶部圆角", "上面两个角是圆的，像一块独立的面板；关掉就是直边", ThemeManager.prefs.panelCorners)
-        switch("边框流光", "键盘弹出时，边缘走一圈淡淡的光。想一直亮着、换个颜色，到「主题与颜色」里选", ThemeManager.prefs.borderBeam)
         ui.label(this, "按钮和开关的颜色、键盘主题，都在「主题与颜色」里换。")
         ui.label(this, "手感")
         feedback("按键振动", "按下按键时轻轻振一下", kb.hapticOnKeyPress)
         feedback("按键音", "按下按键时有声音", kb.soundOnKeyPress)
-        switch("按键气泡", "按下时在手指上方放大显示字母", kb.popupOnKeyPress)
         ui.label(this, "打字")
         switch("滑行输入", "手指划过字母就能打字，适合英文和小鹤双拼", kb.glideTyping)
         switch("英文自动纠正", "按空格时改正拼错的单词", kb.englishAutoCorrect)
-        switch("英文句首大写", "句子开头自动切到大写", kb.englishAutoCapitalize)
-        switch("成对符号自动补全", "打「（」自动补上「）」，光标停在中间，引号、书名号也一样", kb.autoPairSymbols)
-        switch("双击空格输入句号", "只在英文键盘里有效", kb.englishDoubleSpacePeriod)
         ui.label(this, "键盘上显示什么")
         toolbarCard = card("菜单栏和磁贴", "") {
-            startActivity(AppUtil.mainIntent(requireContext(), SettingsRoute.QuickActions))
+            openSettings(SettingsRoute.QuickActions)
         }
         renderToolbarCard()
-        switch("地球键", "点一下切换中英文。常用的不止两种时，可以在「输入方案与语言」里改成只在最近两种之间切", kb.showLangSwitchKey)
-        switch("语音按钮", "菜单栏右边的麦克风", kb.showVoiceInputButton)
         switch("剪贴板历史", "记住复制过的文字，只存在这台手机上", AppPrefs.getInstance().clipboard.clipboardListening)
+        val more = ui.fold(this, "更多小习惯", "按键气泡、成对符号、地球键、边框流光等")
+        switch("按键气泡", "按下时在手指上方放大显示字母", kb.popupOnKeyPress, more)
+        switch("成对符号自动补全", "打「（」自动补上「）」，光标停在中间，引号、书名号也一样", kb.autoPairSymbols, more)
+        switch("英文句首大写", "句子开头自动切到大写", kb.englishAutoCapitalize, more)
+        switch("双击空格输入句号", "只在英文键盘里有效", kb.englishDoubleSpacePeriod, more)
+        switch("地球键", "点一下切换中英文。常用的不止两种时，可以在「输入方案与语言」里改成只在最近两种之间切", kb.showLangSwitchKey, more)
+        switch("语音按钮", "菜单栏右边的麦克风", kb.showVoiceInputButton, more)
+        switch("边框流光", "键盘弹出时，边缘走一圈淡淡的光。想一直亮着、换个颜色，到「主题与颜色」里选", ThemeManager.prefs.borderBeam, more)
     }
 
     // ---------------------------------------------------------------- 同步
 
     private fun buildSync(column: LinearLayout) = with(column) {
-        heading("要和其他设备互通吗？", "手机、电脑和平板之间可以共用剪贴板、词库和文件。只用一台设备就直接下一步。")
+        heading("要和其他设备互通吗？", "手机、电脑和平板之间可以共用剪贴板、截图、词库和文件。只用一台设备就直接下一步。")
         val open = { startActivity(Intent(requireContext(), SyncSetupActivity::class.java)) }
         syncCard = card("开始设置同步", "一步步带你完成，大约 5 分钟", open)
         syncStatus = ui.label(this, "")
@@ -547,7 +580,11 @@ class SetupGuideFragment : Fragment() {
 
     override fun onResume() {
         super.onResume()
-        if (page == SetupPage.Typing) typingRefreshImes?.invoke()
+        if (page == SetupPage.Typing) {
+            typingRefreshImes?.invoke()
+            // 第一次露面时高亮的是推荐的默认值，还没存，不能拿存着的盖掉
+            if (typingLeft) typingRefreshSchemas?.invoke()
+        }
         renderToolbarCard()
         val ctx = context ?: return
         syncStatus?.text = when {
@@ -582,15 +619,23 @@ class SetupGuideFragment : Fragment() {
                 setStroke(dp(1f), palette.borderStrong)
             }
         }, LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = dp(16f) })
-        val holdSpace = AppPrefs.getInstance().keyboard.spaceKeyLongPressBehavior.getValue() ==
-            SpaceLongPressBehavior.MoveCursor
-        card(
-            if (holdSpace) "按住空格滑动，或用两根手指滑动" else "用两根手指在键盘上滑动",
-            "上下左右移动光标"
-        )
+        val kb = AppPrefs.getInstance().keyboard
+        val tablet = DeviceType.isTablet
+        val holdSpace = kb.spaceKeyLongPressBehavior.getValue() == SpaceLongPressBehavior.MoveCursor
+        // 两根手指移光标只有平板上有
+        val twoFingers = tablet && kb.tabletCursorPad.getValue()
+        when {
+            holdSpace -> card(if (twoFingers) "按住空格滑动，或用两根手指滑动" else "按住空格滑动", "上下左右移动光标")
+            twoFingers -> card("用两根手指在键盘上滑动", "上下左右移动光标")
+            kb.spaceSwipeMoveCursor.getValue() -> card("在空格上左右滑", "左右移动光标")
+        }
         card("从删除键向左滑 / 向上滑", "选中删除 / 清空输入框")
         card("按住字母键向下滑", "输入数字和符号。想改成复制、粘贴等，在「滑行与手势 → 字母键上滑 / 下滑」里打开")
         card("点左上角的四格图标", "单手模式、悬浮键盘、传文件等都在里面")
+        if ((if (tablet) kb.tabletSplitGesture else kb.landscapeSplitGesture).getValue()) card(
+            if (tablet) "两根手指在键盘上往两边拉" else "手机横过来，两根手指往两边拉",
+            "键盘分成左右两半，拇指更好够；往中间捏就合拢"
+        )
         Unit
     }
 

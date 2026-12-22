@@ -91,6 +91,9 @@
             android:exported="false"
             android:launchMode="singleTask" />
         <activity
+            android:name=".ui.setup.GuideSettingsActivity"
+            android:exported="false" />
+        <activity
             android:name=".ui.main.LogActivity"
             android:directBootAware="true"
             android:exported="false"

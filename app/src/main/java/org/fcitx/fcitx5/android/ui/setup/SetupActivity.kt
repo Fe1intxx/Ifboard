@@ -8,8 +8,12 @@ import android.app.NotificationChannel
 import android.app.NotificationManager
 import android.app.PendingIntent
 import android.content.Intent
+import android.database.ContentObserver
 import android.os.Build
 import android.os.Bundle
+import android.os.Handler
+import android.os.Looper
+import android.provider.Settings
 import android.view.View
 import android.view.ViewGroup
 import android.widget.Button
@@ -21,6 +25,7 @@ import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.updateLayoutParams
 import androidx.fragment.app.Fragment
 import androidx.fragment.app.FragmentActivity
+import androidx.lifecycle.Lifecycle
 import androidx.preference.PreferenceManager
 import androidx.viewpager2.adapter.FragmentStateAdapter
 import androidx.viewpager2.widget.ViewPager2
@@ -78,13 +83,12 @@ class SetupActivity : FragmentActivity() {
             // 主要操作做成实心胶囊，和「上一步 / 跳过」区分开
             val p = WarmPaperUi.palette(context)
             val side = WarmPaperUi.dp(context, 12f)
-            background = android.graphics.drawable.InsetDrawable(
+            nextCapsule = android.graphics.drawable.InsetDrawable(
                 android.graphics.drawable.GradientDrawable().apply {
                     setColor(p.brand)
                     cornerRadius = WarmPaperUi.dpf(context, 24f)
                 }, side, WarmPaperUi.dp(context, 4f), side, WarmPaperUi.dp(context, 4f)
             )
-            setTextColor(p.onBrand)
             setPadding(side + WarmPaperUi.dp(context, 22f), 0, side + WarmPaperUi.dp(context, 22f), 0)
             setOnClickListener {
                 if (viewPager.currentItem != SetupPage.entries.size - 1)
@@ -104,6 +108,8 @@ class SetupActivity : FragmentActivity() {
                     nextButton.text =
                         getString(if (position.isLastPage()) R.string.done else R.string.next)
                     skipButton.visibility = if (position.isLastPage()) View.GONE else View.VISIBLE
+                    waiting = SetupPage.valueOf(position).takeIf { it.required && !it.isDone() }
+                    styleNext()
                     if (tracking) prefs.edit { putInt(PREF_PROGRESS, position) }
                 }
             })
@@ -119,6 +125,49 @@ class SetupActivity : FragmentActivity() {
         }
         shown = true
         createNotificationChannel()
+        for (key in listOf(Settings.Secure.ENABLED_INPUT_METHODS, Settings.Secure.DEFAULT_INPUT_METHOD))
+            contentResolver.registerContentObserver(Settings.Secure.getUriFor(key), false, imeObserver)
+    }
+
+    override fun onDestroy() {
+        contentResolver.unregisterContentObserver(imeObserver)
+        super.onDestroy()
+    }
+
+    private lateinit var nextCapsule: android.graphics.drawable.Drawable
+
+    /** 停在还没做完的必做步骤上：做完就自动往下走 */
+    private var waiting: SetupPage? = null
+
+    /** 这一步还没做，页面上另有主按钮，「下一步」就不抢眼 */
+    private fun styleNext() {
+        val p = WarmPaperUi.palette(this)
+        nextButton.background = if (waiting == null) nextCapsule else null
+        nextButton.setTextColor(if (waiting == null) p.onBrand else p.brandInk)
+    }
+
+    private val main = Handler(Looper.getMainLooper())
+
+    private val imeObserver = object : ContentObserver(main) {
+        override fun onChange(selfChange: Boolean) {
+            // 系统自己的输入法列表要晚一点点才更新
+            main.postDelayed({ if (!isDestroyed) checkStep(fromSystem = true) }, 300)
+        }
+    }
+
+    private fun checkStep(fromSystem: Boolean = false) {
+        supportFragmentManager.fragments.forEach { if (it.view != null) (it as? SetupFragment)?.sync() }
+        val step = waiting?.takeIf { it.isDone() } ?: return
+        // 在系统设置里勾好了就自己回来，不用用户找路；系统不许的话，按返回也一样
+        if (fromSystem && !lifecycle.currentState.isAtLeast(Lifecycle.State.STARTED)) runCatching {
+            startActivity(Intent(this, javaClass))
+        }
+        if (!lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED)) return
+        waiting = null
+        styleNext()
+        viewPager.postDelayed({
+            if (!isFinishing && viewPager.currentItem == step.ordinal) viewPager.currentItem = step.ordinal + 1
+        }, 600)
     }
 
     private var tracking = false
@@ -131,9 +180,7 @@ class SetupActivity : FragmentActivity() {
 
     override fun onWindowFocusChanged(hasFocus: Boolean) {
         super.onWindowFocusChanged(hasFocus)
-        supportFragmentManager.fragments.forEach {
-            if (it.isVisible) (it as? SetupFragment)?.sync()
-        }
+        if (hasFocus) checkStep()
     }
 
     private fun createNotificationChannel() {
@@ -190,7 +237,11 @@ class SetupActivity : FragmentActivity() {
         private const val NOTIFY_ID = 233
         private const val PREF_PROGRESS = "ifb_setup_progress"
 
-        fun shouldShowUp(ctx: android.content.Context) = !shown && (SetupPage.hasUndonePage() ||
-            PreferenceManager.getDefaultSharedPreferences(ctx).contains(PREF_PROGRESS))
+        /**
+         * 没走完的引导，从桌面图标回来时系统会把它清掉，要接着弹，不然新用户去系统里打开键盘再回来就找不到它了；
+         * 自己跳过的，这次运行里不再弹
+         */
+        fun shouldShowUp(ctx: android.content.Context) = (!shown && SetupPage.hasUndonePage()) ||
+            PreferenceManager.getDefaultSharedPreferences(ctx).contains(PREF_PROGRESS)
     }
 }
