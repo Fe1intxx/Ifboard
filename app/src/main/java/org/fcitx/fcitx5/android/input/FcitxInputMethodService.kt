@@ -1104,6 +1104,18 @@ class FcitxInputMethodService : LifecycleInputMethodService() {
         view.updateLayoutParams<ViewGroup.LayoutParams> {
             height = ViewGroup.LayoutParams.MATCH_PARENT
         }
+        fillWidth()
+    }
+
+    /** 导航栏「仅换颜色」时系统会给窗口垫出摄像头那么宽的空白：去掉，要让开的地方由 InputView 自己算 */
+    private fun fillWidth() {
+        var root: View = contentView
+        while (root.parent !== decorView) root = root.parent as? View ?: return
+        ViewCompat.setOnApplyWindowInsetsListener(root) { v, insets ->
+            ViewCompat.onApplyWindowInsets(v, insets).also {
+                if (v.paddingLeft != 0 || v.paddingRight != 0) v.setPadding(0, v.paddingTop, 0, v.paddingBottom)
+            }
+        }
     }
 
     override fun onConfigureWindow(win: Window, isFullscreen: Boolean, isCandidatesOnly: Boolean) {
@@ -1338,6 +1350,7 @@ class FcitxInputMethodService : LifecycleInputMethodService() {
             // editorInfo and capFlags should be up-to-date
             inputView?.startInput(info, capabilityFlags, restarting)
             inputView?.refreshCorners()
+            inputView?.let { v -> v.post { v.refreshBottomInset() } }
             inputViewStarted = true
             val navBar = ViewCompat.getRootWindowInsets(decorView)
                 ?.getInsets(WindowInsetsCompat.Type.navigationBars())?.bottom ?: 0

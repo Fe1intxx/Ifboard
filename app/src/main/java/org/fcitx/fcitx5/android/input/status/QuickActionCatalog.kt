@@ -38,7 +38,7 @@ object QuickActionCatalog {
                 syncing
             )
         )
-        add(entry(Type.OneHanded, "单手模式", R.drawable.ic_gb_one_handed, oneHandedMode.getValue() != QuickActionComponent.OneHanded.OFF))
+        add(entry(Type.OneHanded, "单手模式", R.drawable.ic_gb_one_handed, QuickActionComponent.OneHanded.available(context) && oneHandedMode.getValue() != QuickActionComponent.OneHanded.OFF))
         add(entry(Type.TextEditing, "文本编辑", R.drawable.ic_gb_text_select))
         add(entry(Type.SwitchInputMethod, "切换输入法", R.drawable.ic_baseline_language_24))
         add(
@@ -108,10 +108,9 @@ object QuickActionCatalog {
     // ---------------------------------------------------------------- 密码管理器
 
     private var passwordPackageCache: String? = null
-    private var passwordLabelCache: String? = null
     private var passwordCheckedAt = 0L
 
-    /** 系统设置的自动填充服务（例如 Bitwarden）。没有设置时不显示这个功能 */
+    /** 系统设置的自动填充服务。没有设置时不显示这个功能 */
     fun passwordManagerPackage(context: Context): String? {
         val now = System.currentTimeMillis()
         if (now - passwordCheckedAt < 30_000L) return passwordPackageCache
@@ -121,17 +120,47 @@ object QuickActionCatalog {
         }.getOrNull()
         val pkg = component?.substringBefore('/')?.takeIf { it.isNotBlank() && it != "null" }
         passwordPackageCache = pkg
-        passwordLabelCache = pkg?.let {
-            runCatching {
-                val pm = context.packageManager
-                pm.getApplicationLabel(pm.getApplicationInfo(it, 0)).toString()
-            }.getOrNull()
-        }
         return pkg
     }
 
+    /** 名字不写死是哪个软件：各人选的不一样 */
     private fun passwordManagerLabel(context: Context): String? {
         passwordManagerPackage(context) ?: return null
-        return passwordLabelCache?.let { "打开 $it" } ?: "密码管理器"
+        return "密码"
     }
+
+    /** 打开系统默认的密码自动填充软件要试的几种办法，从最直接的开始 */
+    fun passwordManagerIntents(context: Context): List<android.content.Intent> {
+        val pkg = passwordManagerPackage(context) ?: return emptyList()
+        val out = ArrayList<android.content.Intent>()
+        context.packageManager.getLaunchIntentForPackage(pkg)?.let { out += it }
+        if (pkg == "com.google.android.gms") {
+            // Google 密码管理工具藏在 Play 服务里，没有桌面图标
+            out += android.content.Intent("com.google.android.gms.autofill.ACTION_MANAGE_PASSWORDS").setPackage(pkg)
+            out += android.content.Intent(android.content.Intent.ACTION_VIEW, android.net.Uri.parse("https://passwords.google.com/"))
+        }
+        // 有的软件没有桌面图标，但自动填充服务带着自己的设置页
+        if (android.os.Build.VERSION.SDK_INT >= 28) autofillSettings(context, pkg)?.let {
+            out += android.content.Intent().setClassName(pkg, it)
+        }
+        out += android.content.Intent(
+            Settings.ACTION_APPLICATION_DETAILS_SETTINGS, android.net.Uri.fromParts("package", pkg, null)
+        )
+        return out
+    }
+
+    private fun autofillSettings(context: Context, pkg: String): String? = runCatching {
+        val pm = context.packageManager
+        val service = pm.queryIntentServices(
+            android.content.Intent("android.service.autofill.AutofillService").setPackage(pkg),
+            android.content.pm.PackageManager.GET_META_DATA
+        ).firstOrNull()?.serviceInfo ?: return null
+        service.loadXmlMetaData(pm, "android.autofill")?.use { xml ->
+            while (xml.next() != org.xmlpull.v1.XmlPullParser.END_DOCUMENT) {
+                if (xml.eventType != org.xmlpull.v1.XmlPullParser.START_TAG) continue
+                return xml.getAttributeValue("http://schemas.android.com/apk/res/android", "settingsActivity")
+            }
+            null
+        }
+    }.getOrNull()
 }

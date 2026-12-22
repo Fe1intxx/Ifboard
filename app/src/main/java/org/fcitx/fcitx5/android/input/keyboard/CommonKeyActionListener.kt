@@ -124,23 +124,14 @@ class CommonKeyActionListener :
             KeySwipeCommand.TextEditing -> onMain {
                 windowManager.attachWindow(org.fcitx.fcitx5.android.input.editing.TextEditingWindow())
             }
-            KeySwipeCommand.Voice -> onMain { inputView.voiceBar.start() }
+            KeySwipeCommand.Voice -> onMain { inputView.startVoiceInput() }
             KeySwipeCommand.Translate -> onMain { inputView.translatePanel.toggle() }
-            KeySwipeCommand.OneHanded -> onMain { toggleOneHanded() }
+            KeySwipeCommand.OneHanded -> onMain { org.fcitx.fcitx5.android.input.status.QuickActionComponent.OneHanded.toggle(context) }
             KeySwipeCommand.Floating -> act(KeyAction.FloatingKeyboardToggleAction)
             KeySwipeCommand.SwitchInputMethod -> onMain { showInputMethodPicker() }
             KeySwipeCommand.HideKeyboard -> service.requestHideSelf(0)
             KeySwipeCommand.Settings -> act(KeyAction.SettingsAction)
         }
-    }
-
-    private fun toggleOneHanded() {
-        val internal = AppPrefs.getInstance().internal
-        val on = internal.oneHandedMode.getValue() == "off"
-        if (on && kbdPrefs.floatingKeyboard.getValue()) kbdPrefs.floatingKeyboard.setValue(false)
-        internal.oneHandedMode.setValue(
-            if (!on) "off" else internal.oneHandedLastSide.getValue().takeIf { it == "left" } ?: "right"
-        )
     }
 
     val listener: KeyActionListener by lazy {
@@ -268,6 +259,7 @@ class CommonKeyActionListener :
                     when (spaceKeyLongPressBehavior) {
                         // 触控板由键盘自己处理（BaseKeyboard）
                         SpaceLongPressBehavior.None, SpaceLongPressBehavior.MoveCursor -> {}
+                        SpaceLongPressBehavior.Voice -> onMain { inputView.startVoiceInput() }
                         SpaceLongPressBehavior.Enumerate -> service.postFcitxJob {
                             enumerateIme()
                         }

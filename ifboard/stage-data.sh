@@ -62,6 +62,10 @@ if [ ! -f "$RIME_ICE_DIR/rime_ice.schema.yaml" ]; then
 fi
 # 其余双拼方案（和雾凇共用词库；默认不启用，在「输入方案」里勾选）
 cp ifboard/data/schemas/*.schema.yaml $R/
+# 用户导入的拼音词库（ifboard/UserDicts.kt 生成 ifb_user.dict.yaml）：所有用雾凇词库的方案都带上，没有这份文件时引擎会跳过
+for f in $R/*.schema.yaml; do
+  grep -q '^  packs: \[ifb_user\]' "$f" || sed -i '/^translator:/,/^[a-z_]*:$/ s/^  dictionary: rime_ice\b.*$/&\n  packs: [ifb_user]/' "$f"
+done
 # 墨奇音形（小鹤双拼 + 开源形码，四码上屏）
 mkdir -p $R/lua/sbxlm
 cp ifboard/data/schemas/moqi/*.yaml $R/

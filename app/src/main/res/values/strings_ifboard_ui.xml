@@ -13,6 +13,7 @@
     <string name="ifb_cat_keys">Keys &amp; correction</string>
     <string name="ifb_cat_voice">Voice input</string>
     <string name="ifb_cat_appearance">Theme &amp; colors</string>
+    <string name="ifb_keyboard_skin">Keyboard skin</string>
     <string name="ifb_cat_feedback">Sound &amp; vibration</string>
     <string name="ifb_cat_clipboard">Clipboard</string>
     <string name="ifb_cat_sync">Sync &amp; transfer</string>
@@ -84,4 +85,7 @@
     <string name="ifb_accent_group_warm">Warm</string>
     <string name="ifb_accent_group_cool">Cool</string>
     <string name="ifb_accent_group_neutral">Neutral</string>
+    <string name="ifb_tile_sync">Sync clipboard</string>
+    <string name="ifb_tile_busy">Working…</string>
+    <string name="ifb_tile_settings">Control Center button</string>
 </resources>

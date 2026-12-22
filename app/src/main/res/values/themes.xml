@@ -31,6 +31,10 @@
         <item name="android:navigationBarColor">@android:color/transparent</item>
         <item name="android:enforceNavigationBarContrast" tools:targetApi="q">false</item>
         <item name="android:enforceStatusBarContrast" tools:targetApi="q">false</item>
+        <item name="colorSurfaceInverse">#FF2B2A27</item>
+        <item name="colorOnSurfaceInverse">#FFFAF9F5</item>
+        <item name="colorPrimaryInverse">#FFF0B8A3</item>
+        <item name="snackbarStyle">@style/Widget.Ifboard.Snackbar</item>
         <item name="alertDialogTheme">@style/Theme.Ifboard.AlertDialog</item>
         <item name="android:alertDialogTheme">@style/Theme.Ifboard.AlertDialog</item>
         <item name="materialAlertDialogTheme">@style/ThemeOverlay.Ifboard.AlertDialog</item>
@@ -115,6 +119,16 @@
     <style name="Theme.Ifboard.Page" parent="Theme.FcitxAppTheme">
         <item name="windowActionBar">false</item>
         <item name="windowNoTitle">true</item>
+    </style>
+
+    <style name="Widget.Ifboard.Snackbar" parent="Widget.Material3.Snackbar">
+        <item name="shapeAppearance">@style/ShapeAppearance.Ifboard.Snackbar</item>
+        <item name="android:layout_margin">16dp</item>
+    </style>
+
+    <style name="ShapeAppearance.Ifboard.Snackbar" parent="">
+        <item name="cornerFamily">rounded</item>
+        <item name="cornerSize">24dp</item>
     </style>
 
     <!-- 标题：和首页大标题同一种衬线字体，不加粗 -->

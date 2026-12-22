@@ -77,7 +77,7 @@ public sealed partial class ClipboardSyncService
         if (od == null) return;
         try
         {
-            var m = ClipMessage.Of("clip",
+            var m = ClipMessage.Of(item.Op,
                 [new("id", item.Id), new("mime", item.Mime), new("ts", item.Ts), new("from", item.From), new("name", item.Name ?? DeviceName), new("file", item.File)],
                 item.Data);
             await od.UploadAsync("ev/" + EventName(NowMs(), _deviceId, item.Id), ClipSyncCrypto.Seal(_keys.Enc, m.Encode()), _cts.Token);
@@ -133,7 +133,7 @@ public sealed partial class ClipboardSyncService
                 if (m == null) continue; // 不是同一把钥匙加密的
                 switch (m.Op)
                 {
-                    case "clip" when isClipFresh && Features.ClipSyncActive():
+                    case "clip" or "hist" when isClipFresh && Features.ClipSyncActive():
                         ApplyRemoteClip(m, (DeviceRegistry.NameOf(from) ?? m.Str("name") ?? "手机") + "（OneDrive）", viaDav: true);
                         await Task.Delay(80, ct);
                         break;

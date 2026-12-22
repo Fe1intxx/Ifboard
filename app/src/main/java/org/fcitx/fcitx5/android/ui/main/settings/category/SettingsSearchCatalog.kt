@@ -431,16 +431,16 @@ object SettingsSearchCatalog {
             category = SettingsCategory.Gestures,
             sectionTitle = "空格键",
             title = "长按空格键行为",
-            subtitle = "设置长按空格键时触发的动作",
+            subtitle = "移动光标、语音输入或切换输入法",
             targetKey = "space_long_press_behavior",
-            keywords = "长按空格 输入法选择 中英切换 space long press cakg"
+            keywords = "长按空格 语音 说话 voice 输入法选择 中英切换 space long press cakg"
         ),
         SearchableSettingItem(
             id = "keys_swipe_symbol",
             category = SettingsCategory.Gestures,
             sectionTitle = "字母键",
             title = "往哪个方向滑",
-            subtitle = "字母键上滑还是下滑输入符号与数字（自定义动作也按这个方向）",
+            subtitle = "字母键上滑、下滑，或两边都能滑",
             targetKey = "ifb_keys_swipe_actions",
             keywords = "上滑 下滑 划动 符号 副标 数字 swipe symbol sh xh fh"
         ),
@@ -539,7 +539,7 @@ object SettingsSearchCatalog {
             category = SettingsCategory.Autofill,
             sectionTitle = "自动填充",
             title = "内联自动填充建议",
-            subtitle = "允许密码管理器（如 Bitwarden）在键盘顶部显示账号建议",
+            subtitle = "允许密码管理器在键盘顶部显示账号建议",
             targetKey = "inline_suggestions",
             keywords = "自动填充 密码管理器 建议 bitwarden autofill inline suggestions zdtc"
         ),
@@ -809,8 +809,8 @@ object SettingsSearchCatalog {
         SearchableSettingItem(
             id = "look_theme_gallery",
             category = SettingsCategory.Appearance,
-            sectionTitle = "键盘主题",
-            title = "键盘主题皮肤与预览",
+            sectionTitle = "键盘皮肤",
+            title = "皮肤",
             subtitle = "浏览预设皮肤、动态取色（Monet）与自定义背景皮肤",
             targetKey = "ifb_look_theme_gallery",
             keywords = "皮肤 主题 配色 颜色 种子色 背景 图片 自定义主题 monet 陶土 暖橙 theme skin color pf zt ps ys pifu zhuti"
@@ -818,7 +818,7 @@ object SettingsSearchCatalog {
         SearchableSettingItem(
             id = "look_follow_dark",
             category = SettingsCategory.Appearance,
-            sectionTitle = "键盘主题",
+            sectionTitle = "键盘皮肤",
             title = "跟随系统深浅色模式",
             subtitle = "系统切换深色或浅色外观时自动切换键盘主题",
             targetKey = "follow_system_dark_mode",
@@ -827,19 +827,19 @@ object SettingsSearchCatalog {
         SearchableSettingItem(
             id = "look_light_theme",
             category = SettingsCategory.Appearance,
-            sectionTitle = "键盘主题",
-            title = "浅色模式主题",
+            sectionTitle = "键盘皮肤",
+            title = "浅色时用的皮肤",
             subtitle = "指定手机处于浅色外观时使用的键盘皮肤",
-            targetKey = "light_mode_theme",
+            targetKey = "ifb_look_theme_gallery",
             keywords = "浅色 主题 皮肤 白天 light theme qs pf"
         ),
         SearchableSettingItem(
             id = "look_dark_theme",
             category = SettingsCategory.Appearance,
-            sectionTitle = "键盘主题",
-            title = "深色模式主题",
+            sectionTitle = "键盘皮肤",
+            title = "深色时用的皮肤",
             subtitle = "指定手机处于深色外观时使用的键盘皮肤",
-            targetKey = "dark_mode_theme",
+            targetKey = "ifb_look_theme_gallery",
             keywords = "深色 主题 皮肤 暗黑 夜间 dark theme ss pf"
         ),
         SearchableSettingItem(
@@ -926,7 +926,7 @@ object SettingsSearchCatalog {
         SearchableSettingItem(
             id = "look_border_beam",
             category = SettingsCategory.Appearance,
-            sectionTitle = "边框流光",
+            sectionTitle = "流光和动画",
             title = "边框流光",
             subtitle = "键盘边缘走一圈淡淡的光，可以一直亮着，颜色能选",
             targetKey = "ifb_border_beam",
@@ -1026,10 +1026,10 @@ object SettingsSearchCatalog {
             id = "look_punct_pos",
             category = SettingsCategory.KeyStyle,
             sectionTitle = "角标与效果",
-            title = "字母键副标显示位置",
-            subtitle = "控制字母键帽上数字或符号小提示的显示位置",
+            title = "滑动的内容标在键上哪里",
+            subtitle = "字母键上的小数字、小符号放在右上、底部，或不显示",
             targetKey = "punctuation_position",
-            keywords = "副标 数字 符号 提示 键帽 右上角 punctuation position fb sz"
+            keywords = "标点位置 上滑 下滑 显示 角标 副标 数字 符号 提示 键帽 右上角 punctuation position fb sz"
         ),
         SearchableSettingItem(
             id = "look_navbar_bg",
@@ -1052,7 +1052,7 @@ object SettingsSearchCatalog {
         SearchableSettingItem(
             id = "look_app_accent",
             category = SettingsCategory.Appearance,
-            sectionTitle = "主色和动画",
+            sectionTitle = "按钮和开关的颜色",
             title = "主色",
             subtitle = "按钮、开关和图标的颜色，可以动态取色或自己调",
             targetKey = "ifb_app_accent",
@@ -1061,7 +1061,7 @@ object SettingsSearchCatalog {
         SearchableSettingItem(
             id = "look_accent_on_keyboard",
             category = SettingsCategory.Appearance,
-            sectionTitle = "主色和动画",
+            sectionTitle = "按钮和开关的颜色",
             title = "键盘也用这个颜色",
             subtitle = "键盘菜单里打开的磁贴和开关用主色",
             targetKey = "ifb_accent_on_keyboard",
@@ -1070,7 +1070,7 @@ object SettingsSearchCatalog {
         SearchableSettingItem(
             id = "look_disable_anim",
             category = SettingsCategory.Appearance,
-            sectionTitle = "主色和动画",
+            sectionTitle = "流光和动画",
             title = "关闭过渡动画",
             subtitle = "关闭键盘与设置里的动态过渡效果，更省电更跟手",
             targetKey = "disable_animation",
@@ -1247,6 +1247,69 @@ object SettingsSearchCatalog {
             subtitle = "两根手指一起滑，或按住再滑",
             targetKey = "ifb_tablet_cursor_pad",
             keywords = "平板 双指 光标 触控板 ipad tablet cursor pb gb"
+        ),
+        SearchableSettingItem(
+            id = "clip_sync_shots",
+            category = SettingsCategory.Clipboard,
+            sectionTitle = "和其他设备同步",
+            title = "截图也同步",
+            subtitle = "放进其他设备的剪贴板记录",
+            targetKey = ClipSync.PREF_SHOTS,
+            keywords = "截图 截屏 同步 电脑 screenshot jt jp"
+        ),
+        SearchableSettingItem(
+            id = "clip_sync_pins",
+            category = SettingsCategory.Clipboard,
+            sectionTitle = "和其他设备同步",
+            title = "固定的内容也同步",
+            subtitle = "固定、取消固定和删除都会同步",
+            targetKey = org.fcitx.fcitx5.android.ifboard.clipsync.PinSync.PREF_ON,
+            keywords = "固定 置顶 收藏 剪贴板 同步 pin gd zd"
+        ),
+        SearchableSettingItem(
+            id = "clip_tiles",
+            category = SettingsCategory.Clipboard,
+            sectionTitle = "和其他设备同步",
+            title = "控制中心按钮",
+            subtitle = "点一下把没同步的补齐",
+            targetKey = "ifb_clip_tiles",
+            keywords = "控制中心 快捷设置 磁贴 下拉 通知栏 同步 上传 下载 tile kzzx"
+        ),
+        SearchableSettingItem(
+            id = "phone_landscape_split",
+            category = SettingsCategory.Size,
+            sectionTitle = "手机横过来时",
+            title = "左右分开",
+            subtitle = "横屏时按键分到两边，拇指更好够",
+            targetKey = "ifb_landscape_split",
+            keywords = "横屏 分栏 分体 分屏 左右 两边 landscape split hp fl"
+        ),
+        SearchableSettingItem(
+            id = "phone_landscape_split_gesture",
+            category = SettingsCategory.Size,
+            sectionTitle = "手机横过来时",
+            title = "双指拉开分开、捏拢合并",
+            subtitle = "横屏时用手势切换",
+            targetKey = "ifb_landscape_split_gesture",
+            keywords = "横屏 双指 手势 分体 分栏 split gesture hp"
+        ),
+        SearchableSettingItem(
+            id = "phone_side_pad",
+            category = SettingsCategory.Size,
+            sectionTitle = "横屏数字区",
+            title = "数字区",
+            subtitle = "数字和字母同时显示，可放左边或右边",
+            targetKey = "ifb_side_pad",
+            keywords = "横屏 数字 小键盘 九宫格 左边 右边 number pad szq hp"
+        ),
+        SearchableSettingItem(
+            id = "tablet_side_pad",
+            category = SettingsCategory.Tablet,
+            sectionTitle = "数字区",
+            title = "数字区",
+            subtitle = "数字和字母同时显示，可放左边或右边",
+            targetKey = "ifb_side_pad",
+            keywords = "平板 数字 小键盘 九宫格 左边 右边 number pad szq pb"
         ),
         SearchableSettingItem(
             id = "tablet_split",
@@ -1504,9 +1567,9 @@ object SettingsSearchCatalog {
         SearchableSettingItem(
             id = "dict_pinyin_dict",
             category = SettingsCategory.Dictionary,
-            sectionTitle = "Fcitx 自带拼音",
-            title = "拼音词典管理",
-            subtitle = "导入或管理扩展词库与细胞词库（.dict / .scel）",
+            sectionTitle = "中文词库",
+            title = "拼音词库",
+            subtitle = "导入搜狗细胞词库、文本词库，全拼和双拼都能用",
             targetKey = "ifb_dict_pinyin_dict",
             keywords = "拼音词典 词库 细胞词库 搜狗 导入 scel dict pycd ck"
         ),
@@ -1716,9 +1779,12 @@ object SettingsSearchCatalog {
     private fun isAvailable(key: String): Boolean = when (key) {
         Features.PREF_SYNC, "clipboard_enable" -> true
         "ifb_open_transfer" -> Features.transferAvailable
+        "ifb_landscape_split", "ifb_landscape_split_gesture" -> !DeviceType.isTablet
         in clipboardKeys -> Features.clipboardAvailable
         ClipboardSyncBarState.PREF_SHOW_PANEL_SYNC -> Features.syncEnabled && Features.clipboardAvailable
         "ifb_sync_clip_enabled" -> Features.clipSyncAvailable
+        ClipSync.PREF_SHOTS, org.fcitx.fcitx5.android.ifboard.clipsync.PinSync.PREF_ON, "ifb_clip_tiles" ->
+            Features.clipSyncAvailable && ClipSync.isEnabled()
         ClipSync.PREF_RELAY_URL -> syncReady && SyncPlan.method() == SyncPlan.Method.Cloudflare
         "ifb_webdav_user", "ifb_webdav_test" -> syncReady && SyncPlan.method() == SyncPlan.Method.WebDav
         "ifb_sync_onedrive" -> syncReady && SyncPlan.method() == SyncPlan.Method.OneDrive

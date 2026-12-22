@@ -62,6 +62,10 @@ open class KeyDef(
             border: Border = Border.Default,
             margin: Boolean = true,
             viewId: Int = -1,
+            /** 角标是认键用的（注音、仓颉键上的字母），「只显示数字」时也要显示 */
+            val alwaysHint: Boolean = false,
+            /** 一直写在字母下面的小字：五笔键名、笔画名 */
+            val root: String = "",
         ) : Text(displayText, textSize, textStyle, percentWidth, variant, border, margin, viewId)
 
         class Image(

@@ -54,6 +54,7 @@ import org.fcitx.fcitx5.android.input.broadcast.PunctuationComponent
 import org.fcitx.fcitx5.android.input.broadcast.ReturnKeyDrawableComponent
 import org.fcitx.fcitx5.android.input.candidates.horizontal.HorizontalCandidateComponent
 import org.fcitx.fcitx5.android.input.keyboard.CommonKeyActionListener
+import org.fcitx.fcitx5.android.input.keyboard.SideInsets
 import org.fcitx.fcitx5.android.input.keyboard.KeyView
 import org.fcitx.fcitx5.android.input.keyboard.KeyboardLayoutMetrics
 import org.fcitx.fcitx5.android.input.keyboard.KeyboardWindow
@@ -214,6 +215,10 @@ class InputView(
         return Rect(at[0], at[1], at[0] + keyboardView.width, at[1] + keyboardView.height)
     }
 
+    /** 流光亮着时边缘的颜色不能信，玻璃要在两排按键中间的缝里量：这里给出缝在屏幕上的高度。没有流光时为 null */
+    fun glassSeams(): List<Int>? = if (beam?.showing != true) null
+    else if (windowManager.isAttached(keyboardWindow)) keyboardWindow.seamsOnScreen() else emptyList()
+
     private val glassWatcher = Glass.Watcher(context) { service.onBlurAvailabilityChanged() }
 
     val translatePanel by lazy {
@@ -236,6 +241,9 @@ class InputView(
         }
     }
     val voiceBar by voiceBarLazy
+
+    /** 长按空格、字母键滑动动作：和点麦克风按钮一样 */
+    fun startVoiceInput() = kawaiiBar.startVoice()
 
     /** 键盘收起 / 销毁时彻底停止语音识别，释放麦克风（未创建过语音条时不触发懒加载） */
     fun stopInlineVoice() {
@@ -785,6 +793,15 @@ class InputView(
 
     private var navBarBottomInsetPx = 0
 
+    /** 系统的底部按钮要等窗口显示后才摆好：显示后再算一次 */
+    fun refreshBottomInset() {
+        if (!isLandscape || isFloating) return
+        val now = getNavBarBottomInset(rootWindowInsets ?: return)
+        if (now == navBarBottomInsetPx) return
+        navBarBottomInsetPx = now
+        applyBottomInsetMode()
+    }
+
     private fun bottomAreaInsetPx() = keyboardBottomPaddingPx + navBarBottomInsetPx
 
     private fun applyBottomInsetMode(window: InputWindow? = windowManager.attachedWindow) {
@@ -863,13 +880,49 @@ class InputView(
         ).vMarginDp
     }
 
+    private var barInsets = SideInsets.NONE
+    private var keysInsets = SideInsets.NONE
+
+    /** 菜单栏和按键区左右各要让开多少。底板始终铺满，不留空白 */
+    private fun measureSideInsets() {
+        barInsets = SideInsets.NONE
+        keysInsets = SideInsets.NONE
+        if (isFloating || width == 0 || height == 0) return
+        val insets = WindowInsetsCompat.toWindowInsetsCompat(rootWindowInsets ?: return)
+        val at = IntArray(2)
+        getLocationInWindow(at)
+        val navBars = insets.getInsets(WindowInsetsCompat.Type.navigationBars())
+        val nav = SideInsets(
+            (navBars.left - at[0]).coerceAtLeast(0),
+            (navBars.right - (rootView.width - at[0] - width)).coerceAtLeast(0)
+        )
+        val holes = insets.displayCutout?.boundingRects.orEmpty().map {
+            SideInsets.Hole(it.left - at[0], it.top - at[1], it.right - at[0], it.bottom - at[1])
+        }
+        val keysTop = height - bottomAreaInsetPx() - keyboardHeightPx
+        val barTop = keysTop - currentTopPaddingPx() - currentBarHeightPx()
+        barInsets = SideInsets.of(holes, barTop, keysTop, width, nav)
+        keysInsets = SideInsets.of(holes, keysTop, height, width, nav)
+    }
+
+    /** 挖孔或系统按钮换了边：只在真变了时才重排 */
+    private fun refreshSideInsets() {
+        val bar = barInsets
+        val keys = keysInsets
+        measureSideInsets()
+        if (bar != barInsets || keys != keysInsets) updateKeyboardSize()
+    }
+
     private fun updateKeyboardSize() {
         applyBottomInsetMode()
+        measureSideInsets()
         val floating = isFloating
         val sidePadding = currentSidePaddingPx(floating)
         val oneHanded = oneHandedSide
-        val leftPad = if (oneHanded == "right") oneHandedGapPx() else sidePadding
-        val rightPad = if (oneHanded == "left") oneHandedGapPx() else sidePadding
+        val leftBase = if (oneHanded == "right") oneHandedGapPx() else sidePadding
+        val rightBase = if (oneHanded == "left") oneHandedGapPx() else sidePadding
+        val leftPad = leftBase + keysInsets.left
+        val rightPad = rightBase + keysInsets.right
         val barHeightPx = currentBarHeightPx(floating)
         kawaiiBar.view.layoutParams?.let { lp ->
             if (lp.height != barHeightPx) {
@@ -878,8 +931,11 @@ class InputView(
             }
         }
         voiceBar.root.layoutParams?.let { lp ->
-            if (lp.height != barHeightPx) {
+            lp as MarginLayoutParams
+            if (lp.height != barHeightPx || lp.leftMargin != barInsets.left || lp.rightMargin != barInsets.right) {
                 lp.height = barHeightPx
+                lp.leftMargin = barInsets.left
+                lp.rightMargin = barInsets.right
                 voiceBar.root.layoutParams = lp
             }
         }
@@ -920,7 +976,7 @@ class InputView(
             }
         }
         // 单手模式下菜单栏也跟着键盘缩到同一侧（和 Gboard 一样）
-        kawaiiBar.view.setPadding(leftPad, 0, rightPad, 0)
+        kawaiiBar.view.setPadding(leftBase + barInsets.left, 0, rightBase + barInsets.right, 0)
         applyOneHandedPanel(oneHanded, leftPad, rightPad)
 
         if (keyboardView.layoutParams is LayoutParams && preedit.ui.root.layoutParams is LayoutParams) {
@@ -1205,6 +1261,7 @@ class InputView(
             updateKeyboardSize()
         } else {
             applyBottomInsetMode()
+            refreshSideInsets()
         }
         return insets
     }

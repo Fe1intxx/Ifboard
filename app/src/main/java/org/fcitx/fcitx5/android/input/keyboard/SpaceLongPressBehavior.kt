@@ -9,6 +9,7 @@ import org.fcitx.fcitx5.android.data.prefs.ManagedPreferenceEnum
 
 enum class SpaceLongPressBehavior(override val stringRes: Int) : ManagedPreferenceEnum {
     MoveCursor(R.string.space_behavior_move_cursor),
+    Voice(R.string.ifb_space_behavior_voice),
     None(R.string.space_behavior_none),
     Enumerate(R.string.space_behavior_enumerate),
     ToggleActivate(R.string.space_behavior_activate),

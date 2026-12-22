@@ -23,6 +23,8 @@ import org.fcitx.fcitx5.android.data.clipboard.db.ClipboardDatabase
 import org.fcitx.fcitx5.android.data.clipboard.db.ClipboardEntry
 import org.fcitx.fcitx5.android.data.prefs.AppPrefs
 import org.fcitx.fcitx5.android.data.prefs.ManagedPreference
+import org.fcitx.fcitx5.android.ifboard.clipsync.PinDoc
+import org.fcitx.fcitx5.android.ifboard.clipsync.PinSync
 import org.fcitx.fcitx5.android.utils.WeakHashSet
 import org.fcitx.fcitx5.android.utils.appContext
 import org.fcitx.fcitx5.android.utils.clipboardManager
@@ -179,35 +181,103 @@ object ClipboardManager : ClipboardManager.OnPrimaryClipChangedListener,
 
     fun pinnedEntries() = clbDao.pinnedEntries()
 
-    suspend fun pin(id: Int) = clbDao.updatePinStatus(id, true)
+    suspend fun pin(id: Int) {
+        clbDao.updatePinStatus(id, true)
+        syncedTexts(id).let { if (it.isNotEmpty()) PinSync.pinned(it) }
+    }
 
-    suspend fun unpin(id: Int) = clbDao.updatePinStatus(id, false)
+    suspend fun unpin(id: Int) {
+        clbDao.updatePinStatus(id, false)
+        clbDao.get(id)?.takeIf { !it.sensitive }?.let { PinSync.unpinned(listOf(it.text), deleted = false) }
+    }
+
+    /** 这些记录里固定着、可以同步的文字（应用标为敏感的不同步） */
+    private suspend fun syncedTexts(vararg ids: Int): List<String> {
+        val wanted = ids.toHashSet()
+        return pinnedForSync().filter { it.id in wanted }.map { it.text }
+    }
+
+    suspend fun pinnedForSync(): List<ClipboardEntry> =
+        if (::clbDao.isInitialized) clbDao.allPinned().filter { !it.sensitive } else emptyList()
+
+    /** 历史里存的样子（开了去跟踪参数时和复制的原文不一样） */
+    fun cleaned(text: String): String = transformer?.invoke(text) ?: text
+
+    /** [since] 以后复制的几条文字，从新到旧；应用标为敏感的不算 */
+    suspend fun recentTexts(since: Long, limit: Int): List<ClipboardEntry> =
+        if (::clbDao.isInitialized) clbDao.recentTexts(since, limit) else emptyList()
+
+    /** 别的设备更早复制的文字：只进历史，不动剪贴板 */
+    suspend fun addText(text: String, timestamp: Long) = mutex.withLock {
+        val t = cleaned(text)
+        if (t.isBlank() || !::clbDao.isInitialized || clbDao.find(t, false) != null) return@withLock
+        clbDb.withTransaction {
+            clbDao.insert(ClipboardEntry(text = t, timestamp = timestamp))
+            removeOutdated()
+        }
+        updateItemCount()
+    }
+
+    /** 按同步来的文档更新本机：别处固定的加进来，别处取消或删掉的跟着变 */
+    suspend fun applyPins(doc: PinDoc) = mutex.withLock {
+        val have = HashSet<String>()
+        for (e in pinnedForSync()) {
+            val key = PinDoc.key(e.text)
+            val r = doc.items[key]
+            when {
+                r == null || r.pinned -> have += key
+                r.deleted -> {
+                    clearLastEntry { it.id == e.id }
+                    clbDao.markAsDeleted(e.id)
+                }
+                else -> clbDao.updatePinStatus(e.id, false)
+            }
+        }
+        for ((key, r) in doc.items) {
+            val text = r.text ?: continue
+            if (!r.pinned || key in have) continue
+            val old = clbDao.find(text, false)
+            if (old != null) clbDao.updatePinStatus(old.id, true)
+            else clbDao.insert(ClipboardEntry(text = text, pinned = true, timestamp = r.ts))
+        }
+        updateItemCount()
+    }
 
     suspend fun updateText(id: Int, text: String) {
+        val before = syncedTexts(id)
         lastEntry?.let {
             if (id == it.id) updateLastEntry(it.copy(text = text))
         }
         clbDao.updateText(id, text)
+        if (before.isNotEmpty() && before[0] != text) {
+            PinSync.unpinned(before, deleted = true)
+            PinSync.pinned(listOf(text))
+        }
     }
 
     /** 彻底删掉内容为 [text] 的记录（令牌之类用完就不该留下的东西） */
     suspend fun forget(text: String) {
         val ids = listOfNotNull(clbDao.find(text, false), clbDao.find(text, true)).map { it.id }
         if (ids.isEmpty()) return
+        val pinned = syncedTexts(*ids.toIntArray())
         clearLastEntry { it.id in ids }
         clbDao.markAsDeleted(*ids.toIntArray())
+        if (pinned.isNotEmpty()) PinSync.unpinned(pinned, deleted = true)
         clbDao.realDelete()
         updateItemCount()
     }
 
     suspend fun delete(id: Int) {
+        val pinned = syncedTexts(id)
         clearLastEntry { it.id == id }
         clbDao.markAsDeleted(id)
         updateItemCount()
+        if (pinned.isNotEmpty()) PinSync.unpinned(pinned, deleted = true)
     }
 
     suspend fun deleteAll(skipPinned: Boolean = true): IntArray {
         clearLastEntry { !skipPinned || !it.pinned }
+        val pinned = if (skipPinned) emptyList() else pinnedForSync().map { it.text }
         val ids = if (skipPinned) {
             clbDao.findUnpinnedIds()
         } else {
@@ -215,12 +285,14 @@ object ClipboardManager : ClipboardManager.OnPrimaryClipChangedListener,
         }
         inBatches(ids) { clbDao.markAsDeleted(*it) }
         updateItemCount()
+        if (pinned.isNotEmpty()) PinSync.unpinned(pinned, deleted = true)
         return ids
     }
 
     suspend fun undoDelete(vararg ids: Int) {
         inBatches(ids) { clbDao.undoDelete(*it) }
         updateItemCount()
+        syncedTexts(*ids).let { if (it.isNotEmpty()) PinSync.pinned(it) }
     }
 
     suspend fun realDelete() {
@@ -235,9 +307,11 @@ object ClipboardManager : ClipboardManager.OnPrimaryClipChangedListener,
 
     suspend fun nukeTable() {
         withContext(coroutineContext) {
+            val pinned = pinnedForSync().map { it.text }
             lastEntry = null
             clbDb.clearAllTables()
             updateItemCount()
+            if (pinned.isNotEmpty()) PinSync.unpinned(pinned, deleted = true)
         }
     }
 

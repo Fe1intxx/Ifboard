@@ -74,6 +74,13 @@ abstract class PaddingPreferenceFragment : MyPreferenceFragment() {
         rv.overScrollMode = View.OVER_SCROLL_ALWAYS
         rv.addItemDecoration(WarmCardDecoration(rv, { activeHighlightKey }, { highlightProgress }))
 
+        // 横屏、平板：列表居中，不拉满整个屏幕
+        val maxWidth = WarmPaperUi.dp(rv.context, WarmPaperUi.LIST_MAX_WIDTH_DP)
+        rv.addOnLayoutChangeListener { _, left, _, right, _, _, _, _, _ ->
+            val edge = max(0, (right - left - maxWidth) / 2)
+            if (rv.paddingLeft != edge) rv.post { rv.setPadding(edge, rv.paddingTop, edge, rv.paddingBottom) }
+        }
+
         val baseBottom = WarmPaperUi.dp(rv.context, 20f)
         ViewCompat.setOnApplyWindowInsetsListener(rv) { _, windowInsets ->
             val nav = windowInsets.getInsets(WindowInsetsCompat.Type.navigationBars())
@@ -91,7 +98,8 @@ abstract class PaddingPreferenceFragment : MyPreferenceFragment() {
                 val extra = WarmPaperUi.dp(rv.context, 8f)
                 rv.topPadding = WarmPaperUi.dp(rv.context, 92f)
                 tb.setTag(R.id.ifb_toolbar_owner, this@PaddingPreferenceFragment)
-                val title = addLargeTitle(rv)
+                // 手机横屏太矮，不放大标题，只留顶栏上的小标题
+                val title = if (WarmPaperUi.isShort(rv.context)) null else addLargeTitle(rv)
                 val titleH = if (title == null) 0 else WarmPaperUi.dp(rv.context, LARGE_TITLE_DP)
                 var userScrolled = false
                 rv.addOnScrollListener(object : RecyclerView.OnScrollListener() {
@@ -102,7 +110,8 @@ abstract class PaddingPreferenceFragment : MyPreferenceFragment() {
                 val syncTop = {
                     val tbH = maxOf(tb.bottom, tb.height)
                     val targetTop = tbH + extra + titleH
-                    if (tbH > 0 && rv.paddingTop != targetTop) {
+                    // 顶栏排好时这一页可能已经退掉了（转屏时会这样），再去查路由会崩溃
+                    if (isAdded && tbH > 0 && rv.paddingTop != targetTop) {
                         rv.topPadding = targetTop
                         if (!userScrolled && activeHighlightKey == null && highlightTargetKey().isNullOrEmpty()) {
                             (rv.layoutManager as? LinearLayoutManager)
@@ -115,6 +124,7 @@ abstract class PaddingPreferenceFragment : MyPreferenceFragment() {
                     if (tb.getTag(R.id.ifb_toolbar_owner) !== this@PaddingPreferenceFragment) return
                     val scrolled = scrolledPx(rv)
                     title?.translationY = (tb.bottom - scrolled).toFloat()
+                    title?.translationX = rv.paddingLeft.toFloat()
                     title?.visibility = if (scrolled < titleH) View.VISIBLE else View.INVISIBLE
                     // 边滚边淡出，停在半路时不会剩下半截字
                     title?.alpha = (1 - scrolled / (titleH * 0.6f)).coerceIn(0f, 1f)
@@ -219,7 +229,7 @@ abstract class PaddingPreferenceFragment : MyPreferenceFragment() {
     }
 
     private fun maybeRunHighlight() {
-        if (appliedHighlight) return
+        if (appliedHighlight || !isAdded) return
         val targetKey = highlightTargetKey()?.takeIf { it.isNotEmpty() } ?: return
         val rv = listView ?: return
         val adapter = rv.adapter as? PreferenceGroupAdapter ?: return
@@ -485,8 +495,8 @@ abstract class PaddingPreferenceFragment : MyPreferenceFragment() {
             bottom: Float,
             dividers: List<Float>
         ) {
-            val left = side.toFloat()
-            val right = (parent.width - side).toFloat()
+            val left = (parent.paddingLeft + side).toFloat()
+            val right = (parent.width - parent.paddingRight - side).toFloat()
             rect.set(left, top, right, bottom)
             c.drawRoundRect(rect, radius, radius, fillPaint)
 

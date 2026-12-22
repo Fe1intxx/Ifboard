@@ -78,7 +78,12 @@ object ClipSync {
     /** 本机历史缓存总字节上限，避免连续复制大图/大文件时常驻数十 MB 堆内存 */
     private const val MAX_HISTORY_BYTES = 16L * 1024 * 1024
 
-    private class HistItem(val id: String, val mime: String, val ts: Long, val data: ByteArray, val file: String? = null)
+    private class HistItem(val id: String, val mime: String, val ts: Long, val data: ByteArray, val file: String? = null,
+        /** 只放进别的设备的剪贴板历史，不换掉它们剪贴板里的内容（截图） */
+        val hist: Boolean = false
+    ) {
+        val op get() = if (hist) "hist" else "clip"
+    }
 
     /** 本机最近复制的几条，经网盘中转时一并上传，电脑能补收离线期间的全部内容 */
     private val history = ArrayDeque<HistItem>()
@@ -135,8 +140,12 @@ object ClipSync {
         ClipRelay(
             scope,
             ::onRelayMessage,
-            { org.fcitx.fcitx5.android.ifboard.IfboardSync.onCloudFilesChanged(app) },
+            {
+                org.fcitx.fcitx5.android.ifboard.IfboardSync.onCloudFilesChanged(app)
+                PinSync.check(60_000L) // 旧版中转不分类别，固定条目变了也只说 "files"
+            },
             { scope.launch { cfXferPoll(force = true) } },
+            onPinsChanged = { PinSync.check() },
             onStateChanged = { connected, unexpected ->
                 if (connected) {
                     relayFailCount = 0
@@ -145,6 +154,7 @@ object ClipSync {
                     if (session == null) setStatus("已连接云中转")
                     scope.launch { cfXferPoll(force = true) }
                     scope.launch { cloudAccess()?.let { runCatching { syncCloudCards(it) } } }
+                    PinSync.check(5 * 60_000L)
                 } else if (unexpected && isEnabled() && relayWanted() && hasInternet()) {
                     // 中转意外断开（切网、服务抖动等）：指数退避重连，避免 3 秒无限重试风暴
                     scheduleRelayReconnect()
@@ -197,6 +207,12 @@ object ClipSync {
         @Volatile
         var alive = true
 
+        /** 对方认得「只进历史」的内容 / 对方的固定条目摘要（旧版没有） */
+        @Volatile
+        var peerHist = false
+        @Volatile
+        var peerPins: String? = null
+
         /** 最近一次收到电脑消息的时间：电脑每次心跳都会回应，太久没消息说明是「半开」的死连接 */
         @Volatile
         var lastRecvMs = System.currentTimeMillis()
@@ -218,6 +234,18 @@ object ClipSync {
 
     /** 刚从别的设备收到并写进剪贴板的内容 → 到什么时候为止不发回。连着收到几条时每条都要记住 */
     private val suppressed = ConcurrentHashMap<String, Long>()
+
+    /** 最近一次把别处的内容写进剪贴板的时刻 */
+    @Volatile
+    private var wroteAt = 0L
+
+    /** 现在剪贴板里的就是我们自己写的那条：有的系统很晚才通知「剪贴板变了」，不能只按时间窗防 */
+    private fun isOwnWrite(): Boolean {
+        if (wroteAt == 0L || Build.VERSION.SDK_INT < Build.VERSION_CODES.O) return false
+        val cm = app.getSystemService(Context.CLIPBOARD_SERVICE) as android.content.ClipboardManager
+        val at = runCatching { cm.primaryClipDescription?.timestamp }.getOrNull() ?: return false
+        return at in (wroteAt - 1_000L)..(wroteAt + 1_000L)
+    }
 
     private fun isSuppressed(hash: String): Boolean {
         val now = android.os.SystemClock.elapsedRealtime()
@@ -258,6 +286,7 @@ object ClipSync {
     /** 同步总开关或剪贴板同步开关变了：照现在的状态连上或断开 */
     fun applyEnabled() {
         val on = isEnabled()
+        org.fcitx.fcitx5.android.ifboard.Features.applyShareTarget()
         if (on) startBackgroundLoop() else stopBackgroundLoop()
         if (on) {
             setStatus("正在连接…")
@@ -343,6 +372,9 @@ object ClipSync {
         relayCloseJob?.cancel()
         relayCloseJob = null
         if (!isEnabled()) return
+        known() // 从现在开始记哪些送达过
+        PinSync.check(10 * 60_000L)
+        syncScreenshots()
         // 弹键盘时清零中转重连退避，立刻连接/补收；同网络下不清零 bgLanFails，避免在公司/公共 Wi-Fi 反复重置后台组播退避
         resetRelayBackoff()
         scope.launch {
@@ -483,32 +515,317 @@ object ClipSync {
     // ------------------------------------------------------------------ publish / receive
 
     private fun publish(mime: String, data: ByteArray, file: String? = null) {
-        val hash = if (file != null) hashOf("file", data) else hashOf(mime, data)
-        if (isSuppressed(hash)) return // 刚从电脑收到并写入的内容，不再发回
-        val id = hex(ClipSyncCrypto.randomBytes(8))
-        val ts = System.currentTimeMillis()
-        rememberSeen(id)
-        addHistory(HistItem(id, mime, ts, data, file))
-        noteClipTs(ts)
-        scope.launch {
-            // 局域网和云中转同时发，接收方按 id 去重
-            val viaRelay = async { relaySend(id, mime, ts, data, file) }
-            val s = ensureSession()
-            if (s != null && sendWithAck(s, clipMessage(s, id, mime, ts, data, file), id)) {
-                Timber.i("clip sync: sent via lan %s %dB", mime, data.size)
-                setStatus("已同步到 ${s.peerName}（局域网）")
-                if (!keyboardVisible) scheduleIdleClose()
-            } else if (viaRelay.await()) {
-                Timber.i("clip sync: sent via relay %s %dB", mime, data.size)
-                setStatus("已通过云中转同步")
-            } else if (SyncPlan.oneDriveOn()) {
-                Timber.i("clip sync: lan unavailable, cloud put %s %dB", mime, data.size)
-                cloudPutClip(id, mime, ts, data, file)
-            } else {
-                Timber.i("clip sync: lan unavailable, queue dav put %s %dB", mime, data.size)
-                scheduleDavPut(id, mime, ts, data, file)
+        if (isSuppressed(contentHash(mime, data, file)) || isOwnWrite()) return // 刚从别处收到并写入的内容，不再发回
+        val item = newItem(mime, data, file)
+        scope.launch { deliver(item) }
+    }
+
+    private fun contentHash(mime: String, data: ByteArray, file: String?) =
+        if (file != null) hashOf("file", data) else hashOf(mime, data)
+
+    private fun newItem(mime: String, data: ByteArray, file: String? = null, hist: Boolean = false): HistItem {
+        val item = HistItem(hex(ClipSyncCrypto.randomBytes(8)), mime, System.currentTimeMillis(), data, file, hist)
+        rememberSeen(item.id)
+        addHistory(item)
+        if (!hist) noteClipTs(item.ts)
+        return item
+    }
+
+    /** 发给别的设备；返回经哪里送出去的，都不行时返回 null */
+    private suspend fun deliver(item: HistItem): String? = deliverOnce(item)?.also {
+        // WebDAV 只是排上队，真传上去了才算（见 scheduleDavPut）
+        if (it != VIA_DAV) markKnown(item)
+    }
+
+    private const val VIA_DAV = "WebDAV"
+
+    private fun markKnown(item: HistItem) {
+        if (!item.hist) markKnown(contentHash(item.mime, item.data, item.file))
+    }
+
+    private suspend fun deliverOnce(item: HistItem): String? {
+        val what = if (item.hist) "截图" else ""
+        // 局域网和云中转同时发，接收方按 id 去重
+        val viaRelay = scope.async { relaySend(item) }
+        val s = ensureSession()
+        // 旧版电脑不认「只进历史」的内容，也不会回执
+        if (s != null && (!item.hist || s.peerHist) && sendWithAck(s, clipMessage(s, item), item.id)) {
+            Timber.i("clip sync: sent via lan %s %dB", item.mime, item.data.size)
+            setStatus("${what}已同步到 ${s.peerName}（局域网）")
+            relaySendShrunk(item) // 不在同一个 Wi-Fi 的设备也能收到大图
+            if (!keyboardVisible) scheduleIdleClose()
+            return s.peerName
+        }
+        if (viaRelay.await() || relaySendShrunk(item)) {
+            Timber.i("clip sync: sent via relay %s %dB", item.mime, item.data.size)
+            setStatus("${what}已通过云中转同步")
+            return "云中转"
+        }
+        if (item.hist && s != null && s.alive) return null
+        if (!hasInternet()) {
+            setStatus("没有网络，${what.ifEmpty { "刚才复制的" }}还没同步")
+            return null
+        }
+        if (SyncPlan.oneDriveOn()) {
+            Timber.i("clip sync: lan unavailable, cloud put %s %dB", item.mime, item.data.size)
+            return if (cloudPutClip(item)) "OneDrive" else null
+        }
+        Timber.i("clip sync: lan unavailable, queue dav put %s %dB", item.mime, item.data.size)
+        scheduleDavPut(item)
+        return if (creds() != null) VIA_DAV else null
+    }
+
+    // ------------------------------------------------------------------ 截图
+
+    const val PREF_SHOTS = "ifb_sync_shots"
+    private const val PREF_SHOT_TS = "ifb_clip_shot_ts"
+    private val shotMutex = Mutex()
+
+    private fun shotsOn() = isEnabled() && org.fcitx.fcitx5.android.ifboard.Features.clipSyncAvailable &&
+        sp.getBoolean(PREF_SHOTS, true)
+
+    /** 把还没发过的新截图（最近 30 分钟内）发给别的设备：进它们的剪贴板历史，不动正在用的剪贴板 */
+    fun syncScreenshots() {
+        if (shotsOn()) scope.launch { sendScreenshots() }
+    }
+
+    /** @return 送出去几张 */
+    private suspend fun sendScreenshots(): Int {
+        if (!shotsOn()) return 0
+        var sent = 0
+        shotMutex.withLock {
+            val now = System.currentTimeMillis()
+            // 第一次用只从现在开始，不把以前的截图翻出来发
+            val last = sp.getLong(PREF_SHOT_TS, now - 90_000L)
+            if (!sp.contains(PREF_SHOT_TS)) sp.edit().putLong(PREF_SHOT_TS, last).apply()
+            val shots = org.fcitx.fcitx5.android.input.clipboard.ClipboardImages
+                .screenshotsSince(app, maxOf(last, now - FRESH_MS), 5)
+            for (shot in shots) {
+                val bytes = readUri(shot.uri)
+                if (bytes != null) {
+                    val item = newItem(shot.mime, bytes, hist = true)
+                    if (deliver(item) == null) {
+                        // 一台设备都没连上：留着下次再发，历史里不占位置
+                        synchronized(history) { history.remove(item) }
+                        break
+                    }
+                }
+                sp.edit().putLong(PREF_SHOT_TS, shot.timestamp).apply()
+                if (bytes != null) sent++
             }
         }
+        return sent
+    }
+
+    /** 读出内容；太大或读不了返回 null */
+    private fun readUri(uri: Uri): ByteArray? = runCatching {
+        app.contentResolver.openInputStream(uri)?.use { input ->
+            val buf = java.io.ByteArrayOutputStream()
+            val chunk = ByteArray(64 * 1024)
+            while (true) {
+                val n = input.read(chunk)
+                if (n <= 0) break
+                if (buf.size() + n > MAX_LAN_ITEM) return@use null
+                buf.write(chunk, 0, n)
+            }
+            buf.toByteArray().takeIf { it.isNotEmpty() }
+        }
+    }.getOrNull()
+
+    // ------------------------------------------------------------------ 控制中心的「同步剪贴板」
+
+    private class LocalClip(val mime: String, val data: ByteArray, val file: String?, val copiedAt: Long)
+
+    /** 现在剪贴板里的内容；空的、读不到或太大时返回 null */
+    private fun readLocalClip(): LocalClip? {
+        val cm = app.getSystemService(Context.CLIPBOARD_SERVICE) as android.content.ClipboardManager
+        val clip = runCatching { cm.primaryClip }.getOrNull()?.takeIf { it.itemCount > 0 } ?: return null
+        val at = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) clip.description.timestamp else System.currentTimeMillis()
+        val first = clip.getItemAt(0)
+        first.text?.toString()?.takeIf { it.isNotEmpty() }?.let {
+            val b = it.toByteArray(Charsets.UTF_8)
+            return if (b.size <= MAX_LAN_ITEM) LocalClip("text/plain", b, null, at) else null
+        }
+        val uri = first.uri?.takeIf { it.scheme == "content" } ?: return null
+        val mime = app.contentResolver.getType(uri) ?: "application/octet-stream"
+        val name = if (mime.startsWith("image/")) null else safeFileName(runCatching {
+            app.contentResolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)?.use { c ->
+                if (c.moveToFirst()) c.getString(0) else null
+            }
+        }.getOrNull() ?: "file")
+        return LocalClip(mime, readUri(uri) ?: return null, name, at)
+    }
+
+    /** 手动取内容时，把各条通道送来的先攒着，比过以后再决定要哪些 */
+    private class Fetch(val got: ArrayList<Pair<ClipMessage, String>> = ArrayList()) {
+        @Volatile var fromLan = false
+        @Volatile var lastAt = 0L
+    }
+
+    @Volatile
+    private var fetch: Fetch? = null
+
+    private fun collect(m: ClipMessage, via: String): Boolean {
+        val f = fetch ?: return false
+        if (m.op != "clip" || m.str("from") == deviceId()) return false
+        synchronized(f) { f.got += m to via }
+        f.lastAt = android.os.SystemClock.elapsedRealtime()
+        if (via == "局域网") f.fromLan = true
+        return true
+    }
+
+    /** 别的设备最近复制的内容，从旧到新；一台都没连上时返回 null */
+    private suspend fun fetchRecent(): List<Pair<ClipMessage, String>>? {
+        lastLanFailMs = 0L
+        bgLanFails = 0
+        resetRelayBackoff()
+        val f = Fetch()
+        fetch = f
+        val reached: Boolean
+        try {
+            val lan = scope.async {
+                val s = ensureSession()
+                s != null && s.ver >= 2 && send(s, ClipMessage.of("syncreq", "s" to s.s, "c" to s.c, "last" to "", "latest" to 1))
+            }
+            val up = cloudAccess() != null && if (relay.isConnected) {
+                relay.syncOrReconnect()
+                true
+            } else ensureRelay() && relay.awaitOpen()
+            val asked = lan.await()
+            val begin = android.os.SystemClock.elapsedRealtime()
+            while (true) {
+                val now = android.os.SystemClock.elapsedRealtime()
+                val waited = now - begin
+                if (waited > 4_000L) break
+                // 一次可能来好几条，最后一条到了稍等一下
+                if (now - f.lastAt > 300L && (!up || !relay.isReplaying) && (!asked || f.fromLan || waited > 1_200L)) break
+                delay(80)
+            }
+            if (!up && !asked) pullDav(force = true)
+            // 中转没有应答，多半是连接已经断了
+            reached = (up && !relay.isReplaying) || asked || (hasInternet() && (SyncPlan.oneDriveOn() || creds() != null))
+        } finally {
+            fetch = null
+        }
+        return if (!reached) null
+        else synchronized(f) { f.got.distinctBy { it.first.str("id") }.sortedBy { it.first.long("ts") } }
+    }
+
+    // 送达过或收到过的内容（哈希前 16 位），用来判断还有什么没同步
+    private const val PREF_KNOWN = "ifb_clip_known"
+    /** 从什么时候开始记的：更早复制的不知道送没送过，不翻出来发 */
+    private const val PREF_KNOWN_SINCE = "ifb_clip_known_since"
+    private const val KNOWN_SIZE = 80
+    private const val MANUAL_WINDOW_MS = 24 * 60 * 60_000L
+
+    private fun known(): Set<String> {
+        if (!sp.contains(PREF_KNOWN_SINCE)) sp.edit().putLong(PREF_KNOWN_SINCE, System.currentTimeMillis()).apply()
+        return sp.getString(PREF_KNOWN, null)?.split(',')?.toHashSet() ?: emptySet()
+    }
+
+    @Synchronized
+    private fun markKnown(vararg hashes: String) {
+        known()
+        val old = sp.getString(PREF_KNOWN, null)?.split(',').orEmpty()
+        val add = hashes.map { it.take(16) }.distinct()
+        sp.edit().putString(PREF_KNOWN, ((old - add.toSet()) + add).takeLast(KNOWN_SIZE).joinToString(",")).apply()
+    }
+
+    private fun hashOfRemote(m: ClipMessage) =
+        contentHash(m.str("mime") ?: "text/plain", m.body, m.str("file")).take(16)
+
+    private val clips get() = org.fcitx.fcitx5.android.data.clipboard.ClipboardManager
+
+    /** 只放进剪贴板历史，不换掉正在用的那条 */
+    private suspend fun storeQuietly(m: ClipMessage) {
+        val id = m.str("id") ?: return
+        val mime = m.str("mime") ?: "text/plain"
+        rememberSeen(id)
+        val file = m.str("file")?.let { safeFileName(it) }
+        runCatching {
+            when {
+                file != null -> saveFile(id, file, mime, m.body)
+                mime.startsWith("image/") -> keepImage(m, id, mime)
+                else -> clips.addText(String(m.body, Charsets.UTF_8), m.long("ts"))
+            }
+            markKnown(hashOfRemote(m))
+        }.onFailure { Timber.w(it, "clip sync: store failed") }
+    }
+
+    /**
+     * 检查还有什么没同步：别处有、这边没有的收过来，这边有、没传出去的传过去。
+     * 完了以后每台设备剪贴板里都是最新的那条，其余的在历史里。
+     * @return 给用户看的结果
+     */
+    suspend fun syncClipboard(): String = kotlinx.coroutines.withContext(Dispatchers.IO) {
+        PinSync.check()
+        val since = maxOf(System.currentTimeMillis() - MANUAL_WINDOW_MS, sp.getLong(PREF_KNOWN_SINCE, System.currentTimeMillis()))
+        val got = fetchRecent() ?: return@withContext if (hasInternet()) "没连上其他设备" else "现在没有网络"
+        val shots = sendScreenshots()
+
+        val clip = readLocalClip()?.let { c ->
+            if (c.mime == "text/plain" && c.file == null)
+                LocalClip(c.mime, clips.cleaned(String(c.data, Charsets.UTF_8)).toByteArray(Charsets.UTF_8), null, c.copiedAt)
+            else c
+        }
+        val clipHash = clip?.let { contentHash(it.mime, it.data, it.file).take(16) }
+        // 从别处收来的内容按它原来的时间算，不然总显得比别的设备新
+        val applied = sp.getString(PREF_APPLIED, null)?.split('|')
+        val clipAt = if (clipHash != null && applied?.getOrNull(0)?.take(16) == clipHash) {
+            markKnown(clipHash)
+            applied.getOrNull(1)?.toLongOrNull() ?: 0L
+        } else clip?.copiedAt ?: 0L
+
+        val texts = clips.recentTexts(since, HISTORY_SIZE).map { e ->
+            LocalClip("text/plain", e.text.toByteArray(Charsets.UTF_8), null, e.timestamp)
+        }.filter { it.data.size <= MAX_LAN_ITEM }
+        val local = texts + listOfNotNull(clip)
+        val plan = ClipDiff.plan(
+            remote = got.map { ClipDiff.Entry(hashOfRemote(it.first), it.first.long("ts")) },
+            local = local.map {
+                val h = contentHash(it.mime, it.data, it.file).take(16)
+                ClipDiff.Entry(h, if (h == clipHash) clipAt else it.copiedAt)
+            },
+            clip = clipHash?.let { ClipDiff.Entry(it, clipAt) },
+            known = known()
+        )
+
+        for ((n, i) in plan.pull.withIndex()) {
+            val (m, via) = got[i]
+            if (plan.useRemote && n == plan.pull.lastIndex) applyRemote(m, via, force = true) else storeQuietly(m)
+        }
+        val pushed = plan.push.map { i ->
+            val item = newItem(local[i].mime, local[i].data, local[i].file)
+            deliver(item).also { delay(250) } to item
+        }
+        if (pushed.any { it.first == VIA_DAV }) davPutJob?.join()
+        val done = known()
+        val sent = pushed.count { (_, it) -> contentHash(it.mime, it.data, it.file).take(16) in done }
+        // 刚才传的都比别处最新的那条旧：把最新的再放回去，免得别的设备停在旧内容上
+        if (sent > 0 && plan.useRemote) got[plan.pull.last()].first.let { m ->
+            deliver(newItem(m.str("mime") ?: "text/plain", m.body, m.str("file")))
+        }
+        val total = sent + shots
+        when {
+            plan.push.isNotEmpty() && total == 0 && plan.pull.isEmpty() -> "没连上其他设备"
+            clip == null && total == 0 && plan.pull.isEmpty() && !org.fcitx.fcitx5.android.utils.InputMethodUtil.isSelected() ->
+                "把 Ifboard 设为当前输入法后才能读剪贴板"
+            else -> ClipDiff.summary(plan.pull.size, total)
+        }
+    }
+
+    /** 最近一次从别的设备收来的内容：「哈希|它的时间」 */
+    private const val PREF_APPLIED = "ifb_clip_applied"
+
+    // ------------------------------------------------------------------ 固定条目
+
+    internal fun pinKey(): ByteArray? = keys()?.enc
+
+    /** 固定条目变了：连着（或连得上）电脑就直接发过去，由电脑转给同一网络里的其他设备 */
+    internal suspend fun sendPins(json: ByteArray) {
+        val s = ensureSession() ?: return
+        if (s.peerPins != null) send(s, ClipMessage.of("pins", "s" to s.s, "c" to s.c, body = json))
+        if (!keyboardVisible) scheduleIdleClose()
     }
 
     /** 发送并等待对方回执；超时视为连接已死（例如刚从 Wi-Fi 切到流量），断开以便改走网盘 */
@@ -526,19 +843,28 @@ object ClipSync {
         }
     }
 
-    private fun applyRemote(m: ClipMessage, via: String) {
+    private fun applyRemote(m: ClipMessage, via: String, force: Boolean = false) {
         if (!org.fcitx.fcitx5.android.ifboard.Features.clipboardAvailable) return
         val id = m.str("id") ?: return
         val mime = m.str("mime") ?: "text/plain"
         val body = m.body
         if (body.isEmpty() || body.size > MAX_LAN_ITEM) return
-        if (!rememberSeen(id)) return
+        if (!rememberSeen(id) && !force) return
+        if (m.op == "hist") {
+            applyScreenshot(m, id, mime, via)
+            return
+        }
         noteClipTs(m.long("ts"))
         val from = m.str("from")
         if (from != null && from != deviceId()) sp.edit().putString(PREF_LAST_PC, id).apply()
         val name = m.str("name") ?: "电脑"
         val file = m.str("file")?.let { safeFileName(it) }
-        val hash = if (file != null) hashOf("file", body) else hashOf(mime, body)
+        val hash = contentHash(mime, body, file)
+        sp.edit().putString(PREF_APPLIED, "$hash|${m.long("ts")}").apply()
+        if (file == null && !mime.startsWith("image/")) {
+            // 存进历史时可能去掉了网址里的跟踪参数，两种写法都算收过
+            markKnown(hash, contentHash(mime, clips.cleaned(String(body, Charsets.UTF_8)).toByteArray(Charsets.UTF_8), null))
+        } else markKnown(hash)
         val clip: ClipData = if (file != null) {
             val uri = runCatching { saveFile(id, file, mime, body) }.getOrElse {
                 Timber.w(it, "clip sync: save file failed"); return
@@ -558,6 +884,7 @@ object ClipSync {
                 suppressed[hash] = android.os.SystemClock.elapsedRealtime() + 10_000L
                 val cm = app.getSystemService(Context.CLIPBOARD_SERVICE) as android.content.ClipboardManager
                 cm.setPrimaryClip(clip)
+                wroteAt = System.currentTimeMillis()
                 Timber.i("clip sync: applied %s %dB via %s", mime, body.size, via)
                 val kind = when {
                     file != null -> "文件 $file（已存到 下载/Ifboard）"
@@ -567,6 +894,21 @@ object ClipSync {
                 setStatus("已收到 $name 的$kind（$via）")
             }.onFailure { Timber.w(it, "clip sync: setPrimaryClip failed") }
         }
+    }
+
+    private fun keepImage(m: ClipMessage, id: String, mime: String) {
+        val f = imageFile("shot_", id, mime)
+        f.writeBytes(m.body)
+        f.setLastModified(m.long("ts").takeIf { it > 0 } ?: System.currentTimeMillis())
+    }
+
+    /** 别的手机的截图：只放进剪贴板面板的图片里 */
+    private fun applyScreenshot(m: ClipMessage, id: String, mime: String, via: String) {
+        if (!sp.getBoolean(PREF_SHOTS, true) || !mime.startsWith("image/")) return
+        runCatching {
+            keepImage(m, id, mime)
+            setStatus("已收到 ${m.str("name") ?: "其他设备"} 的截图（$via）")
+        }.onFailure { Timber.w(it, "clip sync: save screenshot failed") }
     }
 
     /**
@@ -600,13 +942,17 @@ object ClipSync {
     }
 
     private fun saveImage(id: String, mime: String, body: ByteArray): Uri {
-        val dir = File(app.cacheDir, "clip_images").apply { mkdirs() }
-        val expire = System.currentTimeMillis() - 24L * 60 * 60 * 1000
-        dir.listFiles()?.forEach { if (it.name.startsWith("sync_") && it.lastModified() < expire) it.delete() }
-        val ext = MimeTypeMap.getSingleton().getExtensionFromMimeType(mime) ?: "png"
-        val file = File(dir, "sync_$id.$ext")
+        val file = imageFile("sync_", id, mime)
         file.writeBytes(body)
         return FileProvider.getUriForFile(app, "${app.packageName}.clipimage", file)
+    }
+
+    private fun imageFile(prefix: String, id: String, mime: String): File {
+        val dir = File(app.cacheDir, "clip_images").apply { mkdirs() }
+        val expire = System.currentTimeMillis() - 24L * 60 * 60 * 1000
+        dir.listFiles()?.forEach { if (it.name.startsWith(prefix) && it.lastModified() < expire) it.delete() }
+        val ext = MimeTypeMap.getSingleton().getExtensionFromMimeType(mime) ?: "png"
+        return File(dir, "$prefix${id.filter { it.isLetterOrDigit() }}.$ext")
     }
 
     // ------------------------------------------------------------------ Cloudflare 中转
@@ -685,23 +1031,50 @@ object ClipSync {
         }
     }
 
-    private suspend fun relaySend(id: String, mime: String, ts: Long, data: ByteArray, file: String?): Boolean {
-        if (data.size > ClipRelay.MAX_MSG - 4096) return false // 留出信封开销；大内容走局域网或网盘
+    private const val RELAY_ITEM_MAX = ClipRelay.MAX_MSG - 4096
+
+    /** 中转替每台设备留着最后一条，给晚点上线的设备。截图发完要把文字补回去，不然文字就被挤掉了 */
+    @Volatile
+    private var lastRelayText: HistItem? = null
+
+    /** 装不进中转的图片压小了再发；不是图片、压不下来或没设中转返回 false */
+    private suspend fun relaySendShrunk(item: HistItem): Boolean {
+        if (item.file != null || !item.mime.startsWith("image/") || item.data.size <= RELAY_ITEM_MAX) return false
+        if (relayUrl() == null) return false
+        val small = shrinkImage(item.data, RELAY_ITEM_MAX) ?: return false
+        return relaySend(HistItem(item.id, "image/jpeg", item.ts, small, null, item.hist))
+    }
+
+    private suspend fun relaySend(item: HistItem): Boolean {
+        val ok = relaySendOne(item)
+        if (!ok) return false
+        if (!item.hist) lastRelayText = item.takeIf { it.data.size <= 64 * 1024 }
+        else lastRelayText?.takeIf { System.currentTimeMillis() - it.ts < FRESH_MS }?.let { relaySendOne(it) }
+        return true
+    }
+
+    private suspend fun relaySendOne(item: HistItem): Boolean {
+        if (item.data.size > RELAY_ITEM_MAX) return false // 留出信封开销；大内容走局域网或网盘
         if (!ensureRelay() || !relay.awaitOpen()) return false
         val k = keys() ?: return false
         val m = ClipMessage.of(
-            "clip", "id" to id, "mime" to mime, "ts" to ts, "from" to deviceId(), "name" to deviceLabel(),
-            "file" to file, body = data
+            item.op, "id" to item.id, "mime" to item.mime, "ts" to item.ts, "from" to deviceId(), "name" to deviceLabel(),
+            "file" to item.file, body = item.data
         )
         return relay.send(ClipSyncCrypto.seal(k.enc, m.encode()))
     }
 
+    /** clip = 放进剪贴板；hist = 只进剪贴板历史（旧版不认，会直接忽略） */
+    private val CLIP_OPS = setOf("clip", "hist")
+
     private fun onRelayMessage(bytes: ByteArray, replay: Boolean) {
         val k = keys() ?: return
         val m = ClipSyncCrypto.open(k.enc, bytes)?.let { ClipMessage.decode(it) } ?: return
-        if (m.op != "clip" || m.str("from") == deviceId()) return
+        if (m.op !in CLIP_OPS || m.str("from") == deviceId()) return
+        if (collect(m, "云中转")) return
         val ts = m.long("ts")
         if (System.currentTimeMillis() - ts > FRESH_MS) return
+        if (m.op == "hist") return applyRemote(m, "云中转")
         // 刚连上时补发的是各设备的「最后一条」：比本机剪贴板旧就不要盖掉
         if (replay && ts <= sp.getLong(PREF_LAST_CLIP_TS, 0L)) {
             m.str("id")?.let { rememberSeen(it) }
@@ -881,6 +1254,8 @@ object ClipSync {
             val s = hello.str("s")
             if (hello.op != "hello" || s.isNullOrEmpty()) return null.also { socket.close() }
             val c = Base64.getEncoder().encodeToString(ClipSyncCrypto.randomBytes(16))
+            // 固定条目的摘要：和对方不同才互发整份
+            val pins = if (PinSync.on) kotlinx.coroutines.runBlocking { PinSync.digest() } else null
             writeMsg(
                 output, ch, ClipMessage.of(
                     "hello", "s" to s, "c" to c, "from" to deviceId(), "name" to deviceLabel(),
@@ -888,16 +1263,23 @@ object ClipSync {
                     // 声明支持主动收发文件（旧版不带，电脑就不会给它发文件）
                     "xfer" to 1,
                     "plat" to "android",
-                    "ver" to 3
+                    "ver" to 3,
+                    "hist" to 1,
+                    "pins" to pins
                 )
             )
             socket.soTimeout = 0
             val session = Session(socket, input, output, s, c, hello.str("name") ?: "电脑", hello.str("from").orEmpty(), hello.long("ver").toInt(), ch)
+            session.peerHist = hello.long("hist") >= 1
+            session.peerPins = hello.str("pins")
             this.session = session
             pcTooOld = false
             setStatus("已连接 ${session.peerName}（局域网）")
             startReader(session)
             startKeepAlive(session)
+            if (pins != null && session.peerPins != null && session.peerPins != pins) scope.launch {
+                send(session, ClipMessage.of("pins", "s" to s, "c" to c, body = PinSync.encoded()))
+            }
             return session
         } catch (e: Exception) {
             runCatching { socket.close() }
@@ -948,10 +1330,11 @@ object ClipSync {
                 if (m.str("s") != s.s || m.str("c") != s.c) break // 会话随机数不符：拒绝（防重放）
                 s.lastRecvMs = System.currentTimeMillis()
                 when (m.op) {
-                    "clip" -> {
+                    "clip", "hist" -> {
                         m.str("id")?.let { send(s, ClipMessage.of("ack", "s" to s.s, "c" to s.c, "id" to it)) }
-                        applyRemote(m, "局域网")
+                        if (!collect(m, "局域网")) applyRemote(m, "局域网")
                     }
+                    "pins" -> if (PinSync.on) PinDoc.decode(m.body)?.let { PinSync.merge(it) }
                     "ack" -> m.str("id")?.let { pendingAcks[it]?.complete(Unit) }
                     "peers" -> onPeers(s, m.body)
                     "syncreq" -> resendRecent(s)
@@ -987,9 +1370,9 @@ object ClipSync {
         }
     }
 
-    private fun clipMessage(s: Session, id: String, mime: String, ts: Long, data: ByteArray, file: String? = null) = ClipMessage.of(
-        "clip", "s" to s.s, "c" to s.c, "id" to id, "mime" to mime, "ts" to ts,
-        "from" to deviceId(), "name" to deviceLabel(), "file" to file, body = data
+    private fun clipMessage(s: Session, it: HistItem) = ClipMessage.of(
+        it.op, "s" to s.s, "c" to s.c, "id" to it.id, "mime" to it.mime, "ts" to it.ts,
+        "from" to deviceId(), "name" to deviceLabel(), "file" to it.file, body = it.data
     )
 
     private fun dropSession(s: Session, byUser: Boolean = false) {
@@ -1207,7 +1590,7 @@ object ClipSync {
     }
 
     /** 超过网盘上限的图片：逐步缩小尺寸、降低 JPEG 质量，直到不超过上限 */
-    private fun shrinkImage(data: ByteArray): ByteArray? = runCatching {
+    private fun shrinkImage(data: ByteArray, limit: Int = MAX_DAV_ITEM): ByteArray? = runCatching {
         val src = android.graphics.BitmapFactory.decodeByteArray(data, 0, data.size) ?: return null
         try {
             for ((scale, quality) in listOf(1.0f to 90, 1.0f to 80, 0.75f to 80, 0.5f to 80, 0.35f to 75)) {
@@ -1217,7 +1600,7 @@ object ClipSync {
                 val out = java.io.ByteArrayOutputStream()
                 bmp.compress(android.graphics.Bitmap.CompressFormat.JPEG, quality, out)
                 if (bmp !== src) bmp.recycle()
-                if (out.size() <= MAX_DAV_ITEM) return out.toByteArray()
+                if (out.size() <= limit) return out.toByteArray()
             }
             null
         } finally {
@@ -1225,8 +1608,12 @@ object ClipSync {
         }
     }.getOrNull()
 
-    private fun scheduleDavPut(id: String, mime: String, ts: Long, data: ByteArray, file: String? = null) {
+    private fun scheduleDavPut(item: HistItem) {
         val c = creds() ?: return
+        val id = item.id
+        val mime = item.mime
+        val data = item.data
+        val file = item.file
         var mimeOut = mime
         var dataOut = data
         if (dataOut.size > MAX_DAV_ITEM && file == null && mime.startsWith("image/")) {
@@ -1246,13 +1633,13 @@ object ClipSync {
                 pruneExpiredHistoryLocked(cutoff)
                 history.filter { it.id != id && it.ts >= cutoff && it.data.size <= MAX_DAV_ITEM }
             }.toMutableList()
-            recent += HistItem(id, mimeOut, ts, dataOut, file)
+            recent += HistItem(id, mimeOut, item.ts, dataOut, file, item.hist)
             while (recent.size > 1 && recent.sumOf { it.data.size.toLong() } > MAX_DAV_ITEM) recent.removeAt(0)
             val m = ClipMessage.of(
                 "batch", "ts" to System.currentTimeMillis(), "from" to deviceId(), "n" to recent.size,
                 body = ClipMessage.encodeBatch(recent.map {
                     ClipMessage.of(
-                        "clip", "id" to it.id, "mime" to it.mime, "ts" to it.ts, "from" to deviceId(), "name" to deviceLabel(),
+                        it.op, "id" to it.id, "mime" to it.mime, "ts" to it.ts, "from" to deviceId(), "name" to deviceLabel(),
                         "file" to it.file, body = it.data
                     )
                 })
@@ -1263,6 +1650,8 @@ object ClipSync {
                     val dav = IfboardSync.Dav(c.url, c.user, c.pass)
                     putWithFallback(dav, c, "clip-${deviceId()}.dat", sealed)
                     Timber.i("clip sync: dav put ok %s %dB", mimeOut, dataOut.size)
+                    markKnown(item)
+                    recent.forEach { markKnown(it) }
                     setStatus("已通过 WebDAV 同步（未找到电脑）")
                 }.onFailure {
                     Timber.w(it, "clip sync: dav put failed")
@@ -1302,7 +1691,7 @@ object ClipSync {
                         else -> emptyList()
                     }
                     for (it in items) {
-                        if (it.op != "clip") continue
+                        if (it.op !in CLIP_OPS || collect(it, "WebDAV")) continue
                         if (now - it.long("ts") > FRESH_MS) continue // 太久以前的复制不再写进剪贴板
                         applyRemote(it, "WebDAV")
                         delay(150) // 逐条写入，让剪贴板历史都记下
@@ -1947,20 +2336,19 @@ object ClipSync {
 
     private fun eventName(ts: Long, from: String, id: String) = "%014d_%s_%s.ifb".format(ts, from, id)
 
-    private fun cloudPutClip(id: String, mime: String, ts: Long, data: ByteArray, file: String?) {
-        scope.launch {
-            val keys = keys() ?: return@launch
-            runCatching {
-                val m = ClipMessage.of(
-                    "clip", "id" to id, "mime" to mime, "ts" to ts, "from" to deviceId(), "name" to myName(), "file" to file, body = data
-                )
-                CloudDrive.upload("ev/" + eventName(System.currentTimeMillis(), deviceId(), id), ClipSyncCrypto.seal(keys.enc, m.encode()))
-                setStatus("已经 OneDrive 同步（不在电脑的局域网）")
-            }.onFailure {
-                Timber.w(it, "clip sync: cloud put failed")
-                setStatus("OneDrive 同步失败：${it.message}")
-            }
-        }
+    private suspend fun cloudPutClip(item: HistItem): Boolean {
+        val keys = keys() ?: return false
+        return runCatching {
+            val m = ClipMessage.of(
+                item.op, "id" to item.id, "mime" to item.mime, "ts" to item.ts, "from" to deviceId(), "name" to myName(),
+                "file" to item.file, body = item.data
+            )
+            CloudDrive.upload("ev/" + eventName(System.currentTimeMillis(), deviceId(), item.id), ClipSyncCrypto.seal(keys.enc, m.encode()))
+            setStatus("已经 OneDrive 同步（不在电脑的局域网）")
+        }.onFailure {
+            Timber.w(it, "clip sync: cloud put failed")
+            setStatus("OneDrive 同步失败：${it.message}")
+        }.isSuccess
     }
 
     /** 检查 OneDrive 上别的设备写的事件（剪贴板 30 分钟内的写进剪贴板；发给本机的文件下载） */
@@ -1995,8 +2383,8 @@ object ClipSync {
                     continue
                 } ?: continue
                 when {
-                    m.op == "clip" && fresh -> {
-                        applyRemote(m, "OneDrive")
+                    m.op in CLIP_OPS && fresh -> {
+                        if (!collect(m, "OneDrive")) applyRemote(m, "OneDrive")
                         delay(150)
                     }
                     m.op == "file" && m.str("to") == me && org.fcitx.fcitx5.android.ifboard.Features.transferEnabled ->
@@ -2411,7 +2799,9 @@ object ClipSync {
             history.filter { it.ts >= cutoff }
         }
         for (it in items) {
-            if (!send(s, clipMessage(s, it.id, it.mime, it.ts, it.data, it.file))) break
+            if (it.hist && !s.peerHist) continue
+            if (!send(s, clipMessage(s, it))) break
+            markKnown(it)
             delay(60)
         }
         Timber.i("clip sync: resent %d recent item(s) on request", items.size)
@@ -2426,6 +2816,8 @@ object ClipSync {
         lastLanFailMs = 0L
         bgLanFails = 0
         resetRelayBackoff()
+        PinSync.check()
+        syncScreenshots()
         val s = ensureSession()
         if (s != null) {
             resendRecent(s)

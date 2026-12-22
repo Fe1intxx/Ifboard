@@ -12,6 +12,7 @@ import org.fcitx.fcitx5.android.FcitxApplication
 import org.fcitx.fcitx5.android.data.prefs.AppPrefs
 import org.fcitx.fcitx5.android.ifboard.clipsync.ClipSync
 import org.fcitx.fcitx5.android.ifboard.clipsync.FileSendActivity
+import org.fcitx.fcitx5.android.ifboard.clipsync.ClipSyncTile
 import org.fcitx.fcitx5.android.ifboard.clipsync.ReceiveTileService
 
 object Features {
@@ -45,12 +46,17 @@ object Features {
 
     val dictSyncAvailable: Boolean get() = syncEnabled && IfboardSync.configured(app)
 
-    /** 系统分享菜单里的「Ifboard 传输」和下拉栏的「传输文件」磁贴跟着开关和配对状态走 */
+    /** 系统分享菜单里的「Ifboard 传输」和下拉栏的「传输文件」、剪贴板磁贴跟着开关和配对状态走 */
     fun applyShareTarget() {
-        val want = if (transferAvailable) PackageManager.COMPONENT_ENABLED_STATE_ENABLED
-        else PackageManager.COMPONENT_ENABLED_STATE_DISABLED
+        val transfer = transferAvailable
+        val clip = clipSyncAvailable && ClipSync.isEnabled()
         val pm = app.packageManager
-        for (cls in listOf(FileSendActivity::class.java, ReceiveTileService::class.java)) {
+        for ((cls, on) in listOf(
+            FileSendActivity::class.java to transfer, ReceiveTileService::class.java to transfer,
+            ClipSyncTile::class.java to clip
+        )) {
+            val want = if (on) PackageManager.COMPONENT_ENABLED_STATE_ENABLED
+            else PackageManager.COMPONENT_ENABLED_STATE_DISABLED
             val name = ComponentName(app, cls)
             if (pm.getComponentEnabledSetting(name) != want) {
                 pm.setComponentEnabledSetting(name, want, PackageManager.DONT_KILL_APP)

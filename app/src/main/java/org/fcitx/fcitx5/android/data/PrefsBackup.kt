@@ -20,7 +20,7 @@ object PrefsBackup {
         "ifb_webdav_password", "ifb_webdav_password_enc",
         "ifb_od_refresh", "ifb_od_account", "ifb_od_cid_used",
         "ifb_webdav_last", "ifb_sync_last_via", "ifb_sync_last_backup", "ifb_cf_store_migrated",
-        "ifb_device_type", "ifb_tablet_split", "ifb_glide_default", "ifb_glide_auto"
+        "ifb_device_type", "ifb_tablet_split", "ifb_landscape_split", "ifb_glide_default", "ifb_glide_auto"
     )
 
     /** 用哪种方式同步、地址和账号：要和本机的配对、密码对得上，所以是一整组 */

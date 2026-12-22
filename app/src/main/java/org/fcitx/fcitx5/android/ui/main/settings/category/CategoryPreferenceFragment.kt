@@ -42,6 +42,9 @@ abstract class CategoryPreferenceFragment(
                         findPreference<Preference>(key)?.isEnabled = enabled
                     }
                 }
+            }.also {
+                // 先记下现在的状态；不记的话，进页面后第一次改动不会让相关选项变亮或变灰
+                it.evaluateVisibility()
             }
         }
     }
@@ -50,7 +53,6 @@ abstract class CategoryPreferenceFragment(
 
     @CallSuper
     override fun onCreatePreferences(savedInstanceState: Bundle?, rootKey: String?) {
-        evaluators.forEach { it.evaluateVisibility() }
         preferenceScreen = preferenceManager.createPreferenceScreen(preferenceManager.context).also { screen ->
             buildPreferenceScreen(screen)
         }

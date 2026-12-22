@@ -480,7 +480,7 @@ object HostAppearance {
         val glass = keyboard()?.glass
         val sheen = Glass.sheenTop(theme.isDark)
         lastShot = SystemClock.uptimeMillis()
-        service.sampleAbove(rect, theme.backgroundColor, glass, sheen) { r ->
+        service.sampleAbove(rect, theme.backgroundColor, glass, sheen, keyboard()?.glassSeams()) { r ->
             main.post {
                 // 等结果的时候已经换了应用或输入框
                 if (currentPkg != pkg || plateKey(pkg) != key) return@post

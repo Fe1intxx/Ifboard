@@ -287,6 +287,34 @@ abstract class BaseDynamicListUi<T>(
         }
     }
 
+    private var emptyView: android.widget.TextView? = null
+
+    /** 列表空着时中间显示的一句话 */
+    fun setEmptyHint(text: String) {
+        val tv = emptyView ?: android.widget.TextView(ctx).also {
+            emptyView = it
+            it.gravity = android.view.Gravity.CENTER
+            it.setTextColor(WarmPaperUi.palette(ctx).muted)
+            it.setTextSize(android.util.TypedValue.COMPLEX_UNIT_SP, 15f)
+            it.setLineSpacing(0f, 1.35f)
+            it.maxWidth = ctx.dp(320)
+            root.addView(it, 0, CoordinatorLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT
+            ).apply { gravity = android.view.Gravity.CENTER })
+            registerAdapterDataObserver(object : androidx.recyclerview.widget.RecyclerView.AdapterDataObserver() {
+                override fun onChanged() = refreshEmpty()
+                override fun onItemRangeInserted(positionStart: Int, itemCount: Int) = refreshEmpty()
+                override fun onItemRangeRemoved(positionStart: Int, itemCount: Int) = refreshEmpty()
+            })
+        }
+        tv.text = text
+        refreshEmpty()
+    }
+
+    private fun refreshEmpty() {
+        emptyView?.isVisible = entries.isEmpty()
+    }
+
     private fun updateViewMargin(insets: WindowInsetsCompat? = null) {
         val windowInsets = (insets ?: ViewCompat.getRootWindowInsets(root)) ?: return
         val navBars = windowInsets.getInsets(WindowInsetsCompat.Type.navigationBars())

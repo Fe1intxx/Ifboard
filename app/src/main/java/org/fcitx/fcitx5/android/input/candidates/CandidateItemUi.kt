@@ -32,6 +32,14 @@ class CandidateItemUi(override val ctx: Context, val theme: Theme) : Ui {
 
         /** 九键、拼音提示等写在候选后面的纯拼音（yi yang、~ang、nǐ hǎo）；错音提示等别的注释不算 */
         fun looksLikePinyin(comment: String): Boolean = PINYIN.matches(comment.trim())
+
+        /** 后面的注释显示不显示 */
+        fun showsComment(candidate: CandidateWord, showPinyin: Boolean): Boolean =
+            candidate.comment.isNotBlank() && (showPinyin || !looksLikePinyin(candidate.comment))
+
+        /** 屏幕上真正会出现的文字；量宽度要用它，藏起来的注释不能占地方 */
+        fun visibleText(candidate: CandidateWord, showPinyin: Boolean): String =
+            if (showsComment(candidate, showPinyin)) candidate.textWithComment() else candidate.text
     }
 
     private val text = view(::AutoScaleTextView) {
@@ -59,8 +67,7 @@ class CandidateItemUi(override val ctx: Context, val theme: Theme) : Ui {
     fun updateCandidate(candidate: CandidateWord) {
         val fg = theme.candidateTextColor
         val altFg = theme.candidateCommentColor
-        val showComment = candidate.comment.isNotBlank() &&
-            (showPinyin || !looksLikePinyin(candidate.comment))
+        val showComment = showsComment(candidate, showPinyin)
         text.text = buildSpannedString {
             color(fg) {
                 append(candidate.text)

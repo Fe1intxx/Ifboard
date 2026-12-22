@@ -1,6 +1,6 @@
 /*
  * SPDX-License-Identifier: LGPL-2.1-or-later
- * Ifboard: 「主题与颜色」分类页 —— 键盘主题、跟随应用、面板质感和设置界面的主色
+ * Ifboard: 「主题与颜色」分类页 —— 键盘皮肤、主色、跟随应用、面板质感和流光
  */
 package org.fcitx.fcitx5.android.ui.main.settings.category
 
@@ -32,7 +32,7 @@ class CategoryAppearanceFragment : CategoryPreferenceFragment(
 
     private val followSystemDayNightTheme = ThemeManager.prefs.followSystemDayNightTheme
     private var followSwitchPref: SwitchPreference? = null
-    private var themeGalleryPref: Preference? = null
+    private var skinPref: SkinPreference? = null
     private var exactColorPref: Preference? = null
     private var keepKeyColorPref: Preference? = null
     private var beamPrefs: List<Preference> = emptyList()
@@ -50,6 +50,7 @@ class CategoryAppearanceFragment : CategoryPreferenceFragment(
         if (!resumed) {
             followSwitchPref?.isChecked = v
         }
+        skinPref?.refresh()
     }
 
     override fun highlightTargetKey(): String? = args.highlightKey
@@ -64,21 +65,25 @@ class CategoryAppearanceFragment : CategoryPreferenceFragment(
     override fun buildPreferenceScreen(screen: PreferenceScreen) {
         val themePrefs = ThemeManager.prefs
 
-        screen.addSection("键盘主题") {
-            themeGalleryPref = addKeyedPreference(
-                key = "ifb_look_theme_gallery",
-                title = "主题皮肤",
-                summary = currentThemeSummary()
-            ) {
-                navigateWithAnim(SettingsRoute.Theme)
-            }
-            addManaged(
-                themePrefs,
-                "follow_system_dark_mode",
-                "light_mode_theme",
-                "dark_mode_theme"
-            )
+        screen.addSection("键盘皮肤") {
+            skinPref = SkinPreference(context) { navigateWithAnim(SettingsRoute.Theme(it)) }.also { addPreference(it) }
+            addManaged(themePrefs, "follow_system_dark_mode")
             followSwitchPref = findPreference(followSystemDayNightTheme.key)
+            followSwitchPref?.setOnPreferenceChangeListener { _, on ->
+                // 关掉时留住眼前这套皮肤，别突然换成另一套
+                if (on == false) themePrefs.normalModeTheme.setValue(
+                    (if (ThemeManager.isSystemDark) themePrefs.darkModeTheme else themePrefs.lightModeTheme).getValue()
+                )
+                true
+            }
+        }
+
+        screen.addSection("按钮和开关的颜色") {
+            addPreference(AccentPreference(context) {
+                activity?.let(AppAccent::applyTo)
+                listView?.adapter?.notifyDataSetChanged()
+            })
+            addManaged(themePrefs, "ifb_accent_on_keyboard")
         }
 
         screen.addSection("跟随应用") {
@@ -94,7 +99,7 @@ class CategoryAppearanceFragment : CategoryPreferenceFragment(
             addManaged(themePrefs, "ifb_panel_corners", "ifb_glass_effect", "navbar_background")
         }
 
-        screen.addSection("边框流光") {
+        screen.addSection("流光和动画") {
             addManaged(themePrefs, "ifb_border_beam", "ifb_border_beam_mode", "ifb_border_beam_color")
             beamPrefs = listOf("ifb_border_beam_mode", "ifb_border_beam_color").mapNotNull { findPreference(it) }
             beamCustomPref = addKeyedPreference("ifb_border_beam_custom_pick", "流光的颜色") {
@@ -104,14 +109,6 @@ class CategoryAppearanceFragment : CategoryPreferenceFragment(
                 }
             }
             refreshBeam()
-        }
-
-        screen.addSection("主色和动画") {
-            addPreference(AccentPreference(context) {
-                activity?.let(AppAccent::applyTo)
-                listView?.adapter?.notifyDataSetChanged()
-            })
-            addManaged(themePrefs, "ifb_accent_on_keyboard")
             addManaged(AppPrefs.getInstance().advanced, "disable_animation")
         }
     }
@@ -119,7 +116,7 @@ class CategoryAppearanceFragment : CategoryPreferenceFragment(
     override fun onResume() {
         super.onResume()
         resumed = true
-        themeGalleryPref?.summary = currentThemeSummary()
+        skinPref?.refresh()
         refreshFollowHost()
         followSwitchPref?.isChecked = followSystemDayNightTheme.getValue()
     }
@@ -170,11 +167,5 @@ class CategoryAppearanceFragment : CategoryPreferenceFragment(
             .setNegativeButton(android.R.string.cancel, null)
             .setPositiveButton("去开启") { _, _ -> open() }
             .show()
-    }
-
-    private fun currentThemeSummary(): String {
-        val active = ThemeManager.activeTheme.name
-        val mode = if (followSystemDayNightTheme.getValue()) "跟随系统深浅色" else "固定不变"
-        return "$active · $mode"
     }
 }

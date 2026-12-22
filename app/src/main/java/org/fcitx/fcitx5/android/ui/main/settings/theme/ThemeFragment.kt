@@ -4,6 +4,8 @@
  */
 package org.fcitx.fcitx5.android.ui.main.settings.theme
 
+import android.content.Context
+import android.content.res.Configuration
 import android.graphics.drawable.GradientDrawable
 import android.graphics.drawable.LayerDrawable
 import android.os.Build
@@ -15,15 +17,16 @@ import android.view.ViewGroup
 import android.view.ViewOutlineProvider
 import androidx.annotation.Keep
 import androidx.fragment.app.Fragment
+import androidx.fragment.app.FragmentContainerView
 import androidx.lifecycle.lifecycleScope
-import androidx.viewpager2.adapter.FragmentStateAdapter
-import androidx.viewpager2.widget.ViewPager2
 import com.google.android.material.tabs.TabLayout
-import com.google.android.material.tabs.TabLayoutMediator
 import kotlinx.coroutines.launch
 import org.fcitx.fcitx5.android.R
+import org.fcitx.fcitx5.android.data.theme.Theme
 import org.fcitx.fcitx5.android.data.theme.ThemeManager
 import org.fcitx.fcitx5.android.ui.common.WarmPaperUi
+import org.fcitx.fcitx5.android.ui.main.settings.SettingsRoute
+import org.fcitx.fcitx5.android.utils.lazyRoute
 import splitties.dimensions.dp
 import splitties.views.dsl.constraintlayout.below
 import splitties.views.dsl.constraintlayout.bottomOfParent
@@ -43,13 +46,43 @@ class ThemeFragment : Fragment() {
 
     private lateinit var tabLayout: TabLayout
 
-    private lateinit var viewPager: ViewPager2
+    private val args by lazyRoute<SettingsRoute.Theme>()
+
+    private val prefs get() = ThemeManager.prefs
+    private val follow get() = prefs.followSystemDayNightTheme.getValue()
+
+    /** 跟随系统深浅色时，现在是在给深色选还是给浅色选 */
+    private var forDark = false
+
+    /** 正在选的那一格现在用的皮肤 */
+    fun current(): Theme = when {
+        !follow -> ThemeManager.activeTheme
+        forDark -> prefs.darkModeTheme.getValue()
+        else -> prefs.lightModeTheme.getValue()
+    }
+
+    fun pick(theme: Theme) {
+        when {
+            !follow -> ThemeManager.setNormalModeTheme(theme)
+            forDark -> prefs.darkModeTheme.setValue(theme)
+            else -> prefs.lightModeTheme.setValue(theme)
+        }
+        showCurrent()
+    }
+
+    private fun showCurrent() {
+        previewUi.setTheme(current())
+        childFragmentManager.fragments.forEach { (it as? ThemeListFragment)?.updateSelectedThemes() }
+    }
 
     @Keep
     private val onThemeChangeListener = ThemeManager.OnThemeChangeListener {
-        lifecycleScope.launch {
-            previewUi.setTheme(it)
-        }
+        lifecycleScope.launch { previewUi.setTheme(current()) }
+    }
+
+    override fun onSaveInstanceState(outState: Bundle) {
+        super.onSaveInstanceState(outState)
+        outState.putBoolean(STATE_DARK, forDark)
     }
 
     override fun onCreateView(
@@ -57,14 +90,21 @@ class ThemeFragment : Fragment() {
         container: ViewGroup?,
         savedInstanceState: Bundle?
     ): View = with(requireContext()) {
-        previewUi = KeyboardPreviewUi(this, ThemeManager.activeTheme)
+        forDark = savedInstanceState?.getBoolean(STATE_DARK) ?: when (args.slot) {
+            "dark" -> true
+            "light" -> false
+            else -> resources.configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK == Configuration.UI_MODE_NIGHT_YES
+        }
+        previewUi = KeyboardPreviewUi(this, current())
         ThemeManager.addOnChangedListener(onThemeChangeListener)
-        val preview = previewUi.root.apply {
-            scaleX = 0.5f
-            scaleY = 0.5f
+        val landscape = resources.configuration.orientation == Configuration.ORIENTATION_LANDSCAPE
+        val keyboard = previewUi.root.apply {
             outlineProvider = ViewOutlineProvider.BOUNDS
             elevation = dp(4f)
         }
+
+        // 按这一栏的宽度缩放；横屏时屏幕矮，别把下面的皮肤挤没了
+        val preview = FitPreview(this, keyboard, (resources.displayMetrics.heightPixels * (if (landscape) 0.27f else 0.3f)).toInt())
 
         val p = WarmPaperUi.palette(this)
         tabLayout = TabLayout(this).apply {
@@ -73,33 +113,32 @@ class ThemeFragment : Fragment() {
             setSelectedTabIndicatorColor(p.brand)
         }
 
-        viewPager = ViewPager2(this).apply {
-            adapter = object : FragmentStateAdapter(this@ThemeFragment) {
-                override fun getItemCount() = 2
-                override fun createFragment(position: Int): Fragment = when (position) {
-                    0 -> ThemeListFragment()
-                    else -> ThemeSettingsFragment()
+        if (follow) {
+            tabLayout.addTab(tabLayout.newTab().setText("浅色时用"), !forDark)
+            tabLayout.addTab(tabLayout.newTab().setText("深色时用"), forDark)
+            tabLayout.addOnTabSelectedListener(object : TabLayout.OnTabSelectedListener {
+                override fun onTabSelected(tab: TabLayout.Tab) {
+                    forDark = tab.position == 1
+                    showCurrent()
                 }
-            }
+
+                override fun onTabUnselected(tab: TabLayout.Tab) = Unit
+                override fun onTabReselected(tab: TabLayout.Tab) = Unit
+            })
+        } else {
+            tabLayout.visibility = View.GONE
         }
 
-        TabLayoutMediator(tabLayout, viewPager) { tab, position ->
-            tab.text = getString(
-                when (position) {
-                    0 -> R.string.theme
-                    else -> R.string.configure
-                }
-            )
-        }.attach()
+        val list = FragmentContainerView(this).apply { id = R.id.ifb_theme_list }
 
         val previewWrapper = constraintLayout {
-            add(preview, lParams(wrapContent, wrapContent) {
-                topOfParent(dp(-52))
-                startOfParent()
-                endOfParent()
+            add(preview, lParams(matchParent, wrapContent) {
+                topOfParent()
+                centerHorizontally()
             })
             add(tabLayout, lParams(matchParent, wrapContent) {
                 centerHorizontally()
+                below(preview)
                 bottomOfParent()
             })
             background = LayerDrawable(
@@ -120,13 +159,51 @@ class ThemeFragment : Fragment() {
                 startOfParent()
                 endOfParent()
             })
-            add(viewPager, lParams {
+            add(list, lParams {
                 below(previewWrapper)
                 startOfParent()
                 endOfParent()
                 bottomOfParent()
             })
         }
+    }
+
+    override fun onViewCreated(view: View, savedInstanceState: Bundle?) {
+        super.onViewCreated(view, savedInstanceState)
+        if (childFragmentManager.findFragmentById(R.id.ifb_theme_list) == null) {
+            childFragmentManager.beginTransaction().add(R.id.ifb_theme_list, ThemeListFragment()).commit()
+        }
+    }
+
+    /** 按原尺寸排好键盘，再整体缩到放得下 */
+    private class FitPreview(context: Context, private val child: View, private val maxHeight: Int) : ViewGroup(context) {
+        private val gap = dp(10)
+
+        init {
+            clipChildren = false
+            clipToPadding = false
+            addView(child)
+        }
+
+        override fun onMeasure(widthMeasureSpec: Int, heightMeasureSpec: Int) {
+            val any = MeasureSpec.makeMeasureSpec(0, MeasureSpec.UNSPECIFIED)
+            child.measure(any, any)
+            val w = MeasureSpec.getSize(widthMeasureSpec)
+            val scale = minOf(
+                0.5f, (w - 2f * gap) / child.measuredWidth.coerceAtLeast(1),
+                maxHeight.toFloat() / child.measuredHeight.coerceAtLeast(1)
+            )
+            child.pivotX = 0f
+            child.pivotY = 0f
+            child.scaleX = scale
+            child.scaleY = scale
+            child.translationX = (w - child.measuredWidth * scale) / 2
+            child.translationY = gap.toFloat()
+            setMeasuredDimension(w, (child.measuredHeight * scale).toInt() + 2 * gap)
+        }
+
+        override fun onLayout(changed: Boolean, l: Int, t: Int, r: Int, b: Int) =
+            child.layout(0, 0, child.measuredWidth, child.measuredHeight)
     }
 
     override fun onStop() {
@@ -139,5 +216,9 @@ class ThemeFragment : Fragment() {
     override fun onDestroy() {
         ThemeManager.removeOnChangedListener(onThemeChangeListener)
         super.onDestroy()
+    }
+
+    private companion object {
+        const val STATE_DARK = "for_dark"
     }
 }

@@ -84,7 +84,11 @@ class TextKeyboard(
                     org.fcitx.fcitx5.android.input.dialog.InputMethodSwitchWindow
                         .knownRimeSchema(FcitxApplication.getInstance()).orEmpty()
                 else ime.subMode.run { "$name $label" }
+                val shape = ShapeKeyboards.layoutFor(mode)
+                // 切到英文状态时注音、仓颉的键帽就不对了，换成普通字母键盘
+                val latin = ime.subMode.name.let { isRimeStatusText(it) && it.isNotBlank() && it != "\u231B" }
                 return when {
+                    shape != null -> if (latin && ShapeKeyboards.hidesLetters(shape)) "keyboard-us" else shape
                     isT9Schema(mode) -> "rime:t9"
                     is14KeySchema(mode) -> "rime:14"
                     is18KeySchema(mode) -> "rime:18"
@@ -196,6 +200,8 @@ class TextKeyboard(
             "rime:t9" -> T9Keyboard(context, theme)
             "rime:14" -> TextKeyboard(context, theme, customKeys = buildPinyin14Keys(), fixedLayoutId = key)
             "rime:18" -> TextKeyboard(context, theme, customKeys = buildPinyin18Keys(), fixedLayoutId = key)
+            ShapeKeyboards.ZHUYIN, ShapeKeyboards.CANGJIE, ShapeKeyboards.WUBI, ShapeKeyboards.STROKE ->
+                TextKeyboard(context, theme, customKeys = ShapeKeyboards.rows(key), fixedLayoutId = key)
             else -> TextKeyboard(context, theme, KeyboardCatalog.findLayout(key) ?: KeyboardCatalog.defaultEnglish)
         }
 
@@ -281,7 +287,8 @@ class TextKeyboard(
         )
     }
 
-    val caps: ImageKeyView by lazy { findViewById(R.id.button_caps) }
+    /** 注音、笔画键盘没有大写键 */
+    val caps: ImageKeyView? by lazy { findViewById(R.id.button_caps) }
     val backspace: ImageKeyView by lazy { findViewById(R.id.button_backspace) }
     val quickphrase: ImageKeyView by lazy { findViewById(R.id.button_quickphrase) }
     val lang: ImageKeyView by lazy { findViewById(R.id.button_lang) }
@@ -357,7 +364,15 @@ class TextKeyboard(
             else -> null
         }
 
-    override val splittable get() = fixedLayoutId == null
+    override val splittable
+        get() = fixedLayoutId == null || fixedLayoutId == ShapeKeyboards.ZHUYIN ||
+            fixedLayoutId == ShapeKeyboards.CANGJIE || fixedLayoutId == ShapeKeyboards.WUBI
+
+    /** 键帽不是字母的键盘 */
+    private val signKeys = fixedLayoutId != null && ShapeKeyboards.hidesLetters(fixedLayoutId)
+
+    /** 横屏时左边能不能再放一块数字键（注音自己就有数字，行数也对不上） */
+    val sidePadFits get() = splittable && fixedLayoutId != ShapeKeyboards.ZHUYIN
 
     /** 英文：这次连着打的字母。只看按键，不去读输入框里的内容 */
     private val englishTyped = StringBuilder()
@@ -545,7 +560,7 @@ class TextKeyboard(
     }
 
     private var punctuationMapping: Map<String, String> = mapOf()
-    private fun transformPunctuation(p: String) = punctuationMapping.getOrDefault(p, p)
+    private fun transformPunctuation(p: String) = if (signKeys) p else punctuationMapping.getOrDefault(p, p)
 
     override fun onAction(action: KeyAction, source: KeyActionListener.Source) {
         // any key typed after a glide: its runner-up words are no longer relevant
@@ -592,6 +607,8 @@ class TextKeyboard(
                     if (capsState == CapsState.Once) {
                         switchCapsState()
                     }
+                    // 长按选出来的数字、字母直接上屏；交给引擎会被当成注音或字根
+                    if (signKeys) transformed = KeyAction.CommitAction(action.act)
                 }
             }
             is KeyAction.CapsAction -> switchCapsState(action.lock)
@@ -716,7 +733,7 @@ class TextKeyboard(
     }
 
     private fun updateCapsButtonIcon() {
-        caps.img.apply {
+        caps?.img?.apply {
             imageResource = when (capsState) {
                 CapsState.None -> R.drawable.ic_capslock_none
                 CapsState.Once -> R.drawable.ic_capslock_once
@@ -759,8 +776,17 @@ class TextKeyboard(
         textKeys.forEach {
             if (it is AltTextKeyView) {
                 it.def as KeyDef.Appearance.AltText
-                val custom = it.def.displayText.singleOrNull()?.lowercaseChar()?.let { c -> KeySwipeActions[c] }
-                it.setHint(custom?.short ?: transformPunctuation(it.def.altText), custom != null)
+                val dir = AppPrefs.getInstance().keyboard.swipeSymbolDirection.getValue()
+                val letter = it.def.displayText.singleOrNull()?.lowercaseChar()
+                val symbol = transformPunctuation(it.def.altText)
+                val down = letter?.let { c -> KeySwipeActions.get(c, false, dir) }
+                val up = if (dir == SwipeSymbolDirection.Both) letter?.let { c -> KeySwipeActions.get(c, true, dir) } else down
+                if (dir == SwipeSymbolDirection.Both && up?.short != down?.short) {
+                    // 上滑和下滑不一样：上滑的标在上面，下滑的标在下面
+                    it.setHint(up?.short ?: symbol, up != null, down?.short ?: symbol)
+                } else {
+                    it.setHint(down?.short ?: symbol, down != null)
+                }
             } else {
                 it.def as KeyDef.Appearance.Text
                 it.mainText.text = it.def.displayText.let { str ->

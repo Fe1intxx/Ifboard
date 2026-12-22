@@ -221,6 +221,21 @@ object WarmPaperUi {
         (toolbar as? ViewGroup)?.children?.forEach { if (it is TextView) it.alpha = alpha }
     }
 
+    /** 手机横过来时屏幕很矮：大标题、留白都要收紧 */
+    fun isShort(context: Context): Boolean = context.resources.configuration.screenHeightDp < 480
+
+    /** 横着的手机和平板：左边固定一列分类，右边显示打开的那一页 */
+    fun isTwoPane(context: Context): Boolean = context.resources.configuration.let {
+        it.orientation == android.content.res.Configuration.ORIENTATION_LANDSCAPE && it.screenWidthDp >= 640
+    }
+
+    /** 左边那一列有多宽 */
+    fun sidebarWidth(context: Context): Int =
+        dp(context, (context.resources.configuration.screenWidthDp * 0.34f).coerceIn(248f, 340f))
+
+    /** 设置列表最宽多少，再宽一行字就拉得太长 */
+    const val LIST_MAX_WIDTH_DP = 720f
+
     fun dp(context: Context, value: Float): Int =
         (value * context.resources.displayMetrics.density + 0.5f).toInt()
 

@@ -33,7 +33,9 @@ import org.fcitx.fcitx5.android.ui.common.PaddingPreferenceFragment
 import org.fcitx.fcitx5.android.ui.common.WarmPaperUi
 import org.fcitx.fcitx5.android.ui.common.showWarm
 import org.fcitx.fcitx5.android.ui.main.settings.SettingsRoute
+import org.fcitx.fcitx5.android.ui.main.settings.category.SettingsCategory
 import org.fcitx.fcitx5.android.ui.setup.SetupActivity
+import org.fcitx.fcitx5.android.utils.InputMethodUtil
 import org.fcitx.fcitx5.android.utils.navigateWithAnim
 import org.fcitx.fcitx5.android.utils.parcelable
 import org.fcitx.fcitx5.android.utils.startActivity
@@ -47,23 +49,61 @@ class MainActivity : AppCompatActivity() {
 
     private lateinit var toolbarView: androidx.appcompat.widget.Toolbar
 
+    /** 横屏：左边分类、右边内容 */
+    private var twoPane = false
+
+    /** 右边打开的是哪个分类 */
+    var openCategory: SettingsCategory? = null
+        private set
+
+    /** 右边那一页是自动打开的，不是用户点的：转回竖屏时照旧停在首页 */
+    private var autoOpened = false
+
+    private val sidebar: MainFragment?
+        get() = supportFragmentManager.findFragmentById(R.id.sidebar) as? MainFragment
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         WarmPaperUi.enableEdgeToEdge(this)
         val binding = ActivityMainBinding.inflate(layoutInflater)
         toolbarView = binding.toolbar
+        twoPane = WarmPaperUi.isTwoPane(this)
+        savedInstanceState?.let { s ->
+            openCategory = s.getString(STATE_CATEGORY)?.let { name -> SettingsCategory.entries.firstOrNull { it.name == name } }
+            autoOpened = s.getBoolean(STATE_AUTO_OPENED)
+            routeFromKeyboard = s.getBoolean(STATE_FROM_KEYBOARD)
+        }
+        if (twoPane) {
+            binding.sidebar.visibility = View.VISIBLE
+            binding.sidebar.updateLayoutParams { width = WarmPaperUi.sidebarWidth(this@MainActivity) }
+            binding.sidebarLine.visibility = View.VISIBLE
+            binding.sidebarLine.setBackgroundColor(WarmPaperUi.palette(this).divider)
+        }
         ViewCompat.setOnApplyWindowInsetsListener(binding.root) { _, windowInsets ->
             val statusBars = windowInsets.getInsets(WindowInsetsCompat.Type.statusBars())
             val navBars = windowInsets.getInsets(WindowInsetsCompat.Type.navigationBars())
+            // 横屏时摄像头在左边或右边，也要让开
+            val cutout = windowInsets.getInsets(WindowInsetsCompat.Type.displayCutout())
+            val left = maxOf(navBars.left, cutout.left)
+            val right = maxOf(navBars.right, cutout.right)
+            val contentLeft = if (twoPane) 0 else left
+            // 左栏的底色和选中的色条铺到屏幕边，只有图标和文字让开摄像头
+            if (twoPane) binding.sidebar.updateLayoutParams { width = WarmPaperUi.sidebarWidth(this@MainActivity) + left }
             binding.navHostFragment.updateLayoutParams<ViewGroup.MarginLayoutParams> {
-                leftMargin = navBars.left
-                rightMargin = navBars.right
+                leftMargin = contentLeft
+                rightMargin = right
             }
-            binding.toolbar.setPadding(navBars.left, statusBars.top, navBars.right, 0)
+            binding.toolbar.setPadding(contentLeft, statusBars.top, right, 0)
             windowInsets
         }
         setContentView(binding.root)
         setSupportActionBar(binding.toolbar)
+        val oldSidebar = sidebar
+        if (twoPane && oldSidebar == null) {
+            supportFragmentManager.beginTransaction().replace(R.id.sidebar, MainFragment.sidebar()).commitNow()
+        } else if (!twoPane && oldSidebar != null) {
+            supportFragmentManager.beginTransaction().remove(oldSidebar).commitNow()
+        }
         WarmPaperUi.styleGlassToolbar(binding.toolbar)
         // always show toolbar back arrow icon
         supportActionBar?.setDisplayHomeAsUpEnabled(true)
@@ -105,26 +145,43 @@ class MainActivity : AppCompatActivity() {
         navController.addOnDestinationChangedListener { _, dest, _ ->
             val isHome = dest.hasRoute<SettingsRoute.Index>()
             // 回首页时顶栏正在淡出，这时改字会看到它跳一下
+            val underHome = navController.previousBackStackEntry?.destination?.hasRoute<SettingsRoute.Index>() == true
+            // 自己点进了更深的一页，转屏时就该留在那里
+            if (!isHome && !underHome) autoOpened = false
             if (!isHome) {
                 dest.label?.let { viewModel.setToolbarTitle(it.toString()) }
-                supportActionBar?.setDisplayHomeAsUpEnabled(true)
+                // 左边就有分类列表，右边第一层不用再返回
+                supportActionBar?.setDisplayHomeAsUpEnabled(!(twoPane && underHome))
+                val category = SettingsCategory.entries.firstOrNull { dest.hasRoute(it.route()::class) }
+                if (category != null || underHome) openCategory = category
+                sidebar?.showSelected(openCategory)
             }
             // 首页的大标题跟着内容一起滚动，不占一条顶栏
-            fadeToolbar(!isHome)
+            fadeToolbar(!isHome || twoPane)
+            if (isHome && twoPane) toolbarView.post { fillDetail() }
             if (dest.hasRoute<SettingsRoute.Theme>()) {
                 viewModel.disableToolbarShadow()
             } else {
                 viewModel.enableToolbarShadow()
             }
         }
-        processIntent(intent)
+        // 转屏重建时不能再处理一遍，否则会跳回刚打开时的那一页
+        if (savedInstanceState == null) processIntent(intent)
+        if (twoPane) {
+            fillDetail()
+        } else if (autoOpened) {
+            autoOpened = false
+            navController.popBackStack(SettingsRoute.Index, false)
+        }
         // Ifboard: a page opened from the keyboard menu goes straight back to the app being typed in
         onBackPressedDispatcher.addCallback(this, object : androidx.activity.OnBackPressedCallback(true) {
             override fun handleOnBackPressed() {
-                if (routeFromKeyboard &&
-                    navController.previousBackStackEntry?.destination?.hasRoute<SettingsRoute.Index>() == true
-                ) {
+                val underHome = navController.previousBackStackEntry?.destination?.hasRoute<SettingsRoute.Index>() == true
+                if (routeFromKeyboard && underHome) {
                     finish()
+                } else if (twoPane && underHome) {
+                    // 右边已经是第一层，再返回就是离开
+                    if (!moveTaskToBack(false)) finish()
                 } else {
                     isEnabled = false
                     onBackPressedDispatcher.onBackPressed()
@@ -132,6 +189,34 @@ class MainActivity : AppCompatActivity() {
                 }
             }
         })
+    }
+
+    /** 双栏时右边不能空着：接着上次看的分类，没有就打开第一个 */
+    private fun fillDetail() {
+        if (!twoPane || isDestroyed) return
+        if (navController.currentDestination?.hasRoute<SettingsRoute.Index>() != true) return
+        val category = openCategory ?: if (InputMethodUtil.isEnabled() && InputMethodUtil.isSelected()) {
+            SettingsCategory.Languages
+        } else SettingsCategory.Common
+        showInDetail(category)
+        autoOpened = true
+    }
+
+    /** 点了左边的分类或搜索结果：换掉右边整页，不带滑动动画 */
+    fun showInDetail(category: SettingsCategory, highlightKey: String? = null) {
+        autoOpened = false
+        val here = navController.currentDestination
+        if (highlightKey == null && here?.hasRoute(category.route()::class) == true) return
+        navController.navigate(category.route(highlightKey)) {
+            popUpTo<SettingsRoute.Index> { inclusive = false }
+        }
+    }
+
+    override fun onSaveInstanceState(outState: Bundle) {
+        super.onSaveInstanceState(outState)
+        outState.putString(STATE_CATEGORY, openCategory?.name)
+        outState.putBoolean(STATE_AUTO_OPENED, autoOpened)
+        outState.putBoolean(STATE_FROM_KEYBOARD, routeFromKeyboard)
     }
 
     private var toolbarShown: Boolean? = null
@@ -185,9 +270,7 @@ class MainActivity : AppCompatActivity() {
         if (!hasFocus) return
         val navHost = supportFragmentManager.findFragmentById(R.id.nav_host_fragment) as? NavHostFragment
         val current = navHost?.childFragmentManager?.primaryNavigationFragment
-        if (current is MainFragment) {
-            current.refreshDynamicState()
-        }
+        (sidebar ?: current as? MainFragment)?.takeIf { it.view != null }?.refreshDynamicState()
     }
 
     private var gramDialog: androidx.appcompat.app.AlertDialog? = null
@@ -331,6 +414,9 @@ class MainActivity : AppCompatActivity() {
     }
 
     companion object {
+        private const val STATE_CATEGORY = "ifb_open_category"
+        private const val STATE_AUTO_OPENED = "ifb_auto_opened"
+        private const val STATE_FROM_KEYBOARD = "ifb_from_keyboard"
         const val EXTRA_SETTINGS_ROUTE = "${BuildConfig.APPLICATION_ID}.EXTRA_SETTINGS_ROUTE"
     }
 

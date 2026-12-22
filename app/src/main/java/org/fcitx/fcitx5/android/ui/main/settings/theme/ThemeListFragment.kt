@@ -27,7 +27,6 @@ import org.fcitx.fcitx5.android.utils.applyNavBarInsetsBottomPadding
 import org.fcitx.fcitx5.android.utils.importErrorDialog
 import org.fcitx.fcitx5.android.utils.queryFileName
 import org.fcitx.fcitx5.android.utils.toast
-import splitties.resources.styledDrawable
 import java.util.UUID
 
 class ThemeListFragment : Fragment() {
@@ -40,14 +39,15 @@ class ThemeListFragment : Fragment() {
 
     private lateinit var themeListAdapter: ThemeListAdapter
 
-    private var followSystemDayNightTheme by ThemeManager.prefs.followSystemDayNightTheme
+    /** 上半截的预览页，它知道现在是在给浅色还是深色选 */
+    private val host get() = parentFragment as? ThemeFragment
 
     private var beingExported: Theme.Custom? = null
 
     @Keep
     private val onThemeChangeListener = ThemeManager.OnThemeChangeListener {
         lifecycleScope.launch {
-            updateSelectedThemes(it)
+            updateSelectedThemes()
         }
     }
 
@@ -61,9 +61,7 @@ class ThemeListFragment : Fragment() {
                     val theme = result.theme
                     themeListAdapter.prependTheme(theme)
                     ThemeManager.saveTheme(theme)
-                    if (!followSystemDayNightTheme) {
-                        ThemeManager.setNormalModeTheme(theme)
-                    }
+                    host?.pick(theme)
                 }
                 is CustomThemeActivity.BackgroundResult.Deleted -> {
                     val name = result.name
@@ -148,15 +146,8 @@ class ThemeListFragment : Fragment() {
         }
     }
 
-    private fun updateSelectedThemes(activeTheme: Theme? = null) {
-        val active = activeTheme ?: ThemeManager.activeTheme
-        var light: Theme? = null
-        var dark: Theme? = null
-        if (followSystemDayNightTheme) {
-            light = ThemeManager.prefs.lightModeTheme.getValue()
-            dark = ThemeManager.prefs.darkModeTheme.getValue()
-        }
-        themeListAdapter.setSelectedThemes(active, light, dark)
+    fun updateSelectedThemes() {
+        if (::themeListAdapter.isInitialized) themeListAdapter.setSelectedThemes(host?.current() ?: ThemeManager.activeTheme)
     }
 
     private fun addTheme() {
@@ -202,25 +193,7 @@ class ThemeListFragment : Fragment() {
     }
 
     private fun selectTheme(theme: Theme) {
-        if (followSystemDayNightTheme) {
-            val ctx = requireContext()
-            AlertDialog.Builder(ctx)
-                .setIcon(ctx.styledDrawable(android.R.attr.alertDialogIcon))
-                .setTitle(R.string.configure)
-                .setMessage(R.string.theme_message_follow_system_day_night_mode_enabled)
-                .setPositiveButton(android.R.string.ok, null)
-                .setNegativeButton(R.string.disable_it) { _, _ ->
-                    followSystemDayNightTheme = false
-                    lifecycleScope.launch {
-                        ThemeManager.setNormalModeTheme(theme)
-                        updateSelectedThemes()
-                    }
-                }
-                .create()
-                .showWarm()
-            return
-        }
-        ThemeManager.setNormalModeTheme(theme)
+        host?.pick(theme)
     }
 
     private fun editTheme(theme: Theme.Custom) {

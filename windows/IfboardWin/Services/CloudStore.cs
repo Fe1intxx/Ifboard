@@ -68,8 +68,12 @@ public sealed class CloudStore : SettingsSyncEngine.IRemoteStore, IDisposable
         public void Dispose() => QuietWrites.Value = prev;
     }
 
-    private static void MarkQuiet(HttpRequestMessage req)
+    /// <summary>写入后让中转只说这一类变了（旧版中转不认，照常说 "files"）</summary>
+    public string? Notice { get; set; }
+
+    private void MarkQuiet(HttpRequestMessage req)
     {
+        if (Notice != null) req.Headers.Add("X-Ifb-Notice", Notice);
         if (QuietWrites.Value) req.Headers.Add("X-Ifb-Quiet", "1");
     }
 

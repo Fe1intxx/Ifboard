@@ -9,8 +9,10 @@ import android.content.Context
 import android.content.res.ColorStateList
 import android.graphics.Color
 import android.graphics.Typeface
+import android.graphics.drawable.ColorDrawable
 import android.graphics.drawable.GradientDrawable
 import android.graphics.drawable.RippleDrawable
+import android.graphics.drawable.StateListDrawable
 import android.os.Bundle
 import android.text.Editable
 import android.text.TextUtils
@@ -61,6 +63,7 @@ import org.fcitx.fcitx5.android.ui.main.settings.category.SettingsSearchCatalog
 import org.fcitx.fcitx5.android.utils.InputMethodUtil
 import org.fcitx.fcitx5.android.utils.navigateWithAnim
 import splitties.views.bottomPadding
+import splitties.views.leftPadding
 import splitties.views.topPadding
 
 class MainFragment : Fragment() {
@@ -84,6 +87,44 @@ class MainFragment : Fragment() {
     /** 各分类的副标题，回到首页时刷新 */
     private val categorySubtitles = mutableMapOf<SettingsCategory, TextView>()
 
+    /** 横屏双栏时左边的那一列：没有卡片和说明，选中的分类有底色 */
+    private val inSidebar get() = arguments?.getBoolean(ARG_SIDEBAR) == true
+    private val categoryRows = mutableMapOf<SettingsCategory, View>()
+
+    private fun open(cat: SettingsCategory, highlightKey: String? = null) {
+        if (inSidebar) (activity as? MainActivity)?.showInDetail(cat, highlightKey)
+        else navigateWithAnim(cat.route(highlightKey))
+    }
+
+    /** 标出右边正在看的分类 */
+    fun showSelected(cat: SettingsCategory?) {
+        if (!inSidebar) return
+        categoryRows.forEach { (c, row) ->
+            if (row.isSelected != (c == cat)) row.isSelected = c == cat
+        }
+    }
+
+    /** 左栏里要让开摄像头的行，和它们原来的左边距 */
+    private val edgeRows = ArrayList<Pair<View, Int>>()
+    private var edgeInset = 0
+
+    private fun <T : View> T.avoidCamera(): T = also {
+        if (!inSidebar) return@also
+        edgeRows += it to it.paddingLeft
+        it.leftPadding = edgePadding(it.paddingLeft)
+    }
+
+    private fun edgePadding(base: Int): Int {
+        val ctx = context ?: return base
+        return max(base, if (edgeInset > 0) edgeInset - dp(ctx, 12f) + dp(ctx, 6f) else 0)
+    }
+
+    private fun applyEdge(inset: Int) {
+        if (!inSidebar || inset == edgeInset) return
+        edgeInset = inset
+        edgeRows.forEach { (v, base) -> v.leftPadding = edgePadding(base) }
+    }
+
     private var currentQuery: String = ""
 
     private val clearSearchOnBack = object : OnBackPressedCallback(false) {
@@ -101,24 +142,31 @@ class MainFragment : Fragment() {
     ): View {
         val ctx = requireContext()
         val p = WarmPaperUi.palette(ctx)
-        val isWide = ctx.resources.configuration.screenWidthDp >= 600
+        val isWide = !inSidebar && ctx.resources.configuration.screenWidthDp >= 600
 
+        // 左栏比右边深一点点，看得出是一整条
+        val ground = if (inSidebar) ColorUtils.blendARGB(p.canvas, p.cardBg, 0.4f) else p.canvas
         val rootContainer = FrameLayout(ctx).apply {
-            setBackgroundColor(Color.TRANSPARENT)
-        }
-
-        val innerColumn = LinearLayout(ctx).apply {
-            orientation = LinearLayout.VERTICAL
-            val sidePad = dp(ctx, if (isWide) 24f else 16f)
-            setPadding(sidePad, 0, sidePad, dp(ctx, 16f))
+            setBackgroundColor(if (inSidebar) ground else Color.TRANSPARENT)
         }
 
         // 横屏宽屏居中限宽，竖屏铺满
-        val maxContentWidth = if (isWide) dp(ctx, 640f) else ViewGroup.LayoutParams.MATCH_PARENT
+        val maxContentWidth = if (isWide) dp(ctx, 640f) else Int.MAX_VALUE
+        val innerColumn = object : LinearLayout(ctx) {
+            override fun onMeasure(widthMeasureSpec: Int, heightMeasureSpec: Int) {
+                val w = minOf(MeasureSpec.getSize(widthMeasureSpec), maxContentWidth)
+                super.onMeasure(MeasureSpec.makeMeasureSpec(w, MeasureSpec.EXACTLY), heightMeasureSpec)
+            }
+        }.apply {
+            orientation = LinearLayout.VERTICAL
+            val sidePad = dp(ctx, if (isWide) 24f else if (inSidebar) 12f else 16f)
+            setPadding(sidePad, 0, sidePad, dp(ctx, 16f))
+        }
+
         val wrapper = FrameLayout(ctx).apply {
             addView(
                 innerColumn,
-                FrameLayout.LayoutParams(maxContentWidth, ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.CENTER_HORIZONTAL)
+                FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.CENTER_HORIZONTAL)
             )
         }
 
@@ -132,19 +180,20 @@ class MainFragment : Fragment() {
         }
 
         // 1. 大标题与搜索
-        innerColumn.addView(buildTitleRow(ctx), marginLp(bottom = dp(ctx, 14f)))
-        innerColumn.addView(buildSearchBar(ctx, p), marginLp(bottom = dp(ctx, 14f)))
+        val gap = dp(ctx, 14f)
+        innerColumn.addView(buildTitleRow(ctx, if (inSidebar) 28f else 36f).avoidCamera(), marginLp(bottom = gap))
+        innerColumn.addView(buildSearchBar(ctx, p).avoidCamera(), marginLp(bottom = gap))
 
         // 2. 状态卡片 + 分组列表
         homeContentBox = LinearLayout(ctx).apply {
             orientation = LinearLayout.VERTICAL
         }
-        setupBannerCard = buildSetupBanner(ctx, p)
+        setupBannerCard = buildSetupBanner(ctx, p).avoidCamera()
         homeContentBox.addView(setupBannerCard, marginLp(bottom = dp(ctx, 6f)))
         statusCard = buildStatusCard(ctx)
         homeContentBox.addView(statusCard, marginLp(bottom = dp(ctx, 6f)))
         SettingsCategory.available.filter { it.group != null }.groupBy { it.group }.forEach { (group, cats) ->
-            homeContentBox.addView(groupHeader(ctx, p, group.orEmpty()))
+            homeContentBox.addView(groupHeader(ctx, p, group.orEmpty()).avoidCamera())
             homeContentBox.addView(buildGroupCard(ctx, p, cats))
         }
         innerColumn.addView(homeContentBox)
@@ -162,7 +211,7 @@ class MainFragment : Fragment() {
         )
 
         // 状态栏后面垫一条底色，滚上去的内容不和时间、图标叠在一起
-        statusScrim = View(ctx).apply { setBackgroundColor(p.canvas) }
+        statusScrim = View(ctx).apply { setBackgroundColor(ground) }
         rootContainer.addView(statusScrim, FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0))
 
         attachInsets(ctx)
@@ -186,6 +235,14 @@ class MainFragment : Fragment() {
         requireActivity().onBackPressedDispatcher.addCallback(viewLifecycleOwner, clearSearchOnBack)
         refreshDynamicState()
         updateSearchView(currentQuery)
+        if (inSidebar) {
+            val selected = (activity as? MainActivity)?.openCategory
+            showSelected(selected)
+            // 选中的那项在屏幕外时滚过去
+            view.post {
+                categoryRows[selected]?.let { it.requestRectangleOnScreen(android.graphics.Rect(0, 0, it.width, it.height), true) }
+            }
+        }
     }
 
     // 剪贴板同步的连接状态是异步建立的：首页停留时随状态变化刷新，免得一直显示刚启动时的「未开启」
@@ -209,6 +266,9 @@ class MainFragment : Fragment() {
 
     override fun onDestroyView() {
         categorySubtitles.clear()
+        categoryRows.clear()
+        edgeRows.clear()
+        edgeInset = 0
         super.onDestroyView()
     }
 
@@ -240,7 +300,12 @@ class MainFragment : Fragment() {
         statusCard.visibility = if (ready) View.VISIBLE else View.GONE
         statusText.text = if (ClipSync.isEnabled()) "剪贴板同步：${ClipSync.displayStatus}" else "点这里试打、检查系统权限"
 
-        categorySubtitles.forEach { (cat, tv) -> tv.text = subtitle(ctx, cat) }
+        categorySubtitles.forEach { (cat, tv) ->
+            tv.text = subtitle(ctx, cat)
+            // 左边那一列只留标题，要用户处理的事才写出来
+            if (inSidebar) tv.visibility =
+                if (cat == SettingsCategory.Appearance && ExactColorKeeper.isLost(ctx)) View.VISIBLE else View.GONE
+        }
     }
 
     /** 能一眼看出当前状态的分类显示状态，其余显示里面有什么 */
@@ -395,9 +460,9 @@ class MainFragment : Fragment() {
         return card
     }
 
-    private fun buildTitleRow(ctx: Context): View = TextView(ctx).apply {
+    private fun buildTitleRow(ctx: Context, sizeSp: Float = 36f): View = TextView(ctx).apply {
         text = getString(R.string.app_name)
-        WarmPaperUi.applyTitle(this, 36f)
+        WarmPaperUi.applyTitle(this, sizeSp)
         letterSpacing = -0.02f
         includeFontPadding = false
         setPadding(dp(ctx, 4f), dp(ctx, 6f), dp(ctx, 4f), dp(ctx, 2f))
@@ -408,12 +473,13 @@ class MainFragment : Fragment() {
         val p = WarmPaperUi.palette(ctx)
         val (row, note) = buildRow(
             ctx, p, R.drawable.ic_baseline_check_24, p.brand, "键盘已就绪", first = true, last = true,
-            badge = buildIfLogoBadge(ctx, 36f)
-        ) { navigateWithAnim(SettingsCategory.Common.route()) }
+            badge = buildIfLogoBadge(ctx, if (inSidebar) 32f else 36f)
+        ) { open(SettingsCategory.Common) }
+        categoryRows[SettingsCategory.Common] = row
         statusText = note
         return LinearLayout(ctx).apply {
             orientation = LinearLayout.VERTICAL
-            background = cardDrawable(ctx, p.cardBg, WarmPaperUi.CARD_RADIUS_DP)
+            if (!inSidebar) background = cardDrawable(ctx, p.cardBg, WarmPaperUi.CARD_RADIUS_DP)
             addView(row)
         }
     }
@@ -428,16 +494,17 @@ class MainFragment : Fragment() {
         typeface = WarmPaperUi.MEDIUM
         setTextColor(p.brandInk)
         setTextSize(TypedValue.COMPLEX_UNIT_SP, 14f)
-        setPadding(dp(ctx, 4f), dp(ctx, 22f), dp(ctx, 4f), dp(ctx, 8f))
+        if (inSidebar) setPadding(dp(ctx, 12f), dp(ctx, 14f), dp(ctx, 4f), dp(ctx, 4f))
+        else setPadding(dp(ctx, 4f), dp(ctx, 22f), dp(ctx, 4f), dp(ctx, 8f))
     }
 
     private fun buildGroupCard(ctx: Context, p: WarmPaperUi.Palette, cats: List<SettingsCategory>): View {
         val card = LinearLayout(ctx).apply {
             orientation = LinearLayout.VERTICAL
-            background = cardDrawable(ctx, p.cardBg, WarmPaperUi.CARD_RADIUS_DP)
+            if (!inSidebar) background = cardDrawable(ctx, p.cardBg, WarmPaperUi.CARD_RADIUS_DP)
         }
         cats.forEachIndexed { i, cat ->
-            if (i > 0) card.addView(View(ctx).apply {
+            if (i > 0 && !inSidebar) card.addView(View(ctx).apply {
                 setBackgroundColor(p.divider)
             }, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, max(1, dp(ctx, 0.6f))).apply {
                 marginStart = dp(ctx, 66f)
@@ -450,8 +517,9 @@ class MainFragment : Fragment() {
 
     private fun buildCategoryRow(ctx: Context, p: WarmPaperUi.Palette, cat: SettingsCategory, first: Boolean, last: Boolean): View {
         val (row, note) = buildRow(ctx, p, cat.iconRes, cat.hue ?: p.brand, getString(cat.titleRes), first, last) {
-            navigateWithAnim(cat.route())
+            open(cat)
         }
+        categoryRows[cat] = row
         note.text = cat.shortDesc
         categorySubtitles[cat] = note
         return row
@@ -464,14 +532,22 @@ class MainFragment : Fragment() {
     ): Pair<View, TextView> {
         // 水波纹自己带圆角，不用把整张卡片裁一遍：裁剪在滚动时每一帧都要付钱
         val r = WarmPaperUi.dpf(ctx, WarmPaperUi.CARD_RADIUS_DP)
-        val top = if (first) r else 0f
-        val bottom = if (last) r else 0f
+        val top = if (first || inSidebar) r else 0f
+        val bottom = if (last || inSidebar) r else 0f
+        val selectedFill = if (!inSidebar) null else StateListDrawable().apply {
+            addState(intArrayOf(android.R.attr.state_selected), GradientDrawable().apply {
+                setColor(p.brandSoft)
+                cornerRadius = r
+            })
+            addState(intArrayOf(), ColorDrawable(Color.TRANSPARENT))
+        }
         val row = LinearLayout(ctx).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
-            minimumHeight = dp(ctx, 66f)
-            setPadding(dp(ctx, 16f), dp(ctx, 10f), dp(ctx, 12f), dp(ctx, 10f))
-            background = RippleDrawable(ColorStateList.valueOf(p.brandSoft), null, GradientDrawable().apply {
+            minimumHeight = dp(ctx, if (inSidebar) 48f else 66f)
+            if (inSidebar) setPadding(dp(ctx, 12f), dp(ctx, 7f), dp(ctx, 12f), dp(ctx, 7f))
+            else setPadding(dp(ctx, 16f), dp(ctx, 10f), dp(ctx, 12f), dp(ctx, 10f))
+            background = RippleDrawable(ColorStateList.valueOf(p.brandSoft), selectedFill, GradientDrawable().apply {
                 setColor(Color.WHITE)
                 cornerRadii = floatArrayOf(top, top, top, top, bottom, bottom, bottom, bottom)
             })
@@ -479,27 +555,32 @@ class MainFragment : Fragment() {
                 hideSoftKeyboard()
                 onClick()
             }
-        }
+        }.avoidCamera()
+        val badgeSize = if (inSidebar) 32f else 36f
         row.addView(
-            badge ?: WarmPaperUi.iconTones(ctx, hue).let { (soft, ink) -> buildIconBadge(ctx, icon, ink, soft, 36f) },
-            LinearLayout.LayoutParams(dp(ctx, 36f), dp(ctx, 36f)).apply { marginEnd = dp(ctx, 14f) }
+            badge ?: WarmPaperUi.iconTones(ctx, hue).let { (soft, ink) -> buildIconBadge(ctx, icon, ink, soft, badgeSize) },
+            LinearLayout.LayoutParams(dp(ctx, badgeSize), dp(ctx, badgeSize)).apply { marginEnd = dp(ctx, if (inSidebar) 12f else 14f) }
         )
         val col = LinearLayout(ctx).apply { orientation = LinearLayout.VERTICAL }
         col.addView(TextView(ctx).apply {
             text = title
             typeface = WarmPaperUi.MEDIUM
             setTextColor(p.text)
-            setTextSize(TypedValue.COMPLEX_UNIT_SP, 17f)
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, if (inSidebar) 16f else 17f)
+            if (inSidebar) {
+                maxLines = 1
+                ellipsize = TextUtils.TruncateAt.END
+            }
         })
         val note = TextView(ctx).apply {
             setTextColor(p.muted)
-            setTextSize(TypedValue.COMPLEX_UNIT_SP, 14f)
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, if (inSidebar) 13f else 14f)
             maxLines = 1
             ellipsize = TextUtils.TruncateAt.END
         }
         col.addView(note, marginLp(top = dp(ctx, 1f)))
         row.addView(col, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
-        row.addView(chevron(ctx, p.muted), LinearLayout.LayoutParams(dp(ctx, 20f), dp(ctx, 20f)))
+        if (!inSidebar) row.addView(chevron(ctx, p.muted), LinearLayout.LayoutParams(dp(ctx, 20f), dp(ctx, 20f)))
         return row to note
     }
 
@@ -533,7 +614,7 @@ class MainFragment : Fragment() {
         searchResultBox.addView(TextView(ctx).apply {
             text = getString(R.string.ifb_ui_search_results, results.size)
             WarmPaperUi.applyTitle(this, 16f)
-            setPadding(dp(ctx, 6f), 0, dp(ctx, 6f), dp(ctx, 8f))
+            setPadding(if (inSidebar) edgePadding(dp(ctx, 6f)) else dp(ctx, 6f), 0, dp(ctx, 6f), dp(ctx, 8f))
         })
 
         val resultCard = LinearLayout(ctx).apply {
@@ -563,7 +644,7 @@ class MainFragment : Fragment() {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
             minimumHeight = dp(ctx, 60f)
-            setPadding(dp(ctx, 14f), dp(ctx, 10f), dp(ctx, 14f), dp(ctx, 10f))
+            setPadding(if (inSidebar) edgePadding(dp(ctx, 14f)) else dp(ctx, 14f), dp(ctx, 10f), dp(ctx, 14f), dp(ctx, 10f))
             background = RippleDrawable(
                 ColorStateList.valueOf(p.brandSoft),
                 null,
@@ -576,7 +657,7 @@ class MainFragment : Fragment() {
             isFocusable = true
             setOnClickListener {
                 hideSoftKeyboard()
-                navigateWithAnim(item.category.route(item.targetKey))
+                open(item.category, item.targetKey)
             }
         }
 
@@ -614,7 +695,7 @@ class MainFragment : Fragment() {
             setPadding(dp(ctx, 9f), dp(ctx, 4f), dp(ctx, 9f), dp(ctx, 4f))
             background = WarmPaperUi.pillDrawable(ctx, p.brandSoft)
         }
-        row.addView(pill, LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT))
+        if (!inSidebar) row.addView(pill, LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT))
 
         return row
     }
@@ -701,12 +782,13 @@ class MainFragment : Fragment() {
 
     /** 首页没有顶栏，内容从状态栏下面开始 */
     private fun attachInsets(ctx: Context) {
-        val baseTop = dp(ctx, 18f)
+        val baseTop = dp(ctx, if (WarmPaperUi.isShort(ctx)) 8f else 18f)
         val baseBottom = dp(ctx, 20f)
         ViewCompat.setOnApplyWindowInsetsListener(scrollView) { _, windowInsets ->
             val status = windowInsets.getInsets(WindowInsetsCompat.Type.statusBars())
             val nav = windowInsets.getInsets(WindowInsetsCompat.Type.navigationBars())
             val mandatory = windowInsets.getInsets(WindowInsetsCompat.Type.mandatorySystemGestures())
+            applyEdge(max(nav.left, windowInsets.getInsets(WindowInsetsCompat.Type.displayCutout()).left))
             scrollView.topPadding = status.top + baseTop
             if (statusScrim.layoutParams.height != status.top) {
                 statusScrim.layoutParams = statusScrim.layoutParams.apply { height = status.top }
@@ -779,6 +861,12 @@ class MainFragment : Fragment() {
         }
 
     companion object {
+        private const val ARG_SIDEBAR = "ifb_sidebar"
+
+        fun sidebar() = MainFragment().apply {
+            arguments = Bundle().apply { putBoolean(ARG_SIDEBAR, true) }
+        }
+
         private const val STATE_QUERY = "ifb_home_search_query"
     }
 }

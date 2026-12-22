@@ -218,7 +218,12 @@ public sealed partial class ClipboardSyncService
                     {
                         var text = Encoding.UTF8.GetString(data);
                         if (text == "replayed") replaying = false;
-                        else if (text == "files") RaiseCloudFilesChanged();
+                        else if (text == "files")
+                        {
+                            RaiseCloudFilesChanged();
+                            PinSync.Check(TimeSpan.FromMinutes(1)); // 旧版中转不分类别，固定条目变了也只说 "files"
+                        }
+                        else if (text == "pins") PinSync.Check(TimeSpan.Zero);
                         else if (text.StartsWith("xfer ", StringComparison.Ordinal)) KickCf(force: true);
                         continue;
                     }
@@ -275,7 +280,16 @@ public sealed partial class ClipboardSyncService
     {
         var ws = _relayWs;
         if (ws == null || item.Data.Length > RelayMaxMsg - 4096) return false;
-        var m = ClipMessage.Of("clip",
+        var ok = await RelaySendOneAsync(ws, item);
+        // 中转替每台设备只留最后一条：截图发完把文字补回去，晚上线的设备才拿得到
+        if (ok && item.Hist && _latest is { } text && text.Data.Length <= 64 * 1024 && NowMs() - text.Ts < (long)CatchUpWindow.TotalMilliseconds)
+            await RelaySendOneAsync(ws, text);
+        return ok;
+    }
+
+    private async Task<bool> RelaySendOneAsync(ClientWebSocket ws, ClipItem item)
+    {
+        var m = ClipMessage.Of(item.Op,
             [new("id", item.Id), new("mime", item.Mime), new("ts", item.Ts), new("from", item.From), new("name", item.Name ?? DeviceName), new("file", item.File)],
             item.Data);
         var ok = await RelaySendRawAsync(ws, ClipSyncCrypto.Seal(_keys.Enc, m.Encode()), WebSocketMessageType.Binary, _cts.Token);
@@ -287,12 +301,12 @@ public sealed partial class ClipboardSyncService
     {
         var plain = ClipSyncCrypto.Open(_keys.Enc, sealedData);
         var m = plain == null ? null : ClipMessage.Decode(plain);
-        if (m == null || m.Op != "clip" || m.Str("from") == _deviceId) return;
+        if (m == null || m.Op is not ("clip" or "hist") || m.Str("from") == _deviceId) return;
         MarkRelayDevice(m.Str("from"));
         var ts = m.Long("ts");
         if (NowMs() - ts > (long)CatchUpWindow.TotalMilliseconds) return;
         // 刚连上时补发的是各设备的「最后一条」：比本机剪贴板旧就不要盖掉
-        if (replay && ts <= Interlocked.Read(ref _lastClipTs))
+        if (replay && m.Op == "clip" && ts <= Interlocked.Read(ref _lastClipTs))
         {
             if (m.Str("id") is { } id) _seenIds.TryAdd(id, NowMs());
             return;

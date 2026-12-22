@@ -7,6 +7,7 @@ package org.fcitx.fcitx5.android.ui.main.settings.category
 import org.fcitx.fcitx5.android.data.clipboard.ClipboardManager
 import org.fcitx.fcitx5.android.utils.toast
 import android.Manifest
+import android.os.Build
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.appcompat.app.AlertDialog
 import androidx.lifecycle.lifecycleScope
@@ -21,6 +22,8 @@ import org.fcitx.fcitx5.android.data.prefs.AppPrefs
 import org.fcitx.fcitx5.android.ifboard.Features
 import org.fcitx.fcitx5.android.ifboard.SmsCodeHelper
 import org.fcitx.fcitx5.android.ifboard.clipsync.ClipSync
+import org.fcitx.fcitx5.android.ifboard.clipsync.ClipSyncTile
+import org.fcitx.fcitx5.android.ifboard.clipsync.PinSync
 import org.fcitx.fcitx5.android.input.clipboard.ClipboardSyncBarState
 import org.fcitx.fcitx5.android.ui.common.showWarm
 import org.fcitx.fcitx5.android.ui.main.settings.SettingsRoute
@@ -32,6 +35,7 @@ class CategoryClipboardFragment : CategoryPreferenceFragment(AppPrefs.getInstanc
 
     private var smsOtpPref: SwitchPreferenceCompat? = null
     private var historySection: PreferenceCategory? = null
+    private var syncSection: PreferenceCategory? = null
     private var panelSyncPref: SwitchPreferenceCompat? = null
     private var masterPref: SwitchPreferenceCompat? = null
 
@@ -103,7 +107,10 @@ class CategoryClipboardFragment : CategoryPreferenceFragment(AppPrefs.getInstanc
             ) {
                 AlertDialog.Builder(ctx)
                     .setTitle(R.string.clear_clb_db)
-                    .setMessage(R.string.clear_clp_db_confirm)
+                    .setMessage(
+                        getString(R.string.clear_clp_db_confirm) +
+                            if (PinSync.on) "\n\n固定的内容会一起从其他设备删掉。" else ""
+                    )
                     .setPositiveButton(android.R.string.ok) { _, _ ->
                         lifecycleScope.launch {
                             withContext(Dispatchers.IO) { ClipboardManager.nukeTable() }
@@ -114,6 +121,27 @@ class CategoryClipboardFragment : CategoryPreferenceFragment(AppPrefs.getInstanc
                     .create()
                     .showWarm(destructive = true)
             }
+        }
+
+        syncSection = screen.addSection("和其他设备同步") {
+            fun switch(prefKey: String, name: String, note: String) = SwitchPreferenceCompat(ctx).apply {
+                key = prefKey
+                title = name
+                summary = note
+                setDefaultValue(true)
+                isIconSpaceReserved = false
+                isSingleLineTitle = false
+            }.also { addPreference(it) }
+            switch(ClipSync.PREF_SHOTS, "截图也同步", "放进其他设备的剪贴板记录，不会换掉它们正在用的内容")
+            switch(PinSync.PREF_ON, "固定的内容也同步", "固定、取消固定和删除都会同步，只限文字").setOnPreferenceChangeListener { _, on ->
+                if (on == true) view?.post { PinSync.check() } // 等开关存好再查
+                true
+            }
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.N) addKeyedPreference(
+                key = "ifb_clip_tiles",
+                titleRes = R.string.ifb_tile_settings,
+                summary = "下拉控制中心点一下，把还没同步的补齐"
+            ) { addTile() }
         }
 
         screen.addSection("短信验证码") {
@@ -148,6 +176,31 @@ class CategoryClipboardFragment : CategoryPreferenceFragment(AppPrefs.getInstanc
         masterPref?.isChecked = on // 键盘的剪贴板面板里也能改
         historySection?.isVisible = on
         panelSyncPref?.isVisible = on && Features.syncEnabled
+        syncSection?.isVisible = Features.clipSyncAvailable && ClipSync.isEnabled()
+    }
+
+    @androidx.annotation.RequiresApi(Build.VERSION_CODES.N)
+    private fun addTile() {
+        val ctx = context ?: return
+        val byHand = "下拉控制中心，点编辑，把「${getString(R.string.ifb_tile_sync)}」拖进去"
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU) {
+            AlertDialog.Builder(ctx).setTitle(R.string.ifb_tile_settings).setMessage("$byHand。")
+                .setPositiveButton(android.R.string.ok, null).create().showWarm()
+            return
+        }
+        runCatching {
+            ctx.getSystemService(android.app.StatusBarManager::class.java).requestAddTileService(
+                android.content.ComponentName(ctx, ClipSyncTile::class.java), getString(R.string.ifb_tile_sync),
+                android.graphics.drawable.Icon.createWithResource(ctx, R.drawable.ic_baseline_sync_24), ctx.mainExecutor
+            ) { code ->
+                when (code) {
+                    android.app.StatusBarManager.TILE_ADD_REQUEST_RESULT_TILE_ALREADY_ADDED -> ctx.toast("已经在控制中心里了")
+                    android.app.StatusBarManager.TILE_ADD_REQUEST_RESULT_TILE_ADDED -> ctx.toast("已加到控制中心")
+                    android.app.StatusBarManager.TILE_ADD_REQUEST_RESULT_TILE_NOT_ADDED -> {}
+                    else -> ctx.toast(byHand)
+                }
+            }
+        }.onFailure { ctx.toast(byHand) }
     }
 
     override fun onResume() {

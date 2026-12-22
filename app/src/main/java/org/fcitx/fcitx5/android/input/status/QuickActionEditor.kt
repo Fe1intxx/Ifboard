@@ -319,21 +319,30 @@ class QuickActionEditor(private val context: Context, private val palette: Color
     private var fingerX = 0f
     private var fingerY = 0f
 
+    /** 一个按钮、一个磁贴各占几格，按这块地方实际多宽来定：设置页横屏时只有右边一半 */
+    private var toolbarSpan = 2
+    private var tileSpan = 6
+
     val view: RecyclerView = object : RecyclerView(context) {
+        override fun onMeasure(widthSpec: Int, heightSpec: Int) {
+            val widthDp = MeasureSpec.getSize(widthSpec) / resources.displayMetrics.density
+            toolbarSpan = if (widthDp >= 600) 1 else 2
+            tileSpan = if (widthDp >= 720) 3 else if (widthDp >= 480) 4 else 6
+            super.onMeasure(widthSpec, heightSpec)
+        }
+
         override fun dispatchTouchEvent(ev: MotionEvent): Boolean {
             fingerX = ev.x
             fingerY = ev.y
             return super.dispatchTouchEvent(ev)
         }
     }.apply {
-        // 平板、横屏一行放得下更多
-        val wide = resources.configuration.screenWidthDp >= 600
         layoutManager = GridLayoutManager(context, SPANS).apply {
             spanSizeLookup = object : GridLayoutManager.SpanSizeLookup() {
                 override fun getSpanSize(position: Int) = when {
                     rows.getOrNull(position) !is Row.Entry -> SPANS
-                    sectionOf(position) == SECTION_TOOLBAR -> if (wide) 1 else 2
-                    else -> if (wide) 3 else 6
+                    sectionOf(position) == SECTION_TOOLBAR -> toolbarSpan
+                    else -> tileSpan
                 }
             }
         }

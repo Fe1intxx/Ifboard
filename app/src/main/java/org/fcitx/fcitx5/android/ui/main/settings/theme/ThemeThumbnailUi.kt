@@ -37,6 +37,15 @@ import splitties.views.imageDrawable
 import splitties.views.imageResource
 import splitties.views.setPaddingDp
 
+/** 皮肤缩略图统一的圆角，不带阴影 */
+internal fun View.roundThumbnail() {
+    clipToOutline = true
+    outlineProvider = object : ViewOutlineProvider() {
+        override fun getOutline(v: View, o: android.graphics.Outline) =
+            o.setRoundRect(0, 0, v.width, v.height, v.resources.displayMetrics.density * 16f)
+    }
+}
+
 class ThemeThumbnailUi(override val ctx: Context) : Ui {
 
     enum class State { Normal, Selected, LightMode, DarkMode }
@@ -68,8 +77,7 @@ class ThemeThumbnailUi(override val ctx: Context) : Ui {
     }
 
     override val root = constraintLayout {
-        outlineProvider = ViewOutlineProvider.BOUNDS
-        elevation = dp(2f)
+        roundThumbnail()
         add(bkg, lParams(matchParent, matchParent))
         add(bar, lParams(matchParent, dp(14)))
         add(spaceBar, lParams(height = dp(10)) {

@@ -883,6 +883,14 @@ class KawaiiBarComponent : UniqueViewComponent<KawaiiBarComponent, FrameLayout>(
         voiceCheckedAt = android.os.SystemClock.uptimeMillis()
     }
 
+    /** 不靠麦克风按钮，直接开始语音输入。密码框里不开 */
+    fun startVoice() {
+        if (lastCapFlags?.has(CapabilityFlag.Password) == true) return
+        if (builtinVoiceCached == null) refreshVoiceAvailabilityNow()
+        if (builtinVoiceCached == true || voiceInputSubtype == null) inputView.voiceBar.start()
+        else switchToVoiceInputCallback.onClick(view)
+    }
+
     private fun applyVoiceButton(capFlags: CapabilityFlags) {
         // Gboard style: voice typing inside the keyboard via system SpeechRecognizer;
         // fall back to switching to a voice IME when no recognition service exists

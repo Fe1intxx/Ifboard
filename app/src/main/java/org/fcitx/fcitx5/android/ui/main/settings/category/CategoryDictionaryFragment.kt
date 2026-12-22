@@ -58,6 +58,14 @@ class CategoryDictionaryFragment : CategoryPreferenceFragment() {
                 title = "当前拼音词库"
             ) { onChineseDictClick() }
 
+            addKeyedPreference(
+                key = "ifb_dict_pinyin_dict",
+                titleRes = R.string.pinyin_dict,
+                summary = "导入搜狗 .scel、.txt、.yaml 等词库，全拼和双拼都能用"
+            ) {
+                navigateWithAnim(SettingsRoute.PinyinDict(""))
+            }
+
             rimeIcePref = addKeyedPreference(
                 key = "ifb_dict_rime_ice_update",
                 title = "雾凇词库 · 检查更新"
@@ -130,13 +138,6 @@ class CategoryDictionaryFragment : CategoryPreferenceFragment() {
                 summary = "置顶的候选短语"
             ) {
                 navigateWithAnim(SettingsRoute.PinyinCustomPhrase)
-            }
-            addKeyedPreference(
-                key = "ifb_dict_pinyin_dict",
-                titleRes = R.string.pinyin_dict,
-                summary = "导入 .dict、.scel 词库"
-            ) {
-                navigateWithAnim(SettingsRoute.PinyinDict(""))
             }
         }
 

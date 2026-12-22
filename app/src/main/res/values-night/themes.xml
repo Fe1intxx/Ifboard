@@ -31,6 +31,10 @@
         <item name="android:navigationBarColor">@android:color/transparent</item>
         <item name="android:enforceNavigationBarContrast" tools:targetApi="q">false</item>
         <item name="android:enforceStatusBarContrast" tools:targetApi="q">false</item>
+        <item name="colorSurfaceInverse">#FF3A3935</item>
+        <item name="colorOnSurfaceInverse">#FFF2F0E8</item>
+        <item name="colorPrimaryInverse">#FFF0B8A3</item>
+        <item name="snackbarStyle">@style/Widget.Ifboard.Snackbar</item>
         <item name="alertDialogTheme">@style/Theme.Ifboard.AlertDialog</item>
         <item name="android:alertDialogTheme">@style/Theme.Ifboard.AlertDialog</item>
         <item name="materialAlertDialogTheme">@style/ThemeOverlay.Ifboard.AlertDialog</item>

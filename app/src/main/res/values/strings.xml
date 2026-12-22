@@ -401,4 +401,18 @@
     <string name="ifb_tablet_split_gap">Gap between halves</string>
     <string name="ifb_two_finger_sensitivity">Two-finger gesture sensitivity</string>
     <string name="ifb_cat_tablet">Tablet</string>
+    <string name="ifb_swipe_both">Up or down</string>
+    <string name="ifb_punctuation_pos_digits">Top right (digits only)</string>
+    <string name="ifb_space_behavior_voice">Start voice typing</string>
+    <string name="ifb_landscape_split">Split left and right</string>
+    <string name="ifb_landscape_split_gesture">Spread two fingers to split</string>
+    <string name="ifb_side_pad">Number pad</string>
+    <string name="ifb_side_pad_off">Off</string>
+    <string name="ifb_side_pad_left">On the left</string>
+    <string name="ifb_side_pad_right">On the right</string>
+    <string name="ifb_side_pad_width">Number pad width</string>
+    <string name="ifb_side_pad_order">Number order</string>
+    <string name="ifb_side_pad_order_phone">1 2 3 on top</string>
+    <string name="ifb_side_pad_order_computer">7 8 9 on top</string>
+    <string name="ifb_dict_empty">No dictionaries yet.\nTap + to import a .scel, .dict, .txt or .yaml file.</string>
 </resources>

@@ -227,7 +227,37 @@ object ClipboardImages {
                 }
             }
         }.onFailure { Timber.w(it, "Failed to query screenshots") }
-        return result
+        // 3. 别的手机同步过来的截图
+        File(ctx.cacheDir, "clip_images").listFiles { f -> f.name.startsWith("shot_") }?.forEach { f ->
+            val uri = FileProvider.getUriForFile(ctx, "${ctx.packageName}.clipimage", f)
+            if (shouldFilterImage(uri.toString(), f.lastModified(), isFromClipboard = false, dismissState)) return@forEach
+            if (!seenUris.add(uri.toString())) return@forEach
+            val mime = MimeTypeMap.getSingleton().getMimeTypeFromExtension(f.extension) ?: "image/png"
+            result.add(ClipboardImage(uri, mime, false, f.lastModified()))
+        }
+        return result.sortedWith(compareByDescending<ClipboardImage> { it.fromClipboard }.thenByDescending { it.timestamp })
+    }
+
+    /** [sinceMs] 之后的截图，从旧到新，最多最近 [max] 张（必须在非主线程调用） */
+    fun screenshotsSince(ctx: Context, sinceMs: Long, max: Int): List<ClipboardImage> {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.Q || !hasMediaPermission(ctx)) return emptyList()
+        return runCatching {
+            val collection = MediaStore.Images.Media.EXTERNAL_CONTENT_URI
+            val out = ArrayList<ClipboardImage>()
+            ctx.contentResolver.query(
+                collection,
+                arrayOf(MediaStore.Images.Media._ID, MediaStore.Images.Media.MIME_TYPE, MediaStore.Images.Media.DATE_ADDED),
+                "(${MediaStore.Images.Media.RELATIVE_PATH} LIKE ? OR ${MediaStore.Images.Media.RELATIVE_PATH} LIKE ?) AND " +
+                    "${MediaStore.Images.Media.DATE_ADDED} > ? AND ${MediaStore.MediaColumns.IS_PENDING} = 0",
+                arrayOf("%Screenshots%", "%截屏%", (sinceMs / 1000).toString()),
+                "${MediaStore.Images.Media.DATE_ADDED} DESC"
+            )?.use { c ->
+                while (c.moveToNext() && out.size < max) out += ClipboardImage(
+                    Uri.withAppendedPath(collection, c.getLong(0).toString()), c.getString(1) ?: "image/png", false, c.getLong(2) * 1000L
+                )
+            }
+            out.asReversed().toList()
+        }.onFailure { Timber.w(it, "Failed to query new screenshots") }.getOrDefault(emptyList())
     }
 
     fun interface OnScreenshotListener {
@@ -302,6 +332,7 @@ object ClipboardImages {
         val uriStr = img.uri.toString()
         if (lastDetectedScreenshot?.uri == img.uri || dismissedQuickUri == uriStr) return
         lastDetectedScreenshot = img
+        org.fcitx.fcitx5.android.ifboard.clipsync.ClipSync.syncScreenshots()
         val snapshot = synchronized(screenshotListeners) { screenshotListeners.toList() }
         snapshot.forEach {
             runCatching { it.onScreenshot(img) }.onFailure { t -> Timber.w(t) }

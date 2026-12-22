@@ -576,6 +576,7 @@ class ClipboardWindow : InputWindow.ExtendedInputWindow<ClipboardWindow>() {
     override fun onAttached() {
         clearPendingImageDismiss()
         ClipboardManager.pruneExpired()
+        org.fcitx.fcitx5.android.ifboard.clipsync.PinSync.check(20_000L) // 打开面板就想看到别处刚固定的
         val isEmpty = ClipboardManager.itemCount == 0
         val isListening = clipboardEnabledPref.getValue()
         val initialState = when {

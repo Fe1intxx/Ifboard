@@ -66,10 +66,11 @@ class HostColorService : AccessibilityService() {
      * @param panel 键盘现在的面板颜色，用来确认截到的画面里键盘已经停在 [keyboard]
      * @param glass 面板是玻璃时盖了多浓；不透明时为 null
      * @param sheen 玻璃最上沿的高光有多浓
+     * @param seams 边缘有流光时，改在这些高度量玻璃；没有流光为 null
      * @param onResult 在后台线程回调
      */
     @RequiresApi(Build.VERSION_CODES.R)
-    fun sampleAbove(keyboard: Rect, panel: Int, glass: Float?, sheen: Float, onResult: (Result) -> Unit) = capture(onResult) { bmp ->
+    fun sampleAbove(keyboard: Rect, panel: Int, glass: Float?, sheen: Float, seams: List<Int>?, onResult: (Result) -> Unit) = capture(onResult) { bmp ->
         val top = keyboard.top
         if (top < 120 || top + SLACK_BELOW + 4 >= bmp.height) return@capture Result.Sampled(null)
         val left = keyboard.left.coerceIn(0, bmp.width - 1)
@@ -96,7 +97,7 @@ class HostColorService : AccessibilityService() {
         // 多取几行，躲开应用自己画的分隔线
         Result.Sampled(PlateColor.plateOf(listOf(2, 6, 12).map { bmp.row(edge - it, left, right) }) {
             (2 until edge / 4 step 16).fold(IntArray(0)) { acc, dy -> acc + bmp.row(edge - dy, left, right) }
-        }, glass?.let { bmp.glassColor(keyboard, panel, it) }, glass != null && bmp.picture(keyboard, panel, glass))
+        }, glass?.let { bmp.glassColor(keyboard, panel, it, seams) }, glass != null && bmp.picture(keyboard, panel, glass, seams))
     }
 
     /**
@@ -129,8 +130,19 @@ class HostColorService : AccessibilityService() {
         return IntArray((line.size + 3) / 4) { line[it * 4] }
     }
 
+    /** 下半截的几条横缝，两头让开流光照得到的地方 */
+    private fun Bitmap.lowerSeams(keyboard: Rect, seams: List<Int>): List<IntArray> {
+        val aside = keyboard.width() / 8
+        return seams.filter { it in keyboard.centerY() until minOf(keyboard.bottom, height) }
+            .map { row(it, (keyboard.left + aside).coerceAtLeast(0), (keyboard.right - aside).coerceAtMost(width)) }
+    }
+
     /** 左右两条窄缝，再加键盘最底下一整行，那里没有按键 */
-    private fun Bitmap.picture(keyboard: Rect, panel: Int, glass: Float): Boolean {
+    private fun Bitmap.picture(keyboard: Rect, panel: Int, glass: Float, seams: List<Int>?): Boolean {
+        if (seams != null) {
+            val none = IntArray(0)
+            return lowerSeams(keyboard, seams).any { PlateColor.showsPicture(it, none, none, panel, glass) }
+        }
         val bottom = minOf(keyboard.bottom, height)
         val x0 = (keyboard.left + EDGE_GAP).coerceIn(0, width - 1)
         val x1 = (keyboard.right - 1 - EDGE_GAP).coerceIn(0, width - 1)
@@ -143,7 +155,9 @@ class HostColorService : AccessibilityService() {
      * 玻璃面板中下部的颜色，沿左右两边按键外面的窄缝量。
      * 不能在上半截量：那里有一层高光，模糊还会把上面的页面带进来
      */
-    private fun Bitmap.glassColor(keyboard: Rect, panel: Int, glass: Float): Int? {
+    private fun Bitmap.glassColor(keyboard: Rect, panel: Int, glass: Float, seams: List<Int>?): Int? {
+        if (seams != null) return lowerSeams(keyboard, seams).map(PlateColor::median)
+            .lastOrNull { PlateColor.isPanel(it, panel, glass) }
         val h = keyboard.height()
         val xs = listOf(keyboard.left + EDGE_GAP, keyboard.right - 1 - EDGE_GAP).filter { it in 0 until width }
         val ys = (keyboard.top + h / 2 until minOf(keyboard.top + h * 4 / 5, height)).step(4)

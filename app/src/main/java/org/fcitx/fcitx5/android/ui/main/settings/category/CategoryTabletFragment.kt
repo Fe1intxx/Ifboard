@@ -23,6 +23,9 @@ class CategoryTabletFragment : CategoryPreferenceFragment(AppPrefs.getInstance()
         screen.addSection("左右分体键盘") {
             addManaged(kb, "ifb_tablet_split", "ifb_tablet_split_gap")
         }
+        screen.addSection("数字区") {
+            addManaged(kb, "ifb_side_pad", "ifb_side_pad_width", "ifb_side_pad_order")
+        }
         screen.addSection("滑行输入") {
             addManaged(kb, "glide_typing", "glide_sensitivity")
         }

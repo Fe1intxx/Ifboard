@@ -122,16 +122,31 @@ abstract class BaseKeyboard(
         symbolSwipeKeys.forEach { it.swipeThresholdY = d }
     }
 
-    private fun customSwipe(v: View?): KeySwipeBinding? =
-        letterKeys[v as? KeyView ?: return null]?.let { KeySwipeActions[it] }
+    private fun customSwipe(v: View?, up: Boolean): KeySwipeBinding? =
+        letterKeys[v as? KeyView ?: return null]?.let { KeySwipeActions.get(it, up, swipeSymbolDirection) }
 
     /** 这个键的滑动方向：设了自定义动作的键，即使关掉了「滑动输入符号」也能下滑触发 */
-    private fun swipeDirectionOf(v: View?): SwipeSymbolDirection = when {
-        customSwipe(v) != null ->
-            if (swipeSymbolDirection == SwipeSymbolDirection.Disabled) SwipeSymbolDirection.Down else swipeSymbolDirection
+    private fun swipeDirectionOf(v: View?): SwipeSymbolDirection {
+        val dir = swipeSymbolDirection
         // 没有下滑符号的键，整个滑动都归滑行输入
-        ((v as? KeyView)?.def as? KeyDef.Appearance.AltText)?.altText?.isEmpty() == true -> SwipeSymbolDirection.Disabled
-        else -> swipeSymbolDirection
+        val blank = ((v as? KeyView)?.def as? KeyDef.Appearance.AltText)?.altText?.isEmpty() == true
+        if (dir == SwipeSymbolDirection.Both) {
+            if (!blank) return dir
+            val up = customSwipe(v, true) != null
+            val down = customSwipe(v, false) != null
+            return when {
+                up && down -> dir
+                up -> SwipeSymbolDirection.Up
+                down -> SwipeSymbolDirection.Down
+                else -> SwipeSymbolDirection.Disabled
+            }
+        }
+        return when {
+            customSwipe(v, false) != null ->
+                if (dir == SwipeSymbolDirection.Disabled) SwipeSymbolDirection.Down else dir
+            blank -> SwipeSymbolDirection.Disabled
+            else -> dir
+        }
     }
 
     fun findKeyAt(rawX: Float, rawY: Float): Pair<KeyView, KeyAction>? {
@@ -255,7 +270,7 @@ abstract class BaseKeyboard(
         spaceSwipeMoveCursor.registerOnChangeListener(spaceSwipeChangeListener)
     }
 
-    // ---------------------------------------------------------------- 平板：左右分体
+    // ---------------------------------------------------------------- 平板、手机横屏：左右分体
 
     /** 这种键盘能不能分成左右两半（字母和符号键盘可以，数字键盘不分） */
     protected open val splittable: Boolean get() = false
@@ -266,20 +281,38 @@ abstract class BaseKeyboard(
     /** 现在中间空了多宽（占整个键盘的比例），0 是没有分开 */
     private var splitGap = 0f
 
+    /** 相邻两排按键之间的缝在屏幕上的高度；按键挨得没有缝时为空 */
+    fun seamsOnScreen(): List<Int> {
+        val gap = keyRows.firstOrNull()?.getChildAt(0) as? KeyView
+        if (gap == null || gap.vMargin < 2) return emptyList()
+        val at = IntArray(2)
+        return keyRows.drop(1).map { it.getLocationOnScreen(at); at[1] }
+    }
+
     private var splitWidthPx = 0
 
     val isSplit: Boolean get() = splitGap > 0f
 
+    /** 旁边放着数字区：字母已经靠到一侧，不再分成两半 */
+    var besideNumbers = false
+
     /** 悬浮、单手或竖屏小平板时键盘本来就窄，再分开就按不准了 */
-    private fun wideEnough(widthPx: Int) = splittable && widthPx >= dp(560)
+    private fun wideEnough(widthPx: Int) = splittable && !besideNumbers && widthPx >= dp(560) &&
+        (DeviceType.isTablet || phoneLandscape)
+
+    /** 手机只在横屏时分开 */
+    private val phoneLandscape: Boolean
+        get() = resources.configuration.orientation == android.content.res.Configuration.ORIENTATION_LANDSCAPE &&
+            !prefs.keyboard.floatingKeyboard.getValue()
 
     /** 现在双指拉开能不能分成两半；不能时手势不起作用，也不改开关 */
     val canSplit: Boolean get() = wideEnough(width)
 
     private fun wantedSplitGap(widthPx: Int): Float {
         val kb = prefs.keyboard
-        if (!kb.tabletSplit.getValue() || !DeviceType.isTablet || !wideEnough(widthPx)) return 0f
-        return kb.tabletSplitGap.getValue() / 100f
+        if (!wideEnough(widthPx)) return 0f
+        if (DeviceType.isTablet) return if (kb.tabletSplit.getValue()) kb.tabletSplitGap.getValue() / 100f else 0f
+        return if (kb.landscapeSplit.getValue()) kb.landscapeGap.getValue() / 100f else 0f
     }
 
     private fun applySplit(gap: Float, widthPx: Int) {
@@ -551,7 +584,7 @@ abstract class BaseKeyboard(
                                         swipeDirectionOf(touchedKeys[view] ?: view).checkY(event.totalY)
                                     ) {
                                         val owner = touchedKeys[view] ?: view
-                                        when (val custom = customSwipe(owner)) {
+                                        when (val custom = customSwipe(owner, event.totalY < 0)) {
                                             null -> onAction(swipeActions[owner] ?: it.action)
                                             is KeySwipeBinding.Command ->
                                                 onAction(KeyAction.KeySwipeCommandAction(custom.command))
@@ -637,7 +670,7 @@ abstract class BaseKeyboard(
                                     GestureType.Move -> {
                                         val owner = touchedKeys[view] ?: view
                                         val triggered = swipeDirectionOf(owner).checkY(event.totalY)
-                                        val text = if (triggered) customSwipe(owner)?.short ?: swipeHints[owner] ?: it.alternative
+                                        val text = if (triggered) customSwipe(owner, event.totalY < 0)?.short ?: swipeHints[owner] ?: it.alternative
                                         else it.content
                                         onPopupAction(
                                             PopupAction.PreviewUpdateAction(view.id, text)
@@ -898,19 +931,20 @@ abstract class BaseKeyboard(
         val along = when (swipeDirectionOf(start)) {
             SwipeSymbolDirection.Down -> dy
             SwipeSymbolDirection.Up -> -dy
+            SwipeSymbolDirection.Both -> dy.absoluteValue
             SwipeSymbolDirection.Disabled -> 0f
         }
         val row = letterKeys[start]?.let { g.cy[it - 'a'] } ?: glideXY[1]
+        val up = dy < 0f
         val lastRow = when (swipeDirectionOf(start)) {
-            SwipeSymbolDirection.Down -> (0 until 26).none { g.present[it] && g.cy[it] > row + 0.5f * g.keyH }
-            SwipeSymbolDirection.Up -> (0 until 26).none { g.present[it] && g.cy[it] < row - 0.5f * g.keyH }
             SwipeSymbolDirection.Disabled -> false
+            else -> (0 until 26).none { g.present[it] && if (up) g.cy[it] < row - 0.5f * g.keyH else g.cy[it] > row + 0.5f * g.keyH }
         }
         // 朝着下滑动作方向的短划留给按键自己；其余跨键、斜向、较长的轨迹进入滑行输入
         // （覆盖 d->e, u->h, e->d 等 2~3 键高频词）
         if (GlideGate.starts(
                 dx, along, glidePathLen, ev.eventTime - glideDownTime, over != null && over !== start,
-                g.keyW, g.keyH, customSwipe(start) != null, glideSensitivity, lastRow, typingBusy
+                g.keyW, g.keyH, customSwipe(start, up) != null, glideSensitivity, lastRow, typingBusy
             )
         ) {
             beginGlide(ev)

@@ -400,4 +400,18 @@
     <string name="ifb_tablet_split_gap">中间空多宽</string>
     <string name="ifb_two_finger_sensitivity">双指手势灵敏度</string>
     <string name="ifb_cat_tablet">平板</string>
+    <string name="ifb_swipe_both">上下都可以</string>
+    <string name="ifb_punctuation_pos_digits">右上（只显示数字）</string>
+    <string name="ifb_space_behavior_voice">开始语音输入</string>
+    <string name="ifb_landscape_split">左右分开</string>
+    <string name="ifb_landscape_split_gesture">双指拉开分开、捏拢合并</string>
+    <string name="ifb_side_pad">数字区</string>
+    <string name="ifb_side_pad_off">不显示</string>
+    <string name="ifb_side_pad_left">放在左边</string>
+    <string name="ifb_side_pad_right">放在右边</string>
+    <string name="ifb_side_pad_width">数字区宽度</string>
+    <string name="ifb_side_pad_order">数字排列</string>
+    <string name="ifb_side_pad_order_phone">1 2 3 在上</string>
+    <string name="ifb_side_pad_order_computer">7 8 9 在上</string>
+    <string name="ifb_dict_empty">还没有导入词库\n点右下角的加号，选搜狗 .scel、.txt 或 .yaml 文件</string>
 </resources>

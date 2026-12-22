@@ -28,6 +28,7 @@ import org.fcitx.fcitx5.android.data.pinyin.PinyinDictManager
 import org.fcitx.fcitx5.android.data.pinyin.dict.BuiltinDictionary
 import org.fcitx.fcitx5.android.data.pinyin.dict.LibIMEDictionary
 import org.fcitx.fcitx5.android.data.pinyin.dict.PinyinDictionary
+import org.fcitx.fcitx5.android.ifboard.UserDicts
 import org.fcitx.fcitx5.android.ui.common.BaseDynamicListUi
 import org.fcitx.fcitx5.android.ui.common.OnItemChangedListener
 import org.fcitx.fcitx5.android.ui.main.EditDeleteMenuProvider
@@ -38,6 +39,7 @@ import org.fcitx.fcitx5.android.utils.importErrorDialog
 import org.fcitx.fcitx5.android.utils.lazyRoute
 import org.fcitx.fcitx5.android.utils.notificationManager
 import org.fcitx.fcitx5.android.utils.queryFileName
+import org.fcitx.fcitx5.android.utils.toast
 import java.util.concurrent.atomic.AtomicBoolean
 
 class PinyinDictionaryFragment : Fragment(), OnItemChangedListener<PinyinDictionary> {
@@ -103,6 +105,7 @@ class PinyinDictionaryFragment : Fragment(), OnItemChangedListener<PinyinDiction
         createNotificationChannel()
         registerLauncher()
         ui.addOnItemChangedListener(this)
+        ui.setEmptyHint(getString(R.string.ifb_dict_empty))
         resetDustman()
         return ui.root
     }
@@ -150,11 +153,11 @@ class PinyinDictionaryFragment : Fragment(), OnItemChangedListener<PinyinDiction
         lifecycleScope.launch {
             val id = IMPORT_ID++
             val fileName = cr.queryFileName(uri) ?: return@launch
-            if (PinyinDictionary.Type.fromFileName(fileName) == null) {
+            if (PinyinDictionary.Type.fromFileName(fileName) == null && !PinyinDictManager.isYaml(fileName)) {
                 ctx.importErrorDialog(R.string.invalid_dict)
                 return@launch
             }
-            val entryName = fileName.substringBeforeLast('.')
+            val entryName = PinyinDictManager.nameOf(fileName)
             if (ui.entries.any { it.name == entryName }) {
                 ctx.importErrorDialog(R.string.dict_already_exists)
                 return@launch
@@ -173,6 +176,8 @@ class PinyinDictionaryFragment : Fragment(), OnItemChangedListener<PinyinDiction
                     PinyinDictManager.importFromInputStream(inputStream, fileName).getOrThrow()
                 }
                 ui.addItem(item = imported)
+                ctx.toast("正在加入词库…")
+                UserDicts.sync(ctx)
             } catch (e: Exception) {
                 ctx.importErrorDialog(e)
             }
@@ -181,6 +186,8 @@ class PinyinDictionaryFragment : Fragment(), OnItemChangedListener<PinyinDiction
     }
 
     private fun reloadDict() {
+        // 雾凇、双拼等 Rime 方案也要跟着变；它自己会看有没有变化
+        UserDicts.sync(requireContext())
         if (!dustman.dirty) return
         resetDustman()
         // Save the reference to NotificationManager, because reloadDict() could be called

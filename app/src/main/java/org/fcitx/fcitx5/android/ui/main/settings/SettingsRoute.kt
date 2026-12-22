@@ -170,7 +170,10 @@ sealed class SettingsRoute : Parcelable {
     /* ========== Android ========== */
 
     @Serializable
-    data object Theme : SettingsRoute()
+    data class Theme(
+        /** 先给哪一种外观选：light / dark；不写就按手机现在的 */
+        val slot: String? = null
+    ) : SettingsRoute()
 
     @Serializable
     data object VirtualKeyboard : SettingsRoute()
@@ -396,7 +399,7 @@ sealed class SettingsRoute : Parcelable {
             /* ========== Android ========== */
 
             fragment<ThemeFragment, Theme> {
-                label = ctx.getString(R.string.theme)
+                label = ctx.getString(R.string.ifb_keyboard_skin)
             }
             fragment<KeyboardSettingsFragment, VirtualKeyboard> {
                 label = ctx.getString(R.string.virtual_keyboard)

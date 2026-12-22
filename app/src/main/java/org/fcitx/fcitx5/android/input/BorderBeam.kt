@@ -62,6 +62,9 @@ class BorderBeam(private val view: View, private val content: View, private val 
         }
     }
 
+    /** 正挂在键盘上，边缘的颜色是掺了光的 */
+    val showing get() = light.callback != null
+
     private fun elapsed() = SystemClock.uptimeMillis() - startedAt
 
     private val follow = View.OnLayoutChangeListener { v, _, _, _, _, _, _, _, _ ->

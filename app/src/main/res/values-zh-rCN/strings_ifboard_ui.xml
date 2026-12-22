@@ -13,6 +13,7 @@
     <string name="ifb_cat_keys">按键与纠错</string>
     <string name="ifb_cat_voice">语音输入</string>
     <string name="ifb_cat_appearance">主题与颜色</string>
+    <string name="ifb_keyboard_skin">键盘皮肤</string>
     <string name="ifb_cat_feedback">声音与振动</string>
     <string name="ifb_cat_clipboard">剪贴板</string>
     <string name="ifb_cat_sync">同步与传输</string>
@@ -84,4 +85,7 @@
     <string name="ifb_accent_group_warm">暖色</string>
     <string name="ifb_accent_group_cool">冷色</string>
     <string name="ifb_accent_group_neutral">中性</string>
+    <string name="ifb_tile_sync">同步剪贴板</string>
+    <string name="ifb_tile_busy">正在处理…</string>
+    <string name="ifb_tile_settings">控制中心按钮</string>
 </resources>

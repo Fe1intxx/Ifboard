@@ -1050,8 +1050,10 @@ public partial class App : System.Windows.Application
         // 每 1 分钟检查一次纯内存调度条件，确保固定时间点（HH:mm）与短间隔（30 分钟）准时触发
         _autoBgTimer = new DispatcherTimer { Interval = TimeSpan.FromMinutes(1) };
         _autoBgTimer.Tick += (_, _) => _ = TryAutoDailySyncAsync();
+        _autoBgTimer.Tick += (_, _) => PinSync.Check(TimeSpan.FromMinutes(30));
         _autoBgTimer.Start();
         ClipboardSyncService.CloudFilesChanged += OnCloudFilesChanged;
+        PinSync.Restore();
         StartLightWatcher();
         _ = RunInitialBackgroundChecksAsync();
     }

@@ -39,6 +39,7 @@ import org.fcitx.fcitx5.android.input.HostAppearance
 import org.fcitx.fcitx5.android.input.KeyboardPopupMenu
 import org.fcitx.fcitx5.android.input.keyboardMenuContext
 import org.fcitx.fcitx5.android.utils.AppUtil
+import org.fcitx.fcitx5.android.utils.toast
 import org.fcitx.fcitx5.android.utils.DeviceUtil
 import org.fcitx.fcitx5.android.utils.alpha
 import org.fcitx.fcitx5.android.utils.styledColorCompat
@@ -187,13 +188,7 @@ class QuickActionComponent : UniqueComponent<QuickActionComponent>(), Dependent,
             Type.TextEditing -> windowManager.attachWindow(TextEditingWindow())
             Type.EditLayout -> windowManager.attachWindow(QuickActionEditWindow())
             Type.OneHanded -> {
-                val cur = oneHandedMode.getValue()
-                // 关 → 开（回到上次用的那一侧，默认右手）；开 → 关
-                val next = if (cur == OneHanded.OFF) prefs.internal.oneHandedLastSide.getValue()
-                    .takeIf { it == OneHanded.LEFT || it == OneHanded.RIGHT } ?: OneHanded.RIGHT
-                else OneHanded.OFF
-                if (next != OneHanded.OFF && floatingKeyboard.getValue()) floatingKeyboard.setValue(false)
-                oneHandedMode.setValue(next)
+                OneHanded.toggle(context)
                 windowManager.attachWindow(KeyboardWindow)
             }
             Type.SyncDict -> syncDict()
@@ -283,21 +278,36 @@ class QuickActionComponent : UniqueComponent<QuickActionComponent>(), Dependent,
     }
 
     private fun openPasswordManager() {
-        val pkg = QuickActionCatalog.passwordManagerPackage(context)
-        val intent = pkg?.let { context.packageManager.getLaunchIntentForPackage(it) }
-        if (intent == null) {
-            toast("没有找到自动填充服务（系统设置 → 密码与自动填充）")
+        val intents = QuickActionCatalog.passwordManagerIntents(context)
+        if (intents.isEmpty()) {
+            toast("还没有选密码软件（系统设置 → 密码与自动填充）")
             return
         }
-        runCatching {
-            context.startActivity(intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
-        }.onFailure { toast("无法打开 $pkg") }
+        // 前一种打不开就试下一种
+        val opened = intents.any {
+            runCatching { context.startActivity(it.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) }.isSuccess
+        }
+        if (!opened) toast("打不开系统默认的密码软件")
     }
 
     object OneHanded {
         const val OFF = "off"
         const val LEFT = "left"
         const val RIGHT = "right"
+
+        fun available(context: Context): Boolean =
+            context.resources.configuration.orientation != android.content.res.Configuration.ORIENTATION_LANDSCAPE
+
+        /** 关 → 开（回到上次用的那一侧，默认右手）；开 → 关。横屏时不生效，说一声就好，别留到竖屏才突然变 */
+        fun toggle(context: Context) {
+            if (!available(context)) return context.toast("单手模式只在竖屏能用")
+            val prefs = AppPrefs.getInstance()
+            val mode = prefs.internal.oneHandedMode
+            if (mode.getValue() != OFF) return mode.setValue(OFF)
+            val floating = prefs.keyboard.floatingKeyboard
+            if (floating.getValue()) floating.setValue(false)
+            mode.setValue(prefs.internal.oneHandedLastSide.getValue().takeIf { it == LEFT } ?: RIGHT)
+        }
     }
 
 }

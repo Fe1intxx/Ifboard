@@ -44,7 +44,14 @@ class AccentPreference(context: Context, private val onPicked: () -> Unit) : Pre
         box.removeAllViews()
         val current = pref.getValue()
         val muted = WarmPaperUi.palette(context).muted
-        AppAccent.entries.filter { it.available }.groupBy { it.group }.forEach { (group, list) ->
+        val all = AppAccent.entries.filter { it.available }
+        if (!expanded) {
+            // 平时只露一行：正在用的排第一个
+            box.addView(row((listOf(current) + all).distinct().filter { it != AppAccent.Custom }.take(3) + AppAccent.Custom, current))
+            box.addView(toggle("更多颜色"))
+            return
+        }
+        all.groupBy { it.group }.forEach { (group, list) ->
             box.addView(TextView(context).apply {
                 // 没有动态取色的旧系统只剩「自己调」，用不着标题
                 if (list.size == 1) visibility = View.GONE
@@ -53,18 +60,36 @@ class AccentPreference(context: Context, private val onPicked: () -> Unit) : Pre
                 setTextColor(muted)
                 setPadding(0, WarmPaperUi.dp(context, 10f), 0, 0)
             })
-            box.addView(FlexboxLayout(context).apply {
-                flexWrap = FlexWrap.WRAP
-                list.forEach { accent ->
-                    addView(swatch(accent, accent == current).also { if (accent == justPicked) Motion.pop(it.getChildAt(0)) })
-                }
-            })
+            box.addView(row(list, current))
         }
+        box.addView(toggle("收起"))
         // 弹过就算，滚出去再回来不用再弹。换色会连着刷新几次，所以晚一点清
         if (justPicked != null) box.postDelayed({ justPicked = null }, 300)
     }
 
     private var justPicked: AppAccent? = null
+    private var expanded = false
+
+    private fun row(list: List<AppAccent>, current: AppAccent) = FlexboxLayout(context).apply {
+        flexWrap = FlexWrap.WRAP
+        list.distinct().forEach { accent ->
+            addView(swatch(accent, accent == current).also { if (accent == justPicked) Motion.pop(it.getChildAt(0)) })
+        }
+    }
+
+    private fun toggle(label: String) = TextView(context).apply {
+        text = label
+        typeface = WarmPaperUi.MEDIUM
+        setTextSize(TypedValue.COMPLEX_UNIT_SP, 14f)
+        setTextColor(WarmPaperUi.palette(context).brandInk)
+        gravity = Gravity.CENTER
+        minHeight = WarmPaperUi.dp(context, 44f)
+        background = WarmPaperUi.pillRipple(context, Color.TRANSPARENT)
+        setOnClickListener {
+            expanded = !expanded
+            notifyChanged()
+        }
+    }
 
     private fun rainbow() = GradientDrawable().apply {
         shape = GradientDrawable.OVAL

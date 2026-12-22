@@ -11,6 +11,7 @@
  *   · 补发完毕后发一个文本帧 "replayed"，客户端据此区分「旧内容补发」和「实时内容」。
  *   · 客户端发文本 "sync"：重新补发一遍并以 "replayed" 结束（弹出键盘时用来补收，顺带检验连接是否还活着）。
  *   · 文本帧 "ping" → "pong"：保活，由运行时直接应答，不唤醒 Durable Object、不计费。
+ *   · 文本帧 "pins"：由服务端发出，表示有设备改了剪贴板的固定条目。
  *   · 文本帧 "files"：由服务端发出，表示有设备刚写入了文件存储，在线设备可以立刻拉一次。
  *
  * 二、文件存储（HTTPS，词库 / 设置同步用）
@@ -24,6 +25,7 @@
  *   DELETE /v1/<room>/f          清空本房间的全部文件 → 204
  *   可选请求头 X-Ifb-Dev：写入后通知 "files" 时跳过这台设备自己的连接。
  *   可选请求头 X-Ifb-Quiet: 1：这次写入不通知 "files"（收到通知后做的同步再上传时用，免得几台设备互相触发）。
+ *   可选请求头 X-Ifb-Notice: pins：在线设备收到的是文本 "pins" 而不是 "files"（只改了剪贴板固定条目，不用同步词库）。
  *
  *   id   = HMAC(store, 路径) 的前 32 位十六进制；meta = 加密后的 {路径, sha256, mtime, 设备}（base64）。
  *   内容 = 客户端 gzip 后再 AES-GCM 加密的密文。服务端看不到路径，也看不到内容。
@@ -269,11 +271,11 @@ export class Room {
     await this.ctx.storage.deleteAll();
   }
 
-  notify(exceptDev) {
+  notify(exceptDev, what = "files") {
     for (const ws of this.ctx.getWebSockets()) {
       const { dev } = ws.deserializeAttachment() ?? {};
       if (exceptDev && dev === exceptDev) continue;
-      try { ws.send("files"); } catch {}
+      try { ws.send(what); } catch {}
     }
   }
 
@@ -350,7 +352,9 @@ export class Room {
              meta = excluded.meta, chunks = excluded.chunks`,
           id, ver, ts, body.byteLength, meta, n);
       });
-      if (request.headers.get("X-Ifb-Quiet") !== "1") this.notify(dev);
+      if (request.headers.get("X-Ifb-Quiet") !== "1") {
+        this.notify(dev, request.headers.get("X-Ifb-Notice") === "pins" ? "pins" : "files");
+      }
       return json({ ver, ts });
     }
 

@@ -248,6 +248,23 @@ class AppPrefs(private val sharedPreferences: SharedPreferences) {
         val tabletSplit = switch(R.string.ifb_tablet_split, "ifb_tablet_split", false)
         val tabletSplitGesture = switch(R.string.ifb_tablet_split_gesture, "ifb_tablet_split_gesture", true)
         val tabletSplitGap = int(R.string.ifb_tablet_split_gap, "ifb_tablet_split_gap", 24, 12, 44, "%", 2)
+        // 手机横屏（平板用上面的分体设置）
+        val landscapeSplit = switch(R.string.ifb_landscape_split, "ifb_landscape_split", false)
+        val landscapeSplitGesture = switch(R.string.ifb_landscape_split_gesture, "ifb_landscape_split_gesture", true)
+        val landscapeGap = int(R.string.ifb_tablet_split_gap, "ifb_landscape_gap", 34, 16, 56, "%", 2)
+
+        // 字母旁边的数字区：手机横屏和平板共用
+        val sidePad = enumList(
+            R.string.ifb_side_pad, "ifb_side_pad", org.fcitx.fcitx5.android.input.keyboard.SidePadPosition.Off
+        )
+        val sidePadWidth = int(R.string.ifb_side_pad_width, "ifb_side_pad_width", 26, 18, 36, "%", 1) {
+            sidePad.getValue() != org.fcitx.fcitx5.android.input.keyboard.SidePadPosition.Off
+        }
+        val sidePadOrder = enumList(
+            R.string.ifb_side_pad_order, "ifb_side_pad_order", org.fcitx.fcitx5.android.input.keyboard.SidePadOrder.Phone
+        ) {
+            sidePad.getValue() != org.fcitx.fcitx5.android.input.keyboard.SidePadPosition.Off
+        }
         val twoFingerSensitivity = enumList(
             R.string.ifb_two_finger_sensitivity, "ifb_two_finger_sensitivity", TwoFingerSensitivity.Standard
         )

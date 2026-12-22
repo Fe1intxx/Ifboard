@@ -393,23 +393,71 @@ class AltTextKeyView(ctx: Context, theme: Theme, def: KeyDef.Appearance.AltText)
     /** 用户给下滑指定的动作（「复制」等），比数字宽，单独排版以免压到字母 */
     private var actionHint = false
 
+    // 要写在 init 前面：init 里排版时就会用到
+    /** 上滑、下滑各不相同时，标在字母下面的那一个；没用到就不创建 */
+    private var lowerText: AutoScaleTextView? = null
+    private var lowerHint = ""
+    private val altDef get() = def as KeyDef.Appearance.AltText
+
     init {
         appearanceView.apply {
             add(altText, lParams(wrapContent, wrapContent))
         }
+        // 声调符号在字体里都贴着顶，挪到键的中间
+        if (def.displayText in "ˇˋˊ˙") mainText.translationY = dp(9).toFloat()
         applyLayout(resources.configuration.orientation)
     }
 
-    fun setHint(text: String, action: Boolean) {
+    /** 写在字母下面的小字：下滑的内容，没有就写键名 */
+    private val lower get() = lowerHint.ifEmpty { altDef.root }
+
+    /** [lower] 非空：[text] 是上滑的内容，[lower] 是下滑的内容 */
+    fun setHint(text: String, action: Boolean, lower: String = "") {
         altText.text = text
-        if (action == actionHint) return
+        if (action == actionHint && lower == lowerHint) return
         actionHint = action
+        lowerHint = lower
         applyLayout(resources.configuration.orientation)
     }
 
-    private fun applyTopRightAltTextPosition() {
+    /** 横屏的键又宽又矮：下面的小字放到右下角，不和字母抢高度 */
+    private val lowerInCorner get() = isLandscapeFor(resources.configuration.orientation)
+
+    private fun applyLowerText(show: Boolean) {
+        if (!show) {
+            lowerText?.visibility = View.GONE
+            return
+        }
+        val view = lowerText ?: view(::AutoScaleTextView) {
+            isClickable = false
+            isFocusable = false
+            setTypeface(GboardFont.get(context) ?: typeface, Typeface.NORMAL)
+            textDirection = View.TEXT_DIRECTION_FIRST_STRONG_LTR
+            setTextColor(altText.textColors)
+        }.also {
+            lowerText = it
+            appearanceView.addView(it, ConstraintLayout.LayoutParams(wrapContent, wrapContent).apply {
+                leftToLeft = parentId
+                rightToRight = parentId
+                bottomToBottom = parentId
+            })
+        }
+        val corner = lowerInCorner
+        view.text = lower
+        view.setTextSize(TypedValue.COMPLEX_UNIT_DIP, if (lower.length > 1) 8.5f else 10.5f)
+        view.updateLayoutParams<ConstraintLayout.LayoutParams> {
+            bottomMargin = vMargin + if (corner) dp(2) else dp(1)
+            leftToLeft = if (corner) unset else parentId
+            rightMargin = if (corner) hMargin + dp(4) else 0
+        }
+        view.visibility = View.VISIBLE
+    }
+
+    private fun applyTopRightAltTextPosition(digitsOnly: Boolean) {
         val hint = (def as KeyDef.Appearance.AltText).altText
         val hasDigitHint = hint.length == 1 && hint[0].isDigit()
+        val both = lower.isNotEmpty()
+        val shown = hasDigitHint || actionHint || !digitsOnly || lowerHint.isNotEmpty() || altDef.alwaysHint
         mainText.updateLayoutParams<ConstraintLayout.LayoutParams> {
             // reset
             topMargin = 0
@@ -419,13 +467,19 @@ class AltTextKeyView(ctx: Context, theme: Theme, def: KeyDef.Appearance.AltText)
             bottomToBottom = parentId
             // 给右上角数字提示留出安全间距，避免开启大写锁定时与大写字母（如 Q/W/O/U）撞在一起
             verticalBias = when {
+                // 上下都有小字：字母往上让一点
+                both && !lowerInCorner -> 0.15f
                 actionHint -> 0.65f
-                hasDigitHint -> 0.57f
+                shown -> 0.57f
                 else -> 0.5f
             }
         }
         // Gboard style: only show digit hints (number row); symbols stay reachable by swipe / long press
-        altText.visibility = if (hasDigitHint || actionHint) View.VISIBLE else View.GONE
+        altText.visibility = if (shown) View.VISIBLE else View.GONE
+        applyLowerText(both)
+        // 下面还要写一行小字：字母缩一点，q、g、y 的尾巴才不会压到
+        mainText.scaleX = if (both && !lowerInCorner) 0.84f else 1f
+        mainText.scaleY = mainText.scaleX
         altText.setTextSize(TypedValue.COMPLEX_UNIT_DIP, if (actionHint) 8.5f else 10.5f)
         altText.updateLayoutParams<ConstraintLayout.LayoutParams> {
             // reset
@@ -441,6 +495,9 @@ class AltTextKeyView(ctx: Context, theme: Theme, def: KeyDef.Appearance.AltText)
     }
 
     private fun applyBottomAltTextPosition() {
+        applyLowerText(false)
+        mainText.scaleX = 1f
+        mainText.scaleY = 1f
         mainText.updateLayoutParams<ConstraintLayout.LayoutParams> {
             // reset
             bottomToBottom = unset
@@ -463,11 +520,15 @@ class AltTextKeyView(ctx: Context, theme: Theme, def: KeyDef.Appearance.AltText)
     }
 
     private fun applyNoAltTextPosition() {
+        val named = altDef.root.isNotEmpty()
+        applyLowerText(named)
+        mainText.scaleX = 1f
+        mainText.scaleY = 1f
         mainText.updateLayoutParams<ConstraintLayout.LayoutParams> {
             // reset
             topMargin = 0
             bottomToTop = unset
-            verticalBias = 0.5f
+            verticalBias = if (named && !lowerInCorner) 0.2f else 0.5f
             // set
             topToTop = parentId
             bottomToBottom = parentId
@@ -476,17 +537,18 @@ class AltTextKeyView(ctx: Context, theme: Theme, def: KeyDef.Appearance.AltText)
     }
 
     private fun applyLayout(orientation: Int) {
-        if (!actionHint && (def as KeyDef.Appearance.AltText).altText.isEmpty()) {
+        if (!actionHint && lowerHint.isEmpty() && (def as KeyDef.Appearance.AltText).altText.isEmpty()) {
             applyNoAltTextPosition()
             return
         }
         when (ThemeManager.prefs.punctuationPosition.getValue()) {
-            PunctuationPosition.Bottom -> if (isLandscapeFor(orientation)) {
-                applyTopRightAltTextPosition()
+            PunctuationPosition.Bottom -> if (isLandscapeFor(orientation) || lower.isNotEmpty()) {
+                applyTopRightAltTextPosition(digitsOnly = false)
             } else {
                 applyBottomAltTextPosition()
             }
-            PunctuationPosition.TopRight -> applyTopRightAltTextPosition()
+            PunctuationPosition.TopRight -> applyTopRightAltTextPosition(digitsOnly = false)
+            PunctuationPosition.TopRightDigits -> applyTopRightAltTextPosition(digitsOnly = true)
             PunctuationPosition.None -> applyNoAltTextPosition()
         }
     }
@@ -496,7 +558,7 @@ class AltTextKeyView(ctx: Context, theme: Theme, def: KeyDef.Appearance.AltText)
     }
 
     override fun onConfigurationChanged(newConfig: Configuration) {
-        if (ThemeManager.prefs.punctuationPosition.getValue() == PunctuationPosition.TopRight) {
+        if (lower.isEmpty() && ThemeManager.prefs.punctuationPosition.getValue() != PunctuationPosition.Bottom) {
             return
         }
         applyLayout(newConfig.orientation)

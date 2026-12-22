@@ -13,6 +13,7 @@
     <string name="ifb_cat_keys">按鍵與手勢</string>
     <string name="ifb_cat_voice">語音輸入</string>
     <string name="ifb_cat_appearance">外觀</string>
+    <string name="ifb_keyboard_skin">鍵盤外觀</string>
     <string name="ifb_cat_feedback">聲音與震動</string>
     <string name="ifb_cat_clipboard">剪貼簿</string>
     <string name="ifb_cat_sync">同步與傳輸</string>
@@ -77,4 +78,7 @@
     <string name="ifb_accent_violet">藤紫</string>
     <string name="ifb_accent_rose">玫紅</string>
     <string name="ifb_accent_amber">琥珀</string>
+    <string name="ifb_tile_sync">同步剪貼簿</string>
+    <string name="ifb_tile_busy">正在處理…</string>
+    <string name="ifb_tile_settings">控制中心按鈕</string>
 </resources>

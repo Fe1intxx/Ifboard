@@ -34,6 +34,8 @@ internal class ClipRelay(
     private val onFilesChanged: () -> Unit,
     /** 中转发来文本 "xfer <xid>"：有设备经云中转给本机发了文件 */
     private val onXferNotice: (String) -> Unit,
+    /** 中转发来文本 "pins"：别的设备改了剪贴板固定条目 */
+    private val onPinsChanged: () -> Unit,
     private val onStateChanged: (connected: Boolean, unexpected: Boolean) -> Unit,
     private val isForeground: () -> Boolean = { true }
 ) {
@@ -97,6 +99,9 @@ internal class ClipRelay(
 
     val isConnected: Boolean get() = conn?.open == true
 
+    /** 中转还在补发（没连着时为 false） */
+    val isReplaying: Boolean get() = conn?.let { it.open && it.replaying } == true
+
     /** 保证连到这个地址（地址变了就重连）；已连上时什么也不做 */
     @Synchronized
     fun ensure(base: String, room: String, dev: String) {
@@ -154,6 +159,8 @@ internal class ClipRelay(
                     c.syncCheck?.cancel()
                 } else if (text == "files") {
                     runCatching(onFilesChanged).onFailure { Timber.w(it, "clip relay: files callback failed") }
+                } else if (text == "pins") {
+                    runCatching(onPinsChanged).onFailure { Timber.w(it, "clip relay: pins callback failed") }
                 } else if (text.startsWith("xfer ")) {
                     runCatching { onXferNotice(text.removePrefix("xfer ").trim()) }
                         .onFailure { Timber.w(it, "clip relay: xfer callback failed") }

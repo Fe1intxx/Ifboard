@@ -28,7 +28,8 @@ public sealed class ClipEntry
 
 /// <summary>
 /// 全设备剪贴板历史（Alt+V 面板用）：本机复制的和手机同步过来的都在这里，最新在前，最多 60 条。
-/// 只放在内存里——和 Windows 自带的 Win+V 一样，退出 Ifboard 就清空，不把复制过的密码之类写到硬盘上。
+/// 只放在内存里——和 Windows 自带的 Win+V 一样，退出 Ifboard 就清空，不把复制过的密码之类写到硬盘上；
+/// 例外是置顶的文字：由 PinSync 加密保存，并和手机同步。
 /// </summary>
 public static class ClipHistory
 {
@@ -53,7 +54,7 @@ public static class ClipHistory
         if (filePath == null && mime.StartsWith("image/", StringComparison.Ordinal) && data.Length > MaxImageBytes) return;
         var hash = filePath != null
             ? "file:" + filePath.ToLowerInvariant()
-            : Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(mime + "\n").Concat(data).ToArray()));
+            : HashOf(mime, data);
         lock (Lock)
         {
             // 同样的内容再次复制：移到最前，保留置顶
@@ -76,7 +77,7 @@ public static class ClipHistory
                 });
             }
             // 超出上限：删最旧的未置顶项
-            while (Items.Count > MaxItems)
+            while (Items.Count(i => !i.Pinned) > MaxItems)
             {
                 var victim = Items.Where(i => !i.Pinned).OrderBy(i => i.Ts).FirstOrDefault();
                 if (victim == null) break;
@@ -95,13 +96,62 @@ public static class ClipHistory
 
     public static void Remove(ClipEntry e)
     {
-        lock (Lock) Items.Remove(e);
+        bool pinned;
+        lock (Lock)
+        {
+            // 同一内容再次复制后面板里拿着的可能是旧对象
+            var cur = Items.FirstOrDefault(i => i.Hash == e.Hash) ?? e;
+            pinned = cur.Pinned;
+            Items.Remove(cur);
+        }
         Raise();
+        if (pinned && e.IsText) PinSync.Record(e.Text, pinned: false, deleted: true);
     }
 
     public static void TogglePin(ClipEntry e)
     {
-        lock (Lock) e.Pinned = !e.Pinned;
+        bool pinned;
+        lock (Lock)
+        {
+            var cur = Items.FirstOrDefault(i => i.Hash == e.Hash) ?? e;
+            pinned = cur.Pinned = !cur.Pinned;
+        }
+        Raise();
+        if (e.IsText) PinSync.Record(e.Text, pinned);
+    }
+
+    private static string HashOf(string mime, byte[] data) =>
+        Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(mime + "\n").Concat(data).ToArray()));
+
+    /// <summary>按保存或同步来的文档更新置顶项：别处置顶的加进来，别处取消或删掉的跟着变</summary>
+    internal static void ApplyPins(PinDoc doc)
+    {
+        lock (Lock)
+        {
+            var have = new HashSet<string>();
+            foreach (var e in Items.Where(i => i.IsText).ToList())
+            {
+                var key = PinDoc.Key(e.Text);
+                if (!doc.Items.TryGetValue(key, out var r)) continue;
+                have.Add(key);
+                if (r.Pinned) e.Pinned = true;
+                else if (e.Pinned)
+                {
+                    if (r.Deleted) Items.Remove(e);
+                    else e.Pinned = false;
+                }
+            }
+            foreach (var (key, r) in doc.Items)
+            {
+                if (!r.Pinned || have.Contains(key)) continue;
+                var data = Encoding.UTF8.GetBytes(r.Text!);
+                Items.Add(new ClipEntry
+                {
+                    Id = "pin" + key[..12], Mime = "text/plain", Data = data, FromId = "", FromName = "已置顶",
+                    Ts = r.Ts, Pinned = true, Hash = HashOf("text/plain", data)
+                });
+            }
+        }
         Raise();
     }
 

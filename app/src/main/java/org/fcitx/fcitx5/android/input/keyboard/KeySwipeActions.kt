@@ -1,7 +1,7 @@
 /*
  * SPDX-License-Identifier: LGPL-2.1-or-later
- * Ifboard: 字母键下滑（跟随「滑动输入符号」的方向）自定义动作。
- * 没有设置的键照旧输入符号；设置保存为一段文本，每行「字母=动作」。
+ * Ifboard: 字母键上滑 / 下滑的自定义动作。没有设置的键照旧输入符号。
+ * 保存为一段文本：每行「字母=动作」；上下都能滑时，上滑单独记成「字母^=动作」（旧版本不认识就跳过）。
  */
 package org.fcitx.fcitx5.android.input.keyboard
 
@@ -80,31 +80,53 @@ object KeySwipeActions {
         return parse(raw).also { cache = raw to it }
     }
 
-    /** 键盘上实际生效的动作；总开关关着时一律没有，字母键照旧输入符号 */
-    operator fun get(letter: Char): KeySwipeBinding? = if (enabled) all()[letter] else null
+    @Volatile
+    private var upCache: Pair<String, Map<Char, KeySwipeBinding>> = "" to emptyMap()
 
-    fun set(letter: Char, binding: KeySwipeBinding?) {
-        val map = LinkedHashMap(all())
-        if (binding == null) map.remove(letter) else map[letter] = binding
-        save(map)
+    /** 「上下都可以」时单独给上滑设的动作 */
+    fun allUp(): Map<Char, KeySwipeBinding> {
+        val raw = pref.getValue()
+        upCache.let { if (it.first == raw) return it.second }
+        return parse(raw, up = true).also { upCache = raw to it }
     }
 
-    fun save(map: Map<Char, KeySwipeBinding>) = pref.setValue(serialize(map))
+    /**
+     * 键盘上实际生效的动作；总开关关着时一律没有，字母键照旧输入符号。
+     * 只能往一边滑时只有一份动作，[up] 不起作用
+     */
+    fun get(letter: Char, up: Boolean, direction: SwipeSymbolDirection): KeySwipeBinding? = when {
+        !enabled -> null
+        up && direction == SwipeSymbolDirection.Both -> allUp()[letter]
+        else -> all()[letter]
+    }
 
-    internal fun serialize(map: Map<Char, KeySwipeBinding>): String =
-        map.entries.sortedBy { it.key }.joinToString("\n") { (c, b) ->
-            "$c=" + when (b) {
+    fun set(letter: Char, binding: KeySwipeBinding?, up: Boolean = false) {
+        val map = LinkedHashMap(if (up) allUp() else all())
+        if (binding == null) map.remove(letter) else map[letter] = binding
+        if (up) save(all(), map) else save(map)
+    }
+
+    fun save(map: Map<Char, KeySwipeBinding>, up: Map<Char, KeySwipeBinding> = allUp()) =
+        pref.setValue(serialize(map, up))
+
+    internal fun serialize(map: Map<Char, KeySwipeBinding>, up: Map<Char, KeySwipeBinding> = emptyMap()): String =
+        (lines(map, "=") + lines(up, "^=")).joinToString("\n")
+
+    private fun lines(map: Map<Char, KeySwipeBinding>, sep: String) =
+        map.entries.sortedBy { it.key }.map { (c, b) ->
+            "$c$sep" + when (b) {
                 is KeySwipeBinding.Command -> b.command.id
                 is KeySwipeBinding.Text -> TEXT_PREFIX + b.text.replace("\\", "\\\\").replace("\n", "\\n")
             }
         }
 
-    internal fun parse(raw: String): Map<Char, KeySwipeBinding> {
+    internal fun parse(raw: String, up: Boolean = false): Map<Char, KeySwipeBinding> {
         val out = LinkedHashMap<Char, KeySwipeBinding>()
+        val sep = if (up) "^=" else "="
         for (line in raw.lineSequence()) {
             // 不认识的动作（例如更新版本写的）直接跳过，这个键回到默认的符号
-            if (line.length < 3 || line[0] !in 'a'..'z' || line[1] != '=') continue
-            val value = line.substring(2)
+            if (line.length < sep.length + 2 || line[0] !in 'a'..'z' || !line.startsWith(sep, 1)) continue
+            val value = line.substring(1 + sep.length)
             out[line[0]] = if (value.startsWith(TEXT_PREFIX)) {
                 val text = unescape(value.substring(TEXT_PREFIX.length))
                 if (text.isEmpty()) continue

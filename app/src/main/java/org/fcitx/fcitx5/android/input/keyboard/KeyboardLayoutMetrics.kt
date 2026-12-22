@@ -89,6 +89,24 @@ object KeyboardLayoutMetrics {
      * - 窄屏竖屏（345~379dp，如 360dp 机型）：横向收窄至 ~0.78x，纵向默认 6dp 档收至 5dp 档，圆角 7dp 收至 6dp
      * - 悬浮窄窗（< 345dp，多行键盘）：横向 ~0.78x、纵向 ~0.78x，避免窄窗内键帽显得细长
      */
+    /** 横屏时给小白条留的高度：小白条在屏幕底边往上 15dp 以内 */
+    const val LANDSCAPE_HANDLE_DP = 20f
+    /** 系统报 0、小白条却画在键盘上（vivo 横屏）：它贴得更低 */
+    const val LANDSCAPE_OVERLAID_HANDLE_DP = 14f
+
+    /**
+     * 键盘底部要让出多高（px）。横屏本来就矮，手势导航时只留小白条的位置；
+     * 三键导航（[tappablePx] > 0）或系统在底部画了收起、切换按钮（[systemButtons]）时照系统给的留。
+     */
+    fun bottomInsetPx(
+        reportedPx: Int, tappablePx: Int, landscape: Boolean, systemButtons: Boolean, overlaidHandle: Boolean, density: Float
+    ): Int = when {
+        !landscape || tappablePx > 0 -> reportedPx
+        reportedPx <= 0 -> if (overlaidHandle) Math.round(LANDSCAPE_OVERLAID_HANDLE_DP * density) else 0
+        systemButtons -> reportedPx
+        else -> minOf(reportedPx, Math.round(LANDSCAPE_HANDLE_DP * density))
+    }
+
     fun resolveKeyMetricsDp(
         containerWidthDp: Float,
         landscape: Boolean,

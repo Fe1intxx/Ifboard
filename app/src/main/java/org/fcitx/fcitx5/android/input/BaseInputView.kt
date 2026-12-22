@@ -6,6 +6,7 @@
 package org.fcitx.fcitx5.android.input
 
 import android.view.View
+import android.os.Build
 import android.view.WindowInsets
 import android.widget.PopupMenu
 import androidx.constraintlayout.widget.ConstraintLayout
@@ -108,9 +109,10 @@ abstract class BaseInputView(
     private val navbarBackground by ThemeManager.prefs.navbarBackground
 
     protected fun getNavBarBottomInset(windowInsets: WindowInsets): Int {
-        if (navbarBackground != ThemePrefs.NavbarBackground.Full) {
-            return 0
-        }
+        val landscape = resources.configuration.orientation == android.content.res.Configuration.ORIENTATION_LANDSCAPE
+        val full = navbarBackground == ThemePrefs.NavbarBackground.Full
+        // vivo 横屏的小白条不管导航栏选哪种背景都画在键盘上，照样要让开
+        if (!full && !(landscape && vivo)) return 0
         val insets = WindowInsetsCompat.toWindowInsetsCompat(windowInsets)
         // use navigation bar insets when available
         val navBars = insets.getInsets(WindowInsetsCompat.Type.navigationBars())
@@ -122,8 +124,28 @@ abstract class BaseInputView(
             // 若系统隐藏了手势指示条，则仅使用实际 systemGestures 底部高度，避免强行撑出 48dp 空白
             insetsBottom = insets.getInsets(WindowInsetsCompat.Type.systemGestures()).bottom
         }
-        return insetsBottom
+        if (!landscape) return insetsBottom
+        if (!full && insetsBottom > 0) return 0 // 系统自己留了位置
+        return org.fcitx.fcitx5.android.input.keyboard.KeyboardLayoutMetrics.bottomInsetPx(
+            reportedPx = insetsBottom,
+            tappablePx = insets.getInsets(WindowInsetsCompat.Type.tappableElement()).bottom,
+            landscape = true,
+            systemButtons = systemDrawsButtons(rootView),
+            overlaidHandle = insetsBottom <= 0 && navBars.left == 0 && navBars.right == 0 && vivo,
+            density = resources.displayMetrics.density
+        )
     }
+
+    /** 原生系统会在输入法窗口底部画「收起」「切换键盘」两个按钮 */
+    private fun systemDrawsButtons(v: android.view.View): Boolean = when {
+        v === this || v.visibility != VISIBLE -> false
+        v.javaClass.name.endsWith("navigationbar.KeyButtonView") -> v.width > 0 && v.height > 0
+        v is android.view.ViewGroup -> (0 until v.childCount).any { systemDrawsButtons(v.getChildAt(it)) }
+        else -> false
+    }
+
+    /** vivo 横屏手势导航时系统报底部高度为 0，小白条却画在键盘上 */
+    private val vivo = Build.MANUFACTURER.equals("vivo", ignoreCase = true)
 
     private val ignoreSystemWindowInsets by AppPrefs.getInstance().advanced.ignoreSystemWindowInsets
 

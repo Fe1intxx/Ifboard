@@ -411,6 +411,13 @@ object IfboardSync {
     internal fun backupStore(ctx: Context): Triple<String, String, SettingsSync.RemoteStore>? =
         (mainPlace(ctx) ?: backupPlace(ctx))?.let { Triple(it.name, it.base, it.store) }
 
+    /** 主同步方式的存储和根目录（剪贴板固定条目放在里面）；只选了「同一个 Wi-Fi」时为 null */
+    internal fun primaryStore(ctx: Context, notice: String): Pair<String, SettingsSync.RemoteStore>? {
+        if (SyncPlan.method() == SyncPlan.Method.Cloudflare)
+            return ClipSync.cloudAccess()?.let { CLOUD_BASE to CloudStore(it, notice = notice) }
+        return mainPlace(ctx)?.let { it.base to it.store }
+    }
+
     /** 能同步词库和设置：主同步或备用同步至少配好了一个 */
     fun configured(ctx: Context): Boolean = when (SyncPlan.method()) {
         SyncPlan.Method.Cloudflare -> usesCloud() || SyncPlan.backup() != null

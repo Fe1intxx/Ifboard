@@ -45,14 +45,16 @@ class AlphabetKey(
     variant: Variant = Variant.Normal,
     popup: Array<Popup>? = null,
     percentWidth: Float = 0.1f,
-    textSize: Float = 25f
+    textSize: Float = 25f,
+    root: String = ""
 ) : KeyDef(
     Appearance.AltText(
         displayText = character,
         altText = punctuation,
         textSize = textSize,
         percentWidth = percentWidth,
-        variant = variant
+        variant = variant,
+        root = root
     ),
     setOf(
         Behavior.Press(KeyAction.FcitxKeyAction(character)),

@@ -93,6 +93,9 @@ class KeyboardWindow : InputWindow.SimpleInputWindow<KeyboardWindow>(), Essentia
     private fun textLayoutFor(ime: InputMethodEntry): String =
         TextKeyboard.layoutKeyFor(ime)
 
+    /** 相邻两排按键之间的缝，在屏幕上的高度 */
+    fun seamsOnScreen(): List<Int> = currentKeyboard?.takeIf { it.isShown }?.seamsOnScreen().orEmpty()
+
     private val currentKeyboard: BaseKeyboard?
         get() = if (currentKeyboardName == TextKeyboard.Name) {
             textKeyboards.getOrPut(textLayout) { TextKeyboard.createForLayoutKey(context, theme, textLayout) }
@@ -521,6 +524,54 @@ class KeyboardWindow : InputWindow.SimpleInputWindow<KeyboardWindow>(), Essentia
             setWillNotDraw(false)
         }
 
+        // ------------------------------------------------ 键盘够宽时，字母旁边的数字区
+
+        private var sidePad: SideNumberPad? = null
+
+        private fun wantsSidePad(widthPx: Int): Boolean {
+            val landscape = resources.configuration.orientation == android.content.res.Configuration.ORIENTATION_LANDSCAPE
+            return (landscape || DeviceType.isTablet) && !keyboardPrefs.floatingKeyboard.getValue() &&
+                keyboardPrefs.sidePad.getValue() != SidePadPosition.Off &&
+                widthPx >= resources.displayMetrics.density * 560 &&
+                (currentKeyboard as? TextKeyboard)?.sidePadFits == true
+        }
+
+        override fun onMeasure(widthMeasureSpec: Int, heightMeasureSpec: Int) {
+            val w = MeasureSpec.getSize(widthMeasureSpec)
+            val show = wantsSidePad(w)
+            val order = keyboardPrefs.sidePadOrder.getValue()
+            sidePad?.takeIf { show && it.order != order }?.let {
+                removeView(it)
+                sidePad = null
+            }
+            val padView = sidePad ?: if (show) SideNumberPad(context, theme, order).also {
+                sidePad = it
+                addView(it, 0, LayoutParams(0, LayoutParams.MATCH_PARENT))
+            } else null
+            val right = keyboardPrefs.sidePad.getValue() == SidePadPosition.Right
+            val share = keyboardPrefs.sidePadWidth.getValue() / 100f
+            padView?.visibility = if (show) VISIBLE else GONE
+            if (show && padView != null) {
+                padView.keyActionListener = keyActionListener
+                padView.popupActionListener = popupActionListener
+                (padView.layoutParams as LayoutParams).apply {
+                    width = (w * share).toInt()
+                    gravity = if (right) android.view.Gravity.RIGHT else android.view.Gravity.LEFT
+                }
+            }
+            val room = if (show) (w * (share + SideNumberPad.GAP)).toInt() else 0
+            for (i in 0 until childCount) {
+                val child = getChildAt(i)
+                if (child === padView) continue
+                (child as? BaseKeyboard)?.besideNumbers = show
+                (child.layoutParams as LayoutParams).apply {
+                    leftMargin = if (right) 0 else room
+                    rightMargin = if (right) room else 0
+                }
+            }
+            super.onMeasure(widthMeasureSpec, heightMeasureSpec)
+        }
+
         private fun lineTo(rawX: Float, rawY: Float) {
             getLocationOnScreen(loc)
             lineX1 = rawX - loc[0]
@@ -615,7 +666,7 @@ class KeyboardWindow : InputWindow.SimpleInputWindow<KeyboardWindow>(), Essentia
             chorded = false
         }
 
-        // 平板上的双指手势：一起滑 = 移动光标，拉开 / 捏拢 = 键盘分开 / 合并
+        // 双指手势：拉开 / 捏拢 = 键盘分开 / 合并（平板、手机横屏）；一起滑 = 移动光标（只有平板）
         private val pad = TwoFingerPad(ctx.resources.displayMetrics.density)
         private var twoFingerOn = false
         private val keyboardPrefs = AppPrefs.getInstance().keyboard
@@ -640,9 +691,10 @@ class KeyboardWindow : InputWindow.SimpleInputWindow<KeyboardWindow>(), Essentia
 
         private fun setSplit(on: Boolean) {
             cancelKeys()
-            if (keyboardPrefs.tabletSplit.getValue() == on) return
+            val pref = if (DeviceType.isTablet) keyboardPrefs.tabletSplit else keyboardPrefs.landscapeSplit
+            if (pref.getValue() == on) return
             org.fcitx.fcitx5.android.data.InputFeedbacks.hapticFeedback(this)
-            keyboardPrefs.tabletSplit.setValue(on)
+            pref.setValue(on)
             val kb = currentKeyboard ?: return
             if (!AppPrefs.getInstance().advanced.disableAnimation.getValue()) {
                 android.transition.TransitionManager.beginDelayedTransition(
@@ -659,7 +711,7 @@ class KeyboardWindow : InputWindow.SimpleInputWindow<KeyboardWindow>(), Essentia
             val xs = FloatArray(ev.pointerCount) { ev.getX(it) }
             val ys = FloatArray(ev.pointerCount) { ev.getY(it) }
             val result = pad.onEvent(ev.actionMasked, xs, ys, ev.eventTime - ev.downTime)
-            if (ev.actionMasked == android.view.MotionEvent.ACTION_POINTER_DOWN && pad.watching) {
+            if (ev.actionMasked == android.view.MotionEvent.ACTION_POINTER_DOWN && pad.watching && pad.cursorEnabled) {
                 kb.cancelPendingLongPress()
                 // 要赶在第二根手指的长按之前
                 val limit = keyboardPrefs.longPressDelay.getValue() - 20L
@@ -681,11 +733,13 @@ class KeyboardWindow : InputWindow.SimpleInputWindow<KeyboardWindow>(), Essentia
 
         override fun dispatchTouchEvent(ev: android.view.MotionEvent): Boolean {
             if (ev.actionMasked == android.view.MotionEvent.ACTION_DOWN) {
-                pad.cursorEnabled = keyboardPrefs.tabletCursorPad.getValue()
-                pad.splitEnabled = keyboardPrefs.tabletSplitGesture.getValue() && currentKeyboard?.canSplit == true
+                val tablet = DeviceType.isTablet
+                pad.cursorEnabled = tablet && keyboardPrefs.tabletCursorPad.getValue()
+                pad.splitEnabled = currentKeyboard?.canSplit == true &&
+                    (if (tablet) keyboardPrefs.tabletSplitGesture else keyboardPrefs.landscapeSplitGesture).getValue()
                 pad.downForKeys = AppPrefs.getInstance().internal.keySwipeEnabled.getValue()
                 pad.slopDp = keyboardPrefs.twoFingerSensitivity.getValue().slopDp
-                twoFingerOn = (pad.cursorEnabled || pad.splitEnabled) && DeviceType.isTablet
+                twoFingerOn = pad.cursorEnabled || pad.splitEnabled
             }
             if (twoFingerOn && handleTwoFinger(ev)) return true
             when (ev.actionMasked) {

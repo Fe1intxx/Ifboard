@@ -9,6 +9,7 @@ import org.fcitx.fcitx5.android.core.data.DataManager
 import org.fcitx.fcitx5.android.data.pinyin.dict.BuiltinDictionary
 import org.fcitx.fcitx5.android.data.pinyin.dict.LibIMEDictionary
 import org.fcitx.fcitx5.android.data.pinyin.dict.PinyinDictionary
+import org.fcitx.fcitx5.android.ifboard.UserDicts
 import org.fcitx.fcitx5.android.utils.appContext
 import org.fcitx.fcitx5.android.utils.errorArg
 import timber.log.Timber
@@ -50,6 +51,27 @@ object PinyinDictManager {
         return builtin + user
     }
 
+    private val YAML = listOf(".dict.yaml", ".yaml", ".yml")
+
+    /** 去掉扩展名的词库名 */
+    fun nameOf(fileName: String): String =
+        YAML.firstOrNull { fileName.endsWith(it, ignoreCase = true) }?.let { fileName.dropLast(it.length) }
+            ?: fileName.substringBeforeLast('.')
+
+    fun isYaml(fileName: String) = YAML.any { fileName.endsWith(it, ignoreCase = true) }
+
+    /** 文本词库各家写法不同，先整理成引擎认的格式 */
+    private fun importText(source: File, name: String): LibIMEDictionary {
+        val dir = File(appContext.cacheDir, "dict-import").apply { mkdirs() }
+        val text = File(dir, "$name.txt")
+        try {
+            UserDicts.normalize(source, text)
+            return importFromFile(text).getOrThrow()
+        } finally {
+            dir.deleteRecursively()
+        }
+    }
+
     fun importFromFile(file: File): Result<LibIMEDictionary> = runCatching {
         val raw =
             PinyinDictionary.new(file) ?: errorArg(R.string.exception_dict_filename, file.path)
@@ -70,9 +92,12 @@ object PinyinDictManager {
         tempFile.outputStream().use {
             stream.copyTo(it)
         }
-        val new = importFromFile(tempFile)
-        tempFile.delete()
-        return new
+        return try {
+            if (isYaml(name) || name.endsWith(".txt")) runCatching { importText(tempFile, nameOf(name)) }
+            else importFromFile(tempFile)
+        } finally {
+            tempFile.delete()
+        }
     }
 
     fun sougouDictConv(src: String, dest: String) {

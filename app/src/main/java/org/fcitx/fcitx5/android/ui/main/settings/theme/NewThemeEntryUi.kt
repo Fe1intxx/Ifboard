@@ -6,7 +6,6 @@ package org.fcitx.fcitx5.android.ui.main.settings.theme
 
 import android.content.Context
 import android.graphics.Color
-import android.view.ViewOutlineProvider
 import androidx.constraintlayout.widget.ConstraintLayout
 import org.fcitx.fcitx5.android.R
 import splitties.dimensions.dp
@@ -41,8 +40,7 @@ class NewThemeEntryUi(override val ctx: Context) : Ui {
     override val root = constraintLayout {
         foreground = styledDrawable(android.R.attr.selectableItemBackground)
         background = ctx.drawable(R.drawable.bkg_theme_choose_image)
-        outlineProvider = ViewOutlineProvider.BOUNDS
-        elevation = dp(2f)
+        roundThumbnail()
         add(icon, lParams(dp(24), dp(24)) {
             topOfParent()
             centerHorizontally()

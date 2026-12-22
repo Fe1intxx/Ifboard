@@ -26,6 +26,17 @@ class KeySwipeActionsTest {
     }
 
     @Test
+    fun upSwipesAreKeptApartFromOldOnes() {
+        val main = mapOf('a' to KeySwipeBinding.Command(KeySwipeCommand.SelectAll))
+        val up = mapOf('a' to KeySwipeBinding.Text("^=x"), 'q' to KeySwipeBinding.Command(KeySwipeCommand.Copy))
+        val raw = KeySwipeActions.serialize(main, up)
+        assertEquals(main, KeySwipeActions.parse(raw))
+        assertEquals(up, KeySwipeActions.parse(raw, up = true))
+        // 旧版存下的没有上滑
+        assertTrue(KeySwipeActions.parse("a=copy", up = true).isEmpty())
+    }
+
+    @Test
     fun commandIdsAreUnique() {
         assertEquals(KeySwipeCommand.entries.size, KeySwipeCommand.entries.map { it.id }.toSet().size)
     }

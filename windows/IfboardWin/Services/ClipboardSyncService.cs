@@ -86,7 +86,11 @@ public sealed partial class ClipboardSyncService : IDisposable
     private bool _disposed;
 
     /// <summary>Name：来源设备名（转发其他手机的内容时保留原设备名）</summary>
-    private sealed record ClipItem(string Id, string Mime, byte[] Data, long Ts, string From, string? Name = null, string? File = null);
+    private sealed record ClipItem(string Id, string Mime, byte[] Data, long Ts, string From, string? Name = null, string? File = null, bool Hist = false)
+    {
+        /// <summary>clip = 放进对方剪贴板；hist = 只进剪贴板历史（截图；旧版不认，会忽略）</summary>
+        public string Op => Hist ? "hist" : "clip";
+    }
 
     /// <summary>一次复制最多同步几个文件（每个不超过局域网单条上限）</summary>
     private const int MaxFilesPerCopy = 5;
@@ -112,6 +116,9 @@ public sealed partial class ClipboardSyncService : IDisposable
         /// <summary>协议版本：2 起支持设备表（peers）与指定目标设备发送文件（to）</summary>
         public int Ver;
         public string Plat { get; set; } = "android";
+        /// <summary>认得「只进历史」的内容 / 对方固定条目的摘要（旧版没有）</summary>
+        public bool Hist;
+        public string? Pins;
         /// <summary>本次连接的会话信道；读只在连接处理循环里，写在 WriteLock 内</summary>
         public SecureChannel? Channel { get; set; }
     }
@@ -655,6 +662,7 @@ public sealed partial class ClipboardSyncService : IDisposable
         foreach (var s in _sessions.Keys)
         {
             if (excludeDevice != null && (s.DeviceId == excludeDevice || s.ConnId == excludeDevice)) continue;
+            if (item.Hist && !s.Hist) continue;
             // 必须收到手机回执才算送达：手机切到流量后旧连接可能已死但写入不报错
             var ack = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
             s.PendingAcks[item.Id] = ack;
@@ -819,13 +827,14 @@ public sealed partial class ClipboardSyncService : IDisposable
         if (string.IsNullOrEmpty(id) || body.Length == 0 || body.Length > MaxLanItem) return;
         if (!_seenIds.TryAdd(id, NowMs())) return;
         TrimSeen();
-        NoteClipTs(m.Long("ts"));
+        var hist = m.Op == "hist";
+        if (!hist) NoteClipTs(m.Long("ts"));
         _lastRemoteChangeUtc = DateTime.UtcNow;
 
         // 多设备：电脑当中转站，把这台手机的内容转给其他在线手机（保留原编号、来源与设备名，各设备按编号去重）
         var from = m.Str("from") ?? "";
         var file = m.Str("file") is { } rawName ? SafeFileName(rawName) : null;
-        var relay = new ClipItem(id, mime, body, m.Long("ts"), from, DeviceRegistry.NameOf(from) ?? m.Str("name"), file);
+        var relay = new ClipItem(id, mime, body, m.Long("ts"), from, DeviceRegistry.NameOf(from) ?? m.Str("name"), file, hist);
         string? savedPath = null;
         if (file != null)
         {
@@ -836,7 +845,7 @@ public sealed partial class ClipboardSyncService : IDisposable
                 SetStatus("收到文件但保存失败：" + e.Message);
             }
         }
-        _latest = relay;
+        if (!hist) _latest = relay;
         AddHistory(relay);
         if (file == null || savedPath != null)
             ClipHistory.Add(id, mime, file != null ? [] : body, savedPath, from, relay.Name ?? peer, m.Long("ts") > 0 ? m.Long("ts") : NowMs());
@@ -851,6 +860,14 @@ public sealed partial class ClipboardSyncService : IDisposable
             if (!viaDav && CloudReady && OfflineWithoutRelay(relayed, exclude: from))
                 await CloudPutClipAsync(relay);
         });
+
+        if (hist)
+        {
+            // 手机截图：只进剪贴板面板，不换掉正在用的内容
+            Log($"history only {mime} {body.Length}B from {peer}");
+            SetStatus($"已收到{peer}的截图，在剪贴板面板里");
+            return;
+        }
 
         _ui.BeginInvoke(() =>
         {
@@ -1027,7 +1044,8 @@ public sealed partial class ClipboardSyncService : IDisposable
                 return;
             }
             await SendAsync(ss, ClipMessage.Of("hello",
-                [new("s", ss.SNonce), new("from", _deviceId), new("name", DeviceName), new("plat", "windows"), new("ver", 2)]), ct);
+                [new("s", ss.SNonce), new("from", _deviceId), new("name", DeviceName), new("plat", "windows"), new("ver", 2),
+                 new("hist", 1), new("pins", PinSync.On ? PinSync.Doc.Digest : null)]), ct);
 
             // 必须回显本次会话随机数，解密失败直接断开
             var first = await ReadMsgAsync(ss, hs.Token);
@@ -1043,6 +1061,8 @@ public sealed partial class ClipboardSyncService : IDisposable
             ss.CanXfer = first.Long("xfer") >= 1;
             ss.Ver = (int)first.Long("ver");
             ss.Plat = first.Str("plat") ?? "android";
+            ss.Hist = first.Long("hist") >= 1;
+            ss.Pins = first.Str("pins");
             // 认证通过：不再占用「未认证握手」名额
             handshaking = false;
             Interlocked.Decrement(ref _pendingHandshakes);
@@ -1073,7 +1093,8 @@ public sealed partial class ClipboardSyncService : IDisposable
                     ? _history.Skip(idx + 1).ToList()
                     : (_history.Count > 0 && _history[^1].Id != last ? [_history[^1]] : []);
             }
-            foreach (var it in pending.Where(it => it.From != peerFrom && it.From != ss.DeviceId))
+            if (ss.Pins != null && PinSync.On && ss.Pins != PinSync.Doc.Digest) await SendPinsToAsync(ss, ct);
+            foreach (var it in pending.Where(it => it.From != peerFrom && it.From != ss.DeviceId && (!it.Hist || ss.Hist)))
             {
                 await SendClipAsync(ss, it, ct);
                 await Task.Delay(60, ct); // 让手机逐条写入剪贴板历史
@@ -1093,13 +1114,21 @@ public sealed partial class ClipboardSyncService : IDisposable
                 TouchLan(ss.DeviceId);
                 switch (m.Op)
                 {
-                    case "clip":
+                    case "clip" or "hist":
                         if (m.Str("id") is { } cid)
                             await SendAsync(ss, SessionMsg(ss, "ack", [new("id", cid)]), ct);
                         ApplyRemoteClip(m, ss.PeerName);
                         break;
                     case "ack":
                         if (m.Str("id") is { } aid && ss.PendingAcks.TryGetValue(aid, out var tcs)) tcs.TrySetResult();
+                        break;
+                    case "pins":
+                        if (PinSync.On && PinDoc.Decode(m.Body) is { } pins)
+                        {
+                            // 电脑当中转站：转给其他在线手机，并更新云端那份
+                            if (PinSync.Merge(pins)) await SendPinsAsync(except: ss);
+                            PinSync.Check(TimeSpan.Zero);
+                        }
                         break;
                     case "ping":
                         await SendAsync(ss, SessionMsg(ss, "pong"), ct);
@@ -1114,9 +1143,12 @@ public sealed partial class ClipboardSyncService : IDisposable
                         lock (_historyLock)
                         {
                             var idx = _history.FindIndex(h => h.Id == lastId);
-                            missed = idx >= 0 ? _history.Skip(idx + 1).ToList() : _history.TakeLast(1).ToList();
+                            // latest：手机点了「同步剪贴板」，把别的设备最近的几条都发给它，由它挑出没收过的
+                            missed = m.Long("latest") == 1
+                                ? _history.Where(h => !h.Hist && h.From != ss.DeviceId && h.From != ss.ConnId).TakeLast(HistorySize).ToList()
+                                : idx >= 0 ? _history.Skip(idx + 1).ToList() : _history.TakeLast(1).ToList();
                         }
-                        foreach (var it in missed.Where(it => it.From != ss.DeviceId && it.From != ss.ConnId))
+                        foreach (var it in missed.Where(it => it.From != ss.DeviceId && it.From != ss.ConnId && (!it.Hist || ss.Hist)))
                         {
                             await SendClipAsync(ss, it, ct);
                             await Task.Delay(60, ct);
@@ -1191,9 +1223,22 @@ public sealed partial class ClipboardSyncService : IDisposable
     }
 
     private Task SendClipAsync(Session s, ClipItem item, CancellationToken ct) =>
-        SendAsync(s, SessionMsg(s, "clip",
+        SendAsync(s, SessionMsg(s, item.Op,
             [new("id", item.Id), new("mime", item.Mime), new("ts", item.Ts), new("from", item.From), new("name", item.Name ?? DeviceName), new("file", item.File)],
             item.Data), ct);
+
+    private Task SendPinsToAsync(Session s, CancellationToken ct) =>
+        SendAsync(s, SessionMsg(s, "pins", body: PinSync.Doc.Encode()), ct);
+
+    /// <summary>把固定条目发给在线的手机</summary>
+    internal async Task SendPinsAsync(object? except)
+    {
+        foreach (var s in _sessions.Keys.Where(s => s.Pins != null && !ReferenceEquals(s, except)))
+        {
+            try { await SendPinsToAsync(s, _cts.Token); }
+            catch (Exception e) { Log("pins send failed " + e.GetType().Name); }
+        }
+    }
 
     private async Task SendAsync(Session s, ClipMessage m, CancellationToken ct)
     {
@@ -1428,7 +1473,7 @@ public sealed partial class ClipboardSyncService : IDisposable
                 recent = recent.Where(h => h.Ts >= cutoff || h.Id == item.Id).ToList();
                 while (recent.Count > 1 && recent.Sum(h => h.Data.Length) > MaxDavItem) recent.RemoveAt(0);
                 var msg = ClipMessage.Of("batch", [new("ts", NowMs()), new("from", _deviceId), new("n", recent.Count)],
-                    ClipMessage.EncodeBatch(recent.Select(h => ClipMessage.Of("clip",
+                    ClipMessage.EncodeBatch(recent.Select(h => ClipMessage.Of(h.Op,
                         [new("id", h.Id), new("mime", h.Mime), new("ts", h.Ts), new("from", h.From), new("name", h.Name ?? DeviceName), new("file", h.File)],
                         h.Data))));
                 await _davLock.WaitAsync(cts.Token);
@@ -1483,8 +1528,8 @@ public sealed partial class ClipboardSyncService : IDisposable
                     var m = plain == null ? null : ClipMessage.Decode(plain);
                     if (m == null) continue;
                     // 兼容旧格式（单条 clip）与新格式（batch：最近几条，从旧到新）
-                    var items = m.Op == "batch" ? ClipMessage.DecodeBatch(m.Body) : m.Op == "clip" ? [m] : [];
-                    foreach (var it in items.Where(x => x.Op == "clip"))
+                    var items = m.Op == "batch" ? ClipMessage.DecodeBatch(m.Body) : m.Op is "clip" or "hist" ? [m] : [];
+                    foreach (var it in items.Where(x => x.Op is "clip" or "hist"))
                     {
                         // 只补收 30 分钟内的内容，避免把很久以前的复制写进剪贴板
                         if (NowMs() - it.Long("ts") > (long)CatchUpWindow.TotalMilliseconds) continue;

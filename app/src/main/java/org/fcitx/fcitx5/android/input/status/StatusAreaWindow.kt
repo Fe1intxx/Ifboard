@@ -92,8 +92,8 @@ class StatusAreaWindow : InputWindow.ExtendedInputWindow<StatusAreaWindow>(),
             if (!keyBorder) {
                 backgroundColor = theme.barColor
             }
-            // Gboard style: two columns of pill tiles
-            layoutManager = gridLayoutManager(2)
+            // Gboard style: two columns of pill tiles；横屏、平板放四列，不用总是往下翻
+            layoutManager = gridLayoutManager(if (resources.configuration.screenWidthDp >= 600) 4 else 2)
             adapter = this@StatusAreaWindow.adapter
             setPadding(dp(11), dp(10), dp(11), dp(10) + bottomInset)
             clipToPadding = false

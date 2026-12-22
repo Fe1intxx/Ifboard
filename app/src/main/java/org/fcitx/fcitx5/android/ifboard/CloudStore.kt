@@ -43,7 +43,9 @@ import javax.crypto.spec.SecretKeySpec
  */
 internal class CloudStore(
     private val access: ClipSync.CloudAccess,
-    private val quiet: Boolean = false
+    private val quiet: Boolean = false,
+    /** 写入后让中转只说这一类变了（旧版中转不认，照常说 "files"） */
+    private val notice: String? = null
 ) : SettingsSync.RemoteStore {
 
     data class Entry(val id: String, val path: String, val ver: Long, val ts: Long, val sha256: String, val device: String)
@@ -147,7 +149,9 @@ internal class CloudStore(
     private fun req(url: String) = Request.Builder().url(url)
         .header("Authorization", "Bearer ${access.token}")
         .header("X-Ifb-Dev", access.dev)
-        .apply { if (quiet) header("X-Ifb-Quiet", "1") }
+        .apply { if (quiet) header("X-Ifb-Quiet", "1")
+            notice?.let { header("X-Ifb-Notice", it) }
+        }
 
     private fun fail(code: Int, what: String): Nothing = error(
         when (code) {

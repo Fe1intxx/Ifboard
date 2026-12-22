@@ -81,6 +81,11 @@ const qurl = `${http}/v1/${room}/f/${hex(16)}`;
 r = await fetch(qurl, { method: "PUT", headers: { ...auth(), "X-Ifb-Meta": meta, "X-Ifb-Dev": "writer", "X-Ifb-Quiet": "1" }, body: "quiet" });
 await sleep(300);
 check("安静写入不通知", r.status === 200 && !w1.got.includes("files"), JSON.stringify(w1.got));
+// X-Ifb-Notice: pins：只通知固定条目变了
+w1.got.length = 0;
+r = await fetch(qurl, { method: "PUT", headers: { ...auth(), "X-Ifb-Meta": meta, "X-Ifb-Dev": "writer", "X-Ifb-Notice": "pins" }, body: "pins" });
+await sleep(300);
+check("固定条目只通知 pins", r.status === 200 && w1.got.includes("pins") && !w1.got.includes("files"), JSON.stringify(w1.got));
 await fetch(qurl, { method: "DELETE", headers: { ...auth(), "X-Ifb-Quiet": "1" } });
 w1.close(); w2.close();
 
