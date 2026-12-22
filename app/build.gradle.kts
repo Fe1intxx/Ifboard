@@ -14,7 +14,7 @@ android {
 
     defaultConfig {
         // Ifboard: a separate app id, can live next to the official Fcitx5
-        applicationId = "io.github.wlaina.ifboard"
+        applicationId = "io.github.fe1intxx.ifboard"
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
 
         @Suppress("UnstableApiUsage")
